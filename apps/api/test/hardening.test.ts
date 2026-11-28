@@ -1,0 +1,226 @@
+import type { Hono } from 'hono';
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import type { AppDeps } from '../src/app.js';
+import type { AppEnv } from '../src/context.js';
+import { ApiErrorBodySchema } from '../src/errors.js';
+import { createTestApp, ORIGIN, provision, signInWithTotp, type TestApp } from './helpers/app.js';
+
+const DISALLOWED = 'https://evil.example';
+
+let t: TestApp | undefined;
+afterEach(async () => {
+  await t?.close();
+  t = undefined;
+});
+
+const make = async (overrides: Partial<AppDeps> = {}) => {
+  t = await createTestApp(overrides);
+  return t;
+};
+
+const errorOf = async (res: Response) => ApiErrorBodySchema.parse(await res.json()).error;
+
+describe('security headers', () => {
+  it('sets strict headers on every response and no X-Powered-By', async () => {
+    const { app } = await make();
+    for (const path of ['/health', '/does-not-exist']) {
+      const res = await app.request(path);
+      const h = res.headers;
+      expect(h.get('content-security-policy')).toContain("default-src 'none'");
+      expect(h.get('content-security-policy')).toContain("frame-ancestors 'none'");
+      expect(h.get('x-frame-options')).toBe('DENY');
+      expect(h.get('x-content-type-options')).toBe('nosniff');
+      expect(h.get('referrer-policy')).toBe('no-referrer');
+      expect(h.get('strict-transport-security')).toMatch(/max-age=\d+/);
+      expect(h.get('cache-control')).toBe('no-store');
+      expect(h.get('x-request-id')).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+      expect(h.get('x-powered-by')).toBeNull();
+    }
+  });
+});
+
+describe('CORS allowlist', () => {
+  it('allows listed origins with credentials', async () => {
+    const { app } = await make();
+    const res = await app.request('/health', { headers: { origin: ORIGIN } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    expect(res.headers.get('access-control-allow-credentials')).toBe('true');
+    const preflight = await app.request('/auth/sign-in/email', {
+      method: 'OPTIONS',
+      headers: { origin: ORIGIN, 'access-control-request-method': 'POST' },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-methods')).toContain('POST');
+  });
+
+  it('rejects a disallowed origin (including preflight) with 403 and no CORS headers', async () => {
+    const { app } = await make();
+    for (const init of [
+      { headers: { origin: DISALLOWED } },
+      {
+        method: 'OPTIONS',
+        headers: { origin: DISALLOWED, 'access-control-request-method': 'POST' },
+      },
+      { headers: { origin: 'null' } },
+    ]) {
+      const res = await app.request('/health', init);
+      expect(res.status).toBe(403);
+      expect((await errorOf(res)).code).toBe('ORIGIN_NOT_ALLOWED');
+      expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    }
+  });
+
+  it('requires an Origin on cookie-authenticated state-changing requests (CSRF)', async () => {
+    const { app } = await make();
+    const res = await app.request('/auth/sign-out', {
+      method: 'POST',
+      headers: { cookie: 'arbio.session_token=x' },
+    });
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('ORIGIN_NOT_ALLOWED');
+  });
+});
+
+describe('request size limits', () => {
+  const echo = (app: Hono<AppEnv>) => {
+    app.post('/echo', async (c) => c.json({ size: (await c.req.text()).length }));
+  };
+
+  it('returns 413 for an oversized body (with and without Content-Length)', async () => {
+    const { app } = await make({
+      bodyLimits: { defaultBytes: 1024, authBytes: 256, intakeBytes: 4096 },
+      extend: echo,
+    });
+    const big = 'x'.repeat(2048);
+    const streamed = await app.request('/echo', { method: 'POST', body: big });
+    expect(streamed.status).toBe(413);
+    expect((await errorOf(streamed)).code).toBe('PAYLOAD_TOO_LARGE');
+    const declared = await app.request('/echo', {
+      method: 'POST',
+      body: big,
+      headers: { 'content-length': String(big.length) },
+    });
+    expect(declared.status).toBe(413);
+    const fine = await app.request('/echo', { method: 'POST', body: 'x'.repeat(512) });
+    expect(fine.status).toBe(200);
+    const auth = await app.request('/auth/sign-in/email', {
+      method: 'POST',
+      body: 'x'.repeat(512),
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    });
+    expect(auth.status).toBe(413);
+  });
+});
+
+describe('typed errors', () => {
+  const routes = (app: Hono<AppEnv>) => {
+    app.get('/boom', () => {
+      throw new Error('boom: db password=hunter2 for sarah@example.com');
+    });
+    app.post('/validate', async (c) => {
+      z.object({ amount: z.number().positive(), note: z.string() }).parse(await c.req.json());
+      return c.json({ ok: true });
+    });
+  };
+
+  it('a thrown error becomes 500 INTERNAL_ERROR with no stack or message, logged redacted', async () => {
+    const test = await make({ extend: routes });
+    const res = await test.app.request('/boom');
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      error: { code: 'INTERNAL_ERROR', message: 'Internal server error' },
+    });
+    expect(text).not.toMatch(/boom|hunter2|sarah|at .*\.ts|Error:/);
+    const logged = test.logs.find((l) => l.includes('unhandled error')) ?? '';
+    expect(logged).toContain('[EMAIL]');
+    expect(logged).not.toMatch(/sarah@example\.com|stack/);
+  });
+
+  it('validation errors list paths and messages but never the input values', async () => {
+    const { app } = await make({ extend: routes });
+    const res = await app.request('/validate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: -5, note: 42 }),
+    });
+    expect(res.status).toBe(400);
+    const error = await errorOf(res);
+    expect(error.code).toBe('VALIDATION_FAILED');
+    expect(error.issues?.map((i) => i.path).sort()).toEqual(['amount', 'note']);
+    expect(JSON.stringify(error)).not.toContain('-5');
+  });
+
+  it('unknown routes answer a typed 404', async () => {
+    const { app } = await make();
+    const res = await app.request('/nope');
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toEqual({ code: 'NOT_FOUND', message: 'Not found' });
+  });
+});
+
+describe('local rate limiter', () => {
+  it('limits /guest/* per client (429 + Retry-After) before token checks', async () => {
+    const { app } = await make({ rateLimits: { guest: { windowMs: 60_000, max: 3 } } });
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i++) statuses.push((await app.request('/guest/status')).status);
+    expect(statuses).toEqual([401, 401, 401, 429, 429]);
+  });
+
+  it('keeps separate buckets per client IP when behind a trusted proxy', async () => {
+    t = await createTestApp(
+      { rateLimits: { guest: { windowMs: 60_000, max: 1 } } },
+      { TRUST_PROXY: 'true' },
+    );
+    const from = (ip: string) =>
+      t?.app.request('/guest/status', { headers: { 'x-forwarded-for': `203.0.113.9, ${ip}` } });
+    expect((await from('198.51.100.1'))?.status).toBe(401);
+    expect((await from('198.51.100.1'))?.status).toBe(429);
+    expect((await from('198.51.100.2'))?.status).toBe(401);
+  });
+});
+
+describe('Aikido Zen wiring', () => {
+  it('calls setUser with an opaque id before the Zen middleware runs', async () => {
+    const seen: string[] = [];
+    let current: string | null = null;
+    const test = await make({
+      zen: {
+        setUser: (u) => {
+          current = u.id;
+        },
+        addHonoMiddleware: (app) => {
+          app.use('*', async (c, next) => {
+            seen.push(current ?? 'anonymous');
+            if (current?.startsWith('staff:') && c.req.path === '/me') {
+              return c.text('You are blocked by Zen.', 403);
+            }
+            await next();
+            return undefined;
+          });
+        },
+      },
+    });
+    await test.app.request('/health');
+    const account = await provision(test);
+    const cookie = await signInWithTotp(test, account);
+    const blocked = await test.app.request('/me', { headers: { cookie, origin: ORIGIN } });
+    expect(blocked.status).toBe(403);
+    expect(await blocked.text()).toContain('Zen');
+    expect(seen[0]).toBe('anonymous');
+    expect(seen.at(-1)).toMatch(/^staff:[A-Za-z0-9]+$/);
+    expect(seen.join(' ')).not.toContain(account.spec.email);
+  });
+});
+
+describe('access log', () => {
+  it('logs method, path and status as JSON without query strings', async () => {
+    const test = await make();
+    await test.app.request('/health?token=super-secret-token');
+    const line = test.logs.map((l) => JSON.parse(l)).find((l) => l.msg === 'request');
+    expect(line).toMatchObject({ method: 'GET', path: '/health', status: 200 });
+    expect(JSON.stringify(test.logs)).not.toContain('super-secret-token');
+  });
+});
