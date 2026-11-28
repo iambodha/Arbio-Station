@@ -1,3 +1,4 @@
+import { getGuestToken } from './api/guestToken';
 import type { MicrophoneState } from '../../../voice/apps/web/src/lib/sessionReducer';
 import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
 // Vibbodh's browser runtime, reused as is (apps/web owns these files).
@@ -13,7 +14,7 @@ import type { UploadRef } from './types';
 export type ChatMessage = { id: string; from: 'guest' | 'station' | 'human' | 'system'; author?: string; text: string; at: string; photo?: UploadRef; final: boolean };
 export type VoiceNotice = 'micDenied' | 'voiceLost';
 export interface VoiceClient {
-  start(opts: { locale: Locale; unitId: string }): Promise<void>;
+  start(opts: { locale: Locale; unitId: string; reservationId?: string }): Promise<void>;
   stop(): Promise<void>;
   /** Sends a typed guest turn. Not echoed: the screen shows typed text itself, at once. Spoken turns arrive via onMessage. */
   sendText(text: string): void;
@@ -57,9 +58,12 @@ class RealVoiceClient implements VoiceClient {
   private sequence = 0;
   private language: Language = 'en';
 
-  async start({ locale, unitId }: { locale: Locale; unitId: string }): Promise<void> {
+  async start({ locale, unitId, reservationId }: { locale: Locale; unitId: string; reservationId?: string }): Promise<void> {
     this.language = toLanguage(locale);
-    const body = { language: this.language, humanLanguage: 'de' as const, transport: 'local' as const };
+    // With a guest token the voice server verifies the guest against the case API and answers with
+    // the guest token only (INTEGRATION.md §4.1); the token is never shown or logged here.
+    const guestToken = reservationId ? getGuestToken(reservationId) : null;
+    const body = { language: this.language, humanLanguage: 'de' as const, transport: 'local' as const, ...(guestToken ? { guestToken } : {}) };
     // His schema is strict today, so a body with unitId is a 400: retry without it. TODO(connect): Vibbodh accepts unitId.
     let res = await post({ ...body, unitId });
     if (res.status === 400) res = await post(body);
@@ -67,7 +71,7 @@ class RealVoiceClient implements VoiceClient {
     const created = (await res.json()) as SessionCreated;
     // His `demo` flag also needs Gradium transcription; Gemini voice alone is enough for the guest. No voice key: use our mock.
     if (!created.session.providers?.some(p => p.id === 'gemini-voice' && p.configured)) throw new Error('provider keys missing');
-    this.humanLink = new URL(created.links.human, location.origin).href; // carries the human token: Station shows it only with ?demo=1
+    this.humanLink = created.links.human ? new URL(created.links.human, location.origin).href : undefined; // carries the human token: Station shows it only with ?demo=1
     this.applySnapshot(created.session);
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';

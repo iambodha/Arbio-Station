@@ -19,7 +19,7 @@ const isDemo = (params: URLSearchParams) => { if (params.get('demo') === '1') re
 /** Talk to Station: one thread for typed and push-to-talk turns. AI turns are always labelled "Station (AI)". */
 export default function Station() {
   const t = useT();
-  const { stay } = useStay();
+  const { stay, reservationId } = useStay();
   const [params] = useSearchParams();
   const voice = useRef<VoiceClient | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -58,7 +58,7 @@ export default function Station() {
       const l = m.from === 'guest' && m.final ? parseLocaleCommand(m.text) : null; // spoken "switch to Italian"
       if (l && l !== getLocale()) switchTo(l);
     });
-    void v.start({ locale: getLocale(), unitId: stay.unitId }).then(() => {
+    void v.start({ locale: getLocale(), unitId: stay.unitId, reservationId }).then(() => {
       if (gone) return;
       started.current = true;
       queued.current.splice(0).forEach(x => v.sendText(x));
@@ -69,7 +69,7 @@ export default function Station() {
     });
     return () => { gone = true; off(); void v.stop(); voice.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one session per visit; ?q= is read once on load
-  }, [stay.unitId]);
+  }, [stay.unitId, reservationId]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]); // block body: newer Chromium returns a Promise
   useEffect(() => { if (voiceMode) holdRef.current?.focus(); }, [voiceMode]);

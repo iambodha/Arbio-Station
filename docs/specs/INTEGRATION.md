@@ -120,9 +120,10 @@ only (`apps/voice/apps/server`). The secret never reaches a browser or the LLM.
    tracked inside voice only (the strict `IntentSchema.details` has no `verification` key, and
    we keep it that way). Unverified links never send `guest_needs_backup_access`. Promotion to **verified** needs the
    caller to confirm the booking reference (`channelReservationId` or `externalId`) or arrival
-   date + surname; only then the voice server may obtain a guest token (NEEDS-API:
-   `POST /intake/guest-token`, HMAC-signed, `{ reservationId, verification }` → `{ token }`,
-   audited). Until that endpoint exists: no status read-back over the phone.
+   date + surname; only then the voice server may obtain a guest token via
+   `intake.guestToken({ reservationId, verification: 'phone_booking_ref_confirmed' })` →
+   `POST /intake/guest-token` (HMAC-signed, strict, 20/min, token lives ≤ 1 h, audited as an
+   `intake_log` row without the token; only check-in − 1 day … check-out + 24 h).
 3. No match → no `reservationId`; voice only gives general help and offers a callback; it may
    send an `external-event` `phone_call` (no personal data in `text`).
 
@@ -153,7 +154,8 @@ never.
 | `ARBIO_API_URL` | voice server | `http://localhost:8787` |
 | `INTAKE_WEBHOOK_SECRET` | voice server, e2e | same value as the API's |
 | `WEB_ORIGIN` | voice server | `http://localhost:5174` must also be accepted (guest app); today `http://localhost:5173` |
-| `E2E_API_URL`, `E2E_*` | `pnpm e2e` | see `scripts/e2e` (Lane API) |
+| `DEMO_CREDENTIALS_FILE` | api (DEMO_MODE only) | path; the API writes demo staff email/password/TOTP secret there (0600) |
+| `E2E_API_URL`, `E2E_CREDENTIALS_FILE`, `E2E_ORIGIN`, `E2E_PORT` | `pnpm e2e`, `pnpm e2e:local` | see `scripts/e2e.ts`, `scripts/e2e-local.ts` |
 
 Ports: API 8787 · voice server 3001 · Bipo console 5173 · web (guest + staff) 5174.
 
@@ -176,3 +178,14 @@ same building) → card in the right team's `GET /inbox` → that team's staff c
 - Never break `pnpm check` (root: typecheck + lint + tests for tickets, api-client, api, voice,
   web). Commit small, push often (`git push origin HEAD`).
 - No secrets, codes or personal data in commits, logs, prompts or test snapshots.
+
+## 8. Integration log (step 2)
+
+- Merged `lane-api-int` → `lane-voice-int` → `lane-ui-int` into `integration`; `pnpm check`
+  and `pnpm e2e:local` after each.
+- Fix at merge: the API sends `priorityReasons` as `string[]`; the staff UI had assumed
+  structured reasons (Buildings/TicketTree adapted).
+- Fix at merge: the guest app now passes its guest token to `POST /api/sessions` (voice) and
+  tolerates the missing operator link in that response.
+- Voice keeps a local signed `requestGuestToken`; `intake.guestToken` in api-client is the
+  same call (fold in later).

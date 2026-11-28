@@ -91,13 +91,13 @@ export function BuildingDetail() {
           <h3 className="ark-t-display-16 flex items-center gap-2"><StatusDot tone={PRIORITY_TONE[p] ?? 'ink'} halo={p === 'urgent'} />{p} ({b.openTickets[p].length})</h3>
           <ul className="m-0 flex list-none flex-col p-0">
             {b.openTickets[p].map(t => {
-              const reasons = (t as { priorityReasons?: { code: string; text: string; sources: { file: string; id: string }[] }[] }).priorityReasons ?? [];
+              const reasons = t.priorityReasons ?? [];
               return (
                 <li key={t.id}>
                   <div className="flex flex-col gap-1 py-3">
                     <TextLink to={`/staff/tickets/${encodeURIComponent(t.id)}`} className="ark-t-display-16 self-start">{t.title}</TextLink>
                     <p className="ark-t-display-14 text-[var(--ark-text-subtle)]">{t.ticketKind} · {t.status} · {teamLabel(t.owningTeam)} · {t.assignee ?? 'unassigned'} · due {when(t.dueAt)}{t.unitIds.length ? ` · ${t.unitIds.map(id => unitName.get(id) ?? id).join(', ')}` : ''}</p>
-                    {reasons.map(r => <p key={r.code} className="ark-t-display-14">Priority because: {r.text}<Sources sources={r.sources} /></p>)}
+                    {reasons.map(r => <p key={r} className="ark-t-display-14">Priority because: {r}</p>)}
                     <p className="ark-t-display-14"><ActorLine actor={t.nextActor} /></p>
                   </div>
                   <Divider />

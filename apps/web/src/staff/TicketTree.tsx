@@ -15,8 +15,9 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 /** Priority reasons: `priorityReasons` when the API sends it (NEEDS), else the reasons of the ticket's proposals. */
 function priorityReasons(t: Record<string, unknown>): Reason[] {
-  const direct = t.priorityReasons;
-  if (Array.isArray(direct)) return direct as Reason[];
+  // The API sends priorityReasons as plain strings (from PriorityChanged.reasons).
+  const direct = Array.isArray(t.priorityReasons) ? t.priorityReasons.filter((r): r is string => typeof r === 'string') : [];
+  if (direct.length > 0) return direct.map((text, i) => ({ code: `priority-${i}`, text, sources: [] }));
   const props = Array.isArray(t.proposals) ? (t.proposals as { reasons?: Reason[] }[]) : [];
   const seen = new Set<string>();
   return props.flatMap(p => p.reasons ?? []).filter(r => (seen.has(r.code) ? false : (seen.add(r.code), true)));

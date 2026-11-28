@@ -83,6 +83,8 @@ export interface TicketChildSummary {
   readonly assignee: string | null;
   readonly dueAt: string | null;
   readonly nextActor: NextActor | null;
+  /** Plain-text reasons from PriorityChanged (may be absent on child summaries). */
+  readonly priorityReasons?: readonly string[];
 }
 
 export interface TicketTreeResponse {
