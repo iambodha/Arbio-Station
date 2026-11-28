@@ -4,12 +4,12 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-// Vibbodh's server only accepts origin :5173, so rewrite it on HTTP and WS proxy requests,
+// Vibbodh's server only accepts origin :5173 and Host :5173/:3001, so rewrite both on HTTP and WS proxy requests,
 // but only when the request really comes from this dev server's own page (blocks cross-site hijacking).
 const ORIGIN = 'http://localhost:5173';
 const OWN = new Set(['http://localhost:5174', 'http://127.0.0.1:5174']);
 const rewrite = (r: { setHeader(k: string, v: string): void }, req: { headers: { origin?: string } }) => {
-  if (req.headers.origin && OWN.has(req.headers.origin)) r.setHeader('origin', ORIGIN);
+  if (req.headers.origin && OWN.has(req.headers.origin)) { r.setHeader('origin', ORIGIN); r.setHeader('host', 'localhost:5173'); }
 };
 
 // Dev-only: writes staff case Markdown to <repo>/docs/cases/<reservationId>/<caseId>.md. This writes files, so ids are

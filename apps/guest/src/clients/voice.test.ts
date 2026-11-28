@@ -21,8 +21,8 @@ describe('createVoiceClient', () => {
     await v.stop();
   });
 
-  it('falls back when the server has no provider keys (session.demo)', async () => {
-    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ session: { demo: true }, tokens: {}, links: {} }), { status: 201 }));
+  it('falls back when the server has no Gemini voice key', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ session: { demo: true, providers: [{ id: 'gemini-voice', configured: false }] }, tokens: {}, links: {} }), { status: 201 }));
     const v = createVoiceClient();
     await v.start({ locale: 'de', unitId: 'u' });
     expect(v.live).toBe(false);

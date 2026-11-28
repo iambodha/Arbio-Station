@@ -65,7 +65,8 @@ class RealVoiceClient implements VoiceClient {
     if (res.status === 400) res = await post(body);
     if (!res.ok) throw new Error(`session ${res.status}`);
     const created = (await res.json()) as SessionCreated;
-    if (created.session.demo) throw new Error('provider keys missing'); // his server's own fallback: use ours instead
+    // His `demo` flag also needs Gradium transcription; Gemini voice alone is enough for the guest. No voice key: use our mock.
+    if (!created.session.providers?.some(p => p.id === 'gemini-voice' && p.configured)) throw new Error('provider keys missing');
     this.humanLink = new URL(created.links.human, location.origin).href; // carries the human token: Station shows it only with ?demo=1
     this.applySnapshot(created.session);
 
