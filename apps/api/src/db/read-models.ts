@@ -13,7 +13,7 @@ import {
   TeamIdSchema,
   TicketKindSchema,
 } from '@arbio-station/tickets';
-import { type AnyColumn, and, asc, desc, eq, inArray, lt, type SQL, sql } from 'drizzle-orm';
+import { type AnyColumn, and, asc, desc, eq, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from './client.js';
 import {
@@ -378,7 +378,14 @@ export interface AuditQuery {
 /** Newest first. */
 export const listAudit = async (db: Db, query: AuditQuery): Promise<AuditRow[]> => {
   const conditions: SQL[] = [];
-  if (query.ticketId !== undefined) conditions.push(eq(auditTrail.ticketId, query.ticketId));
+  // A ticket's trail includes its subtickets: rows of the ticket, or of its own stream.
+  if (query.ticketId !== undefined) {
+    const own = or(
+      eq(auditTrail.ticketId, query.ticketId),
+      eq(auditTrail.streamId, query.ticketId),
+    );
+    if (own) conditions.push(own);
+  }
   if (query.actorId !== undefined) conditions.push(eq(auditTrail.actorId, query.actorId));
   if (query.buildingId !== undefined) conditions.push(eq(auditTrail.buildingId, query.buildingId));
   if (query.streamId !== undefined) conditions.push(eq(auditTrail.streamId, query.streamId));

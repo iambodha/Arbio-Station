@@ -172,6 +172,20 @@ export const DEMO_BOOTSTRAP: readonly DemoIntake[] = [
   intent('demo-S07-0805', RSV.arjun, 'guest_requests_extension', berlin('2026-11-28T08:05'), {
     requestedDate: '2026-12-07',
   }),
+  // Not in situations.json: the spec's S07 priority scenario needs an open repair in Hofgarten.
+  // Before 14:20 a move to Top 12 makes it low; the 14:20 booking takes Top 12 → urgent.
+  guestCase('demo-S07-shower-0930', {
+    conversationId: 'conv-s07-shower',
+    reservationId: RSV.arjun,
+    reportedAt: berlin('2026-11-28T09:30'),
+    language: 'en',
+    category: 'equipment',
+    title: 'Shower in the bathroom does not work',
+    summary: 'No water from the shower head; the bath tap works.',
+    suggestedPriority: 'medium',
+    symptoms: ['no water from the shower'],
+    impact: { nightsAffected: 2, severity: 'major' },
+  }),
   guestCase('demo-S12-0812', {
     conversationId: CONV.owen,
     reservationId: RSV.owen,

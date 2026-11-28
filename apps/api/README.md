@@ -79,6 +79,11 @@ Errors are always `{ error: { code, message, issues? } }` (no stack traces, no i
 | `GET /inbox` | staff | decision cards for my team and role, most urgent first |
 | `POST /decisions` | staff | `{ cardId, outcome, optionId?, edits?, reason? }` or `{ decisions: [...] }` (several cards) → per-card results (200 / 207 / 422) |
 | `GET /queue` | staff | my team's queue (tickets owned by or waiting for my team) |
+| `GET /approvals` | staff | "waiting for approval" (read table): my team's cards; a lead sees all |
+| `POST /tickets/:id/actions/:actionId/execute` | staff | a person executes an approved `human_only` action (`{ result? }`) |
+| `GET /learning` | lead | acceptance stats, rule and autonomy suggestions, policy versions |
+| `POST /learning/rules/:id/approve`, `/reject` | lead | decide a rule suggestion (`{ reason }`; approved = new policy version) |
+| `POST /learning/autonomy/:id/dismiss`, `POST /learning/promote` | lead | dismiss, or promote an action type to `safe_auto` (`{ actionType, reason }`; never for code, unlock, refund, cancellation, flat changes, owner contact) |
 | `GET /tickets/:id` | staff | incident, case or subticket with `children[]` and `nextActor` |
 | `POST /tickets/:id/claim` | staff | owning team only (a lead may take over) |
 | `POST /tickets/:id/release` | staff | `{ reason }`; assignee or lead |
@@ -86,7 +91,7 @@ Errors are always `{ error: { code, message, issues? } }` (no stack traces, no i
 | `POST /tickets/:id/accept`, `/decline` | staff | receiving team (or named person, or a lead); decline needs `{ reason }` |
 | `POST /tickets/:id/escalate` | staff | open or join the building incident (HOW_WE_WORK §11.2) |
 | `GET /buildings`, `GET /buildings/:id` | staff | building views: units, occupancy now and 7 nights, free units, open tickets, who acts next |
-| `POST /guest-links` | staff | `{ reservationId }` → `{ token, expiresAt }` (check-out + 24 h) |
+| `POST /guest-links` | Guest Communication or lead | `{ reservationId }` → `{ token, expiresAt }` (check-out + 24 h) |
 | `GET /stream` | staff | SSE: `{ streamId, seq, type, occurredAt }` notices after each projection; heartbeat |
 | `GET /audit/tickets/:id`, `/audit/buildings/:id` | staff | audit trail (who, session, MFA, approving human, event type, when) |
 | `GET /audit/people/:staffId` | staff | own trail; others' for leads and seniors |
@@ -98,7 +103,7 @@ Errors are always `{ error: { code, message, issues? } }` (no stack traces, no i
 | `POST /guest/intents` | guest | `{ intentId, kind, ticketId?, details? }`; reservation from the token |
 | `POST /guest/backup-code` | guest | the backup code a person approved; booking window only; refused when sources disagree |
 | `POST /demo/reset` | lead, `DEMO_MODE` | fresh demo station at Sat 28 Nov 10:00 (Berlin) |
-| `POST /demo/advance` | lead, `DEMO_MODE` | `{ until }`: play situations.json up to that time through the real intake path |
+| `POST /demo/advance` | lead, `DEMO_MODE` | `{ until }`: play situations.json up to that time through the station's intake handlers (the same schemas and handlers as `/intake/*`, without HTTP and HMAC) |
 
 Intake is idempotent per `extractionId` / `intentId` / `eventId`: a repeat answers 200 with
 `duplicate: true`. New input answers 202 `{ ticketId, duplicate: false, proposalIds }`.
@@ -123,7 +128,9 @@ signed webhook / guest app / staff ──> Station (one write lock)
    ──> /stream notices (after the projection)
 ```
 
-- **Proposals, not actions:** intake records proposals; people decide on cards; only
+- **Proposals, not actions:** intake records proposals; people decide on cards; approved
+  `one_tap` actions then run as the system; executed moves and extensions become occupancy
+  changes that re-assess priority (like new bookings and cancellations); only
   `safe_auto` actions run automatically (as the system).
 - **Learning:** every decision is observed on the `policy` stream; approved rules are applied
   as versioned config on the next request.
@@ -131,8 +138,9 @@ signed webhook / guest app / staff ──> Station (one write lock)
   every minute. In demo mode business time is a simulated clock that only `/demo/advance` moves.
 - **Demo mode** runs the station on its own in-memory database: production events are never
   touched, and `/demo/reset` swaps in a fresh station (the append-only table is never edited).
-- **Intake log** (`intake_log`, insert-only): idempotency receipts, plus occupancy and job
-  changes that are replayed after a restart.
+- **Intake log** (`intake_log`, insert-only): idempotency receipts only. Occupancy and
+  cleaning-plan changes are events on the `station` stream (hash-chained) and are replayed
+  from there after a restart, together with guest links and guest-app intents.
 
 Tables: `events`, `personal_data`, `ticket_tree`, `team_queue`, `approvals_waiting`,
 `building_view`, `audit_trail`, `projection_checkpoints`, `intake_log`, Better Auth tables.

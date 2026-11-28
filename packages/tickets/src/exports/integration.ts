@@ -12,6 +12,8 @@ export {
 } from '../core/decide-access.js';
 /** Whether an action's owner consent is satisfied (granted, overridden or not needed). */
 export { isConsentSatisfied } from '../core/queries.js';
+/** Redaction for text that becomes an event (names, contacts, codes, every pack secret). */
+export { packSecretsOf, redactForEvent } from '../core/redact.js';
 /** Demo script (Phase 3): what the outside world sends when situations.json plays out. */
 export {
   DEMO_BOOTSTRAP,

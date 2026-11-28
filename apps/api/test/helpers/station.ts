@@ -1,6 +1,7 @@
 import {
   type ArbioDataSource,
   loadArbioDataSource,
+  packSecretsOf,
   SequentialIdGenerator,
   SimulatedClock,
 } from '@arbio-station/tickets';
@@ -148,16 +149,8 @@ export const call = (
     }),
   );
 
-/** Every access code, key box code and wifi password of the pack, and the codes in notes. */
-export const knownSecrets = (data: ArbioDataSource): string[] => {
-  const codes = new Set(['2580', '1937', '3307', '4471', '8124']);
-  for (const unit of data.units()) {
-    for (const r of data.reservationsForUnit(unit.resourceId)) {
-      for (const c of data.accessCodesForReservation(r.resourceId)) codes.add(c.code);
-    }
-  }
-  return [...codes];
-};
+/** Every secret of the pack (access codes, default lock codes, key box codes, wifi passwords). */
+export const knownSecrets = (data: ArbioDataSource): string[] => [...packSecretsOf(data)];
 
 /** Guest names, emails and phones of every reservation in the pack. */
 export const knownPersonalData = (data: ArbioDataSource): string[] => {
@@ -174,7 +167,10 @@ export const knownPersonalData = (data: ArbioDataSource): string[] => {
 export const expectNoSecretsOrPersonalData = (value: unknown, data: ArbioDataSource): void => {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   for (const code of knownSecrets(data)) {
-    expect(text, `leaks a code`).not.toMatch(new RegExp(`(?<![0-9])${code}(?![0-9])`));
+    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(text, 'leaks a code').not.toMatch(
+      new RegExp(`(?<![0-9A-Za-z])${escaped}(?![0-9A-Za-z])`),
+    );
   }
   for (const pii of knownPersonalData(data)) expect(text, 'leaks personal data').not.toContain(pii);
 };

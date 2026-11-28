@@ -3,12 +3,15 @@ import {
   type ArbioDataSource,
   applyOccupancyChanges,
   assessPriority,
+  backupAccessGate,
+  backupKeyBoxCodes,
   bindNewTicket,
   buildDecisionCards,
   type Case,
   type CaseEvent,
   CaseService,
   type Clock,
+  CODE_RELEASE_ACTIONS,
   type CommandInput,
   type CoreConfig,
   checkRepair,
@@ -29,12 +32,15 @@ import {
   type Intent,
   IntentSchema,
   intentFactCommands,
+  isConsentSatisfied,
   isTerminal,
+  type LearningCommandInput,
+  type LearningEvent,
   LearningService,
+  type LearningState,
   mapIntent,
   newTicketOf,
   type OccupancyChange,
-  OccupancyChangeSchema,
   ok,
   type Planner,
   type PlannerInput,
@@ -42,28 +48,28 @@ import {
   type Proposal,
   type Result,
   reassessOnOccupancyChange,
+  redactForEvent,
   rootTicketOf,
   runDecision,
+  STATION_STREAM_ID,
   type StaffActor,
+  type StationEvent,
+  type StationEventType,
   SYSTEM_ACTOR,
+  stationEvent,
   toGuestView,
   validateOccupancyChange,
 } from '@arbio-station/tickets';
 import { z } from 'zod';
 import type { GuestActor } from '../context.js';
 import type { Db } from '../db/client.js';
-import {
-  findIntake,
-  type IntakeEntry,
-  type IntakeKind,
-  listIntake,
-  recordIntake,
-} from '../db/intake-log.js';
+import { findIntake, type IntakeKind, recordIntake } from '../db/intake-log.js';
 import type { Logger } from '../logging/logger.js';
 import {
   createCaseEventStore,
   createDomainEventStore,
   createLearningEventStore,
+  createStationEventStore,
   type PostgresEventStore,
 } from '../store/postgres-event-store.js';
 import type { EventBus } from '../stream/bus.js';
@@ -147,10 +153,12 @@ export type BackupCodeRelease =
       readonly released: true;
       /** Shown to the guest once; never stored or logged. */
       readonly codes: readonly {
+        readonly kind: 'key_box' | 'smart_lock_code';
+        /** The slc-… id, or the source that states the key box code. */
         readonly resourceId: string;
-        readonly lockId: string;
+        readonly lockId: string | null;
         readonly code: string;
-        readonly validUntil: string;
+        readonly validUntil: string | null;
       }[];
     }
   | {
@@ -178,6 +186,42 @@ const approversOf = (config: CoreConfig): StaffActor[] =>
     roles: [...m.roles],
   }));
 
+/** What a proposal would do, for comparing two proposals (kinds, actions, guests). */
+const signatureOf = (p: Proposal): string =>
+  JSON.stringify(
+    p.steps.map((st) =>
+      st.kind === 'propose_action'
+        ? [st.kind, st.actionType, st.params.reservationId ?? null]
+        : st.kind === 'guest_message'
+          ? [st.kind, st.templateKey, st.reservationId]
+          : [st.kind],
+    ),
+  );
+
+/**
+ * True when the ticket already has the same undecided proposal, or the same action is already
+ * proposed or approved for that guest (e.g. the guest asks twice for the backup code).
+ */
+const duplicateOf = (ticket: Case, proposal: Proposal): boolean => {
+  const decided = new Set(
+    ticket.decisions.flatMap((d) => (d.subject.kind === 'proposal' ? [d.subject.proposalId] : [])),
+  );
+  const signature = signatureOf(proposal);
+  if (ticket.proposals.some((p) => !decided.has(p.id) && signatureOf(p) === signature)) return true;
+  const actions = proposal.steps.filter((st) => st.kind === 'propose_action');
+  return (
+    actions.length > 0 &&
+    actions.every((st) =>
+      ticket.actions.some(
+        (a) =>
+          a.type === st.actionType &&
+          (a.state === 'proposed' || a.state === 'approved') &&
+          (a.params.reservationId ?? null) === (st.params.reservationId ?? null),
+      ),
+    )
+  );
+};
+
 /**
  * The station: the tickets core (CaseService, LearningService, the planner) on top of the
  * Postgres event store, plus the projector that keeps the read tables and /stream current.
@@ -187,8 +231,8 @@ const approversOf = (config: CoreConfig): StaffActor[] =>
  *   concurrency still guards the streams).
  * - After every write the projector runs, and only then are /stream notices published, so a
  *   client that refetches on a notice reads the new state.
- * - Proposals are recorded, never executed: a person decides on the card. Only actions whose
- *   tier is safe_auto run automatically (as the system).
+ * - Proposals are recorded, never executed: a person decides on the card. Without a person,
+ *   only safe_auto actions run, and one_tap actions once a person approved them.
  */
 export class Station {
   readonly #deps: StationDeps;
@@ -197,6 +241,12 @@ export class Station {
   readonly #learning: LearningService;
   readonly #jobPlan: InMemoryJobPlan;
   readonly #planner: Planner;
+  readonly #station: PostgresEventStore<StationEvent>;
+  #stationVersion = 0;
+  /** Refs of occupancy changes already recorded (external event ids, executed actions). */
+  readonly #occupancyRefs = new Set<string>();
+  /** Events up to here were scanned for executed moves and extensions. */
+  #scanPosition = 0;
   #changes: OccupancyChange[] = [];
   #data: ArbioDataSource;
   #queue: Promise<unknown> = Promise.resolve();
@@ -205,6 +255,7 @@ export class Station {
     this.#deps = deps;
     this.#cases = createCaseEventStore(deps.db, { clock: deps.clock });
     this.#all = createDomainEventStore(deps.db, { clock: deps.clock });
+    this.#station = createStationEventStore(deps.db, { clock: deps.clock });
     this.#learning = new LearningService({
       store: createLearningEventStore(deps.db, { clock: deps.clock }),
       clock: deps.clock,
@@ -216,26 +267,31 @@ export class Station {
     this.#data = deps.pack;
   }
 
-  /** Opens the station: replays occupancy and cleaning-plan changes, then projects. */
+  /**
+   * Opens the station: replays the occupancy and cleaning-plan changes recorded on the station
+   * stream (hash-chained), catches up on executed moves and extensions, then projects.
+   */
   static async open(deps: StationDeps): Promise<Station> {
     const station = new Station(deps);
-    for (const entry of await listIntake(deps.db, ['occupancy_change', 'job_change'])) {
-      if (entry.kind === 'occupancy_change') {
-        const change = OccupancyChangeSchema.safeParse(entry.payload);
-        if (change.success) station.#changes.push(change.data);
-      } else {
-        const job = JobChangeSchema.safeParse(entry.payload);
-        if (job.success) {
-          await station.#jobPlan.reschedule(
-            job.data.jobId,
-            { scheduledDate: job.data.scheduledDate, scheduledTime: job.data.scheduledTime },
-            job.data.reason,
-          );
-        }
+    const recorded = await station.#station.load(STATION_STREAM_ID);
+    station.#stationVersion = recorded.length;
+    for (const e of recorded) {
+      if (e.type === 'OccupancyChangeRecorded') {
+        station.#changes.push(e.payload.change);
+        station.#occupancyRefs.add(e.payload.ref);
+      } else if (e.type === 'CleaningPlanChanged') {
+        await station.#jobPlan.reschedule(
+          e.payload.jobId,
+          { scheduledDate: e.payload.scheduledDate, scheduledTime: e.payload.scheduledTime },
+          e.payload.reason,
+        );
       }
     }
     station.#overlay();
-    await station.#serial(() => station.#project(true));
+    await station.#serial(async () => {
+      await station.#afterWrite();
+      await station.#project(true);
+    });
     return station;
   }
 
@@ -280,12 +336,18 @@ export class Station {
     return {
       reservationId,
       tickets: views,
+      // Same gate as the release itself: never "ready" when the release would be refused.
       backupCodeReady: tickets.some((c) =>
         c.actions.some(
           (a) =>
             a.type === 'release_backup_code' &&
-            a.state === 'approved' &&
-            a.params.reservationId === reservationId,
+            backupAccessGate({
+              state: c,
+              action: a,
+              actor: { source: 'guest', reservationId },
+              data: this.#data,
+              now: this.#deps.clock.now(),
+            }).ok,
         ),
       ),
     };
@@ -317,36 +379,71 @@ export class Station {
         }),
       );
       const proposalIds = await this.#record(svc, proposals);
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#receipt(key, 'guest_case', ticketId.value);
       await this.#project();
       return ok({ ticketId: ticketId.value, duplicate: false, proposalIds });
     });
   }
 
-  /** What the voice/chat bot (or the guest app) understood. Bots send intents, never actions. */
+  /** What the voice/chat bot understood. Bots send intents, never actions. */
   intakeIntent(raw: unknown): Promise<Result<IntakeResult, DomainError>> {
+    return this.#serial(() => this.#intakeIntent(raw, null));
+  }
+
+  /**
+   * An intent the verified guest sent through the guest app: recorded on the station stream
+   * with the guest's session (GuestIntentReceived), and the guest's statements become facts
+   * as the guest. The reservation always comes from the guest token.
+   */
+  guestIntent(guest: GuestActor, raw: unknown): Promise<Result<IntakeResult, DomainError>> {
     return this.#serial(async () => {
       const parsed = IntentSchema.safeParse(raw);
       if (!parsed.success) return err(validation(parsed.error.issues));
-      const intent = parsed.data;
-      const key = `intent:${intent.intentId}`;
-      const seen = await findIntake(this.#deps.db, key);
-      if (seen) return ok({ ticketId: seen.ticketId, duplicate: true, proposalIds: [] });
-
-      const { svc, config } = await this.#service();
-      const mapped = await this.#mapIntent(svc, config, intent);
-      if (!mapped.ok) return mapped;
-      const proposalIds = await this.#record(svc, [mapped.value], {
-        source: 'bot',
-        botId: intent.botId,
-      });
-      const ticketId = await this.#ticketOfProposal(svc, mapped.value, proposalIds);
-      await this.#autoExecute(svc);
-      await this.#receipt(key, 'intent', ticketId);
-      await this.#project();
-      return ok({ ticketId, duplicate: false, proposalIds });
+      if (parsed.data.reservationId !== guest.reservationId) {
+        return err(domainError('FORBIDDEN', 'An intent is only for the guest’s own reservation'));
+      }
+      const result = await this.#intakeIntent(parsed.data, guest);
+      if (result.ok && !result.value.duplicate) {
+        await this.#recordStation(
+          'GuestIntentReceived',
+          {
+            intentId: parsed.data.intentId,
+            reservationId: guest.reservationId,
+            kind: parsed.data.kind,
+            ticketId: result.value.ticketId,
+          },
+          guest,
+        );
+        await this.#project();
+      }
+      return result;
     });
+  }
+
+  async #intakeIntent(
+    raw: unknown,
+    guest: GuestActor | null,
+  ): Promise<Result<IntakeResult, DomainError>> {
+    const parsed = IntentSchema.safeParse(raw);
+    if (!parsed.success) return err(validation(parsed.error.issues));
+    const intent = parsed.data;
+    const key = `intent:${intent.intentId}`;
+    const seen = await findIntake(this.#deps.db, key);
+    if (seen) return ok({ ticketId: seen.ticketId, duplicate: true, proposalIds: [] });
+
+    const { svc, config } = await this.#service();
+    const mapped = await this.#mapIntent(svc, config, intent, guest);
+    if (!mapped.ok) return mapped;
+    const proposalIds = await this.#record(svc, [mapped.value], {
+      source: 'bot',
+      botId: intent.botId,
+    });
+    const ticketId = await this.#ticketOfProposal(svc, mapped.value, proposalIds);
+    await this.#afterWrite();
+    await this.#receipt(key, 'intent', ticketId);
+    await this.#project();
+    return ok({ ticketId, duplicate: false, proposalIds });
   }
 
   /** Technician notes, emails, device events, partner updates, new bookings, cancellations. */
@@ -363,8 +460,13 @@ export class Station {
       const { svc, config } = await this.#service();
       if (occupancy) {
         if (!occupancy.ok) return occupancy;
-        const result = await this.#applyOccupancy(config, occupancy.value);
-        await this.#receipt(key, 'occupancy_change', null, occupancy.value);
+        const result = await this.#applyOccupancy(
+          config,
+          occupancy.value,
+          key,
+          event.party ? { source: 'external_party', party: event.party } : SYSTEM_ACTOR,
+        );
+        await this.#receipt(key, 'occupancy_change', null);
         await this.#project();
         return ok({ ticketId: null, duplicate: false, proposalIds: result });
       }
@@ -400,7 +502,7 @@ export class Station {
         await this.#input(svc, config, { kind: 'external_event', event }),
       );
       const proposalIds = await this.#record(svc, proposals);
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#receipt(key, 'external_event', ticket?.id ?? null);
       await this.#project();
       return ok({ ticketId: ticket?.id ?? null, duplicate: false, proposalIds });
@@ -420,13 +522,18 @@ export class Station {
         change.reason,
       );
       if (!moved.ok) return moved;
-      await this.#receipt(
-        `job_change:${change.jobId}:${this.#deps.clock.now().toISOString()}`,
-        'job_change',
-        null,
-        change,
+      // On the station stream (hash-chained) and replayed into the job plan after a restart.
+      await this.#recordStation(
+        'CleaningPlanChanged',
+        {
+          jobId: change.jobId,
+          scheduledDate: change.scheduledDate,
+          scheduledTime: change.scheduledTime,
+          reason: redactForEvent(change.reason, this.#data, []),
+        },
+        SYSTEM_ACTOR,
       );
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#project();
       return ok({ ticketId: null, duplicate: false, proposalIds: [] });
     });
@@ -440,7 +547,7 @@ export class Station {
         await this.#input(svc, config, { kind: 'detector_sweep' }),
       );
       const proposalIds = await this.#record(svc, proposals);
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#project();
       return ok({ ticketId: null, duplicate: false, proposalIds });
     });
@@ -451,7 +558,7 @@ export class Station {
     return this.#serial(async () => {
       const { svc } = await this.#service();
       const events = await svc.tickAll();
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#project(true);
       return events;
     });
@@ -466,45 +573,85 @@ export class Station {
   releaseBackupCode(guest: GuestActor): Promise<Result<BackupCodeRelease, DomainError>> {
     return this.#serial(async () => {
       const { svc } = await this.#service();
+      const now = this.#deps.clock.now();
       const pending = (await svc.list()).flatMap((c) =>
         c.actions
           .filter(
             (a) =>
               a.type === 'release_backup_code' &&
               a.state === 'approved' &&
-              a.params.reservationId === guest.reservationId,
+              a.params.reservationId === guest.reservationId &&
+              c.refs.reservationIds.includes(guest.reservationId),
           )
-          .map((a) => ({ caseId: c.id, actionId: a.id })),
+          .map((a) => ({
+            c,
+            a,
+            gate: backupAccessGate({ state: c, action: a, actor: guest, data: this.#data, now }),
+          })),
       );
-      const first = pending[0];
-      if (!first) {
+      const target = pending.find((p) => p.gate.ok) ?? pending[0];
+      if (!target) {
         return err(domainError('UNKNOWN_ACTION', 'No backup code is approved for this stay'));
+      }
+      // A refusal is recorded once per action and reason; repeats answer from the same gate.
+      if (!target.gate.ok) {
+        const { rule, reason } = target.gate;
+        const history = await svc.history(target.c.id);
+        const seen = history.some(
+          (e) =>
+            e.type === 'PolicyEvaluated' &&
+            e.payload.actionId === target.a.id &&
+            !e.payload.allowed &&
+            e.payload.rule === rule,
+        );
+        if (seen) return ok({ released: false, denied: { rule, reason } });
       }
       const r = await svc.execute({
         type: 'ReleaseBackupCode',
-        caseId: first.caseId,
+        caseId: target.c.id,
         actor: guest,
-        actionId: first.actionId,
+        actionId: target.a.id,
         channel: 'guest_app',
       });
       if (!r.ok) return r;
       await this.#project();
       const [denied] = denialsOf(r.value.events);
       if (denied) return ok({ released: false, denied });
-      const refs = new Set(
-        r.value.events.flatMap((e) =>
-          e.type === 'AccessCodeReleased' ? [e.payload.resourceRef] : [],
-        ),
+      const released = r.value.events.flatMap((e) =>
+        e.type === 'AccessCodeReleased' ? [e.payload] : [],
       );
-      const codes = this.#data
-        .accessCodesForReservation(guest.reservationId)
-        .filter((c) => refs.has(c.resourceId))
-        .map((c) => ({
-          resourceId: c.resourceId,
-          lockId: c.smartLockResourceId,
-          code: c.code,
-          validUntil: c.validUntil,
-        }));
+      const unitId = this.#data.reservation(guest.reservationId)?.unitResourceId ?? '';
+      const lockCodes = this.#data.accessCodesForReservation(guest.reservationId);
+      const keyBox = backupKeyBoxCodes(unitId, this.#data);
+      type Released = Extract<BackupCodeRelease, { released: true }>['codes'][number];
+      const codes = released.flatMap((ref): Released[] => {
+        if (ref.kind === 'key_box') {
+          const found = keyBox.find((k) => k.source === ref.resourceRef);
+          return found
+            ? [
+                {
+                  kind: ref.kind,
+                  resourceId: ref.resourceRef,
+                  lockId: null,
+                  code: found.code,
+                  validUntil: null,
+                },
+              ]
+            : [];
+        }
+        const found = lockCodes.find((c) => c.resourceId === ref.resourceRef);
+        return found
+          ? [
+              {
+                kind: ref.kind,
+                resourceId: found.resourceId,
+                lockId: found.smartLockResourceId,
+                code: found.code,
+                validUntil: found.validUntil,
+              },
+            ]
+          : [];
+      });
       return ok({ released: true, codes });
     });
   }
@@ -586,8 +733,7 @@ export class Station {
           denials: denialsOf(run.value.events),
         });
       }
-      const { svc } = await this.#service();
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#project();
       return outcomes;
     });
@@ -607,7 +753,7 @@ export class Station {
       if (!root) return err(domainError('UNKNOWN_TICKET', `No ticket ${ticketId}`));
       const r = await svc.execute(build(root.id));
       if (!r.ok) return r;
-      await this.#autoExecute(svc);
+      await this.#afterWrite();
       await this.#project();
       return ok(r.value.events);
     });
@@ -624,6 +770,45 @@ export class Station {
       if (!link.ok) return link;
       await this.#project();
       return ok({ incidentId: link.value.incident.id });
+    });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Learning (a lead decides: rule suggestions, autonomy promotions)
+  // -------------------------------------------------------------------------------------------
+
+  learningState(): Promise<LearningState> {
+    return this.#learning.state();
+  }
+
+  /** A lead's learning command; the core records denials (LearningPolicyEvaluated). */
+  learningCommand(
+    command: LearningCommandInput,
+  ): Promise<Result<{ readonly events: readonly LearningEvent[] }, DomainError>> {
+    return this.#serial(async () => {
+      const r = await this.#learning.execute(command);
+      if (!r.ok) return r;
+      await this.#project(true);
+      return ok({ events: r.value.events });
+    });
+  }
+
+  /** Audits a guest link a staff member issued (the token itself is never stored). */
+  recordGuestLink(
+    staff: StaffActor,
+    link: { readonly reservationId: string; readonly linkId: string; readonly expiresAt: Date },
+  ): Promise<void> {
+    return this.#serial(async () => {
+      await this.#recordStation(
+        'GuestLinkIssued',
+        {
+          reservationId: link.reservationId,
+          linkId: link.linkId,
+          expiresAt: link.expiresAt.toISOString(),
+        },
+        staff,
+      );
+      await this.#project();
     });
   }
 
@@ -690,12 +875,16 @@ export class Station {
 
   /** A second extraction of the same open conversation updates the facts instead of opening. */
   async #openOrUpdate(svc: CaseService, g: GuestCaseInput): Promise<Result<string, DomainError>> {
-    const existing = (await svc.list()).find(
-      (c) =>
-        !isTerminal(c.status) &&
-        c.linkedConversationIds.includes(g.conversationId) &&
-        c.refs.reservationIds.includes(g.reservationId),
+    const open = (await svc.list()).filter(
+      (c) => !isTerminal(c.status) && c.refs.reservationIds.includes(g.reservationId),
     );
+    // Same conversation, or the same problem already open for this guest (e.g. a proactive
+    // lock-battery case when the guest then reports the lockout): one problem, one ticket.
+    const existing =
+      open.find((c) => c.linkedConversationIds.includes(g.conversationId)) ??
+      open.find(
+        (c) => c.ticketKind === 'case' && c.scope !== 'building' && c.category === g.category,
+      );
     if (existing) {
       const updated = await svc.execute({
         type: 'UpdateFacts',
@@ -736,6 +925,7 @@ export class Station {
     svc: CaseService,
     config: CoreConfig,
     intent: Intent,
+    guest: GuestActor | null = null,
   ): Promise<Result<Proposal, DomainError>> {
     const input = await this.#input(svc, config, { kind: 'intent', intent });
     const first = mapIntent(intent, input);
@@ -746,7 +936,8 @@ export class Station {
     if (!facts.ok) return facts;
     if (facts.value.length === 0) return first;
     for (const command of facts.value) {
-      const r = await svc.execute(command);
+      // From the guest app the guest speaks for themselves (actor guest, with the session).
+      const r = await svc.execute(guest ? { ...command, actor: guest } : command);
       if (!r.ok) return r;
     }
     return mapIntent(intent, await this.#input(svc, config, { kind: 'intent', intent }));
@@ -794,6 +985,8 @@ export class Station {
         target = rootTicketOf(await svc.list(), proposal.ticketId)?.id ?? null;
       }
       if (!target) continue;
+      const ticket = await svc.get(target);
+      if (ticket && duplicateOf(ticket, toRecord)) continue;
       const r = await svc.execute({
         type: 'RecordProposal',
         caseId: target,
@@ -806,22 +999,103 @@ export class Station {
     return recorded;
   }
 
-  /** Only safe_auto actions run without a person (as the system). */
+  /**
+   * Runs what needs no further person: safe_auto actions, and one_tap actions a person already
+   * approved (the tap was the decision) once owner consent allows it. Never an action that
+   * hands out a code (ReleaseBackupCode only), never human_only.
+   */
   async #autoExecute(svc: CaseService): Promise<void> {
     for (const c of await svc.list()) {
       if (isTerminal(c.status)) continue;
       for (const a of c.actions) {
-        if (a.tier !== 'safe_auto' || a.state !== 'proposed') continue;
+        if (CODE_RELEASE_ACTIONS.includes(a.type)) continue;
+        const safe = a.tier === 'safe_auto' && a.state === 'proposed';
+        const tapped = a.tier === 'one_tap' && a.state === 'approved' && isConsentSatisfied(c, a);
+        if (!safe && !tapped) continue;
         const r = await svc.execute({
           type: 'ExecuteAction',
           caseId: c.id,
           actor: SYSTEM_ACTOR,
           actionId: a.id,
         });
-        if (!r.ok)
-          this.#deps.logger.warn('safe_auto action not executed', { errorCode: r.error.code });
+        if (!r.ok) this.#deps.logger.warn('action not executed', { errorCode: r.error.code });
       }
     }
+  }
+
+  /**
+   * After every write: run what needs no person, then turn executed moves and extensions into
+   * occupancy changes (spec: re-run priority on every occupancy change), then run again.
+   */
+  async #afterWrite(): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      const { svc, config } = await this.#service();
+      await this.#autoExecute(svc);
+      const changes = await this.#executedOccupancyChanges(svc);
+      if (changes.length === 0) return;
+      for (const { change, ref, approvedBy } of changes) {
+        await this.#applyOccupancy(config, change, ref, SYSTEM_ACTOR, approvedBy);
+      }
+    }
+  }
+
+  /** Executed relocate_guest / extend_stay actions not yet recorded as occupancy changes. */
+  async #executedOccupancyChanges(
+    svc: CaseService,
+  ): Promise<{ change: OccupancyChange; ref: string; approvedBy: string | null }[]> {
+    const out: { change: OccupancyChange; ref: string; approvedBy: string | null }[] = [];
+    let byId: Map<string, Case> | null = null;
+    for (;;) {
+      const batch = await this.#all.readAll({ afterPosition: this.#scanPosition, limit: 1000 });
+      if (batch.length === 0) break;
+      for (const { position, event } of batch) {
+        this.#scanPosition = position;
+        if (!('caseId' in event)) continue;
+        const ref = `${event.caseId}:${event.seq}`;
+        if (this.#occupancyRefs.has(ref)) continue;
+        let raw: unknown = null;
+        if (
+          event.type === 'ReservationChangeRecorded' &&
+          event.payload.change.kind === 'extension'
+        ) {
+          raw = {
+            kind: 'extension',
+            reservationId: event.payload.change.reservationId,
+            newDepartureDate: event.payload.change.newDepartureDate,
+          };
+        } else if (event.type === 'ActionExecuted') {
+          byId ??= new Map((await svc.list()).map((c) => [c.id, c]));
+          const action = byId
+            .get(event.caseId)
+            ?.actions.find((a) => a.id === event.payload.actionId);
+          const p = action?.params;
+          if (
+            action?.type === 'relocate_guest' &&
+            p &&
+            typeof p.reservationId === 'string' &&
+            typeof p.toUnitId === 'string'
+          ) {
+            const tz = this.#data.resolveUnit(p.toUnitId)?.timeZone ?? 'Europe/Berlin';
+            const from = typeof p.from === 'string' ? new Date(p.from) : new Date(event.occurredAt);
+            raw = {
+              kind: 'relocation',
+              reservationId: p.reservationId,
+              toUnitId: p.toUnitId,
+              fromDate: new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(from),
+            };
+          }
+        }
+        if (!raw) continue;
+        const change = validateOccupancyChange(this.#data, {
+          ...(raw as object),
+          at: event.occurredAt,
+          source: { file: 'event', id: ref, note: event.type },
+        });
+        if (change.ok) out.push({ change: change.value, ref, approvedBy: event.approvedBy });
+        else this.#deps.logger.warn('occupancy change not valid', { errorCode: change.error.code });
+      }
+    }
+    return out;
   }
 
   #occupancyChangeOf(event: ExternalEventInput): Result<OccupancyChange, DomainError> | null {
@@ -851,8 +1125,19 @@ export class Station {
     return null;
   }
 
-  /** Overlay → re-assess repairs nearby → the planner reacts to the same change. */
-  async #applyOccupancy(config: CoreConfig, change: OccupancyChange): Promise<string[]> {
+  /**
+   * Records the change on the station stream (hash-chained, replayed after a restart), then:
+   * overlay → re-assess repairs nearby → the planner reacts to the same change.
+   */
+  async #applyOccupancy(
+    config: CoreConfig,
+    change: OccupancyChange,
+    ref: string,
+    actor: Actor,
+    approvedBy: string | null = null,
+  ): Promise<string[]> {
+    await this.#recordStation('OccupancyChangeRecorded', { change, ref }, actor, approvedBy);
+    this.#occupancyRefs.add(ref);
     this.#changes.push(change);
     this.#overlay();
     const fresh = (await this.#service()).svc;
@@ -871,25 +1156,44 @@ export class Station {
     const proposals = await this.#planner.plan(
       await this.#input(fresh, config, { kind: 'occupancy_change', change }),
     );
-    const recorded = await this.#record(fresh, proposals);
-    await this.#autoExecute(fresh);
-    return recorded;
+    return this.#record(fresh, proposals);
   }
 
-  async #receipt(
-    key: string,
-    kind: IntakeKind,
-    ticketId: string | null,
-    payload: unknown = null,
-  ): Promise<void> {
+  /** Idempotency receipt (key and ticket only; facts live in events). */
+  async #receipt(key: string, kind: IntakeKind, ticketId: string | null): Promise<void> {
     await recordIntake(this.#deps.db, {
       key,
       kind,
       ticketId,
-      payload:
-        payload === null ? null : (JSON.parse(JSON.stringify(payload)) as IntakeEntry['payload']),
+      payload: null,
       receivedAt: this.#deps.clock.now().toISOString(),
     });
+  }
+
+  /** Appends one event to the station stream (optimistic concurrency, one retry). */
+  async #recordStation<T extends StationEventType>(
+    type: T,
+    payload: Extract<StationEvent, { type: T }>['payload'],
+    actor: Actor,
+    approvedBy: string | null = null,
+  ): Promise<void> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const event = stationEvent(
+        type,
+        payload,
+        actor,
+        this.#stationVersion + 1,
+        this.#deps.clock.now(),
+        approvedBy,
+      );
+      const r = await this.#station.append(STATION_STREAM_ID, this.#stationVersion, [event]);
+      if (r.ok) {
+        this.#stationVersion += 1;
+        return;
+      }
+      this.#stationVersion = (await this.#station.load(STATION_STREAM_ID)).length;
+    }
+    throw new Error('station stream append failed');
   }
 
   async #project(refresh = false): Promise<void> {
