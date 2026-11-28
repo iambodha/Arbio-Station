@@ -71,7 +71,7 @@ const named = <T extends string, D extends z.ZodType>(
   doc: string,
 ) => component(frameName(prefix, type), frame(type, data), doc);
 
-const guestAction = (type: string, doc: string) =>
+const guestAction = <T extends string>(type: T, doc: string) =>
   named('Conversation', type, GuestActionNoticeSchema, doc);
 
 export const ConversationTurnAcceptedFrameSchema = named(
