@@ -19,7 +19,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "engines": {
-    "node": "24.x"
+    "node": ">=22"
   },
   "dependencies": {
     "@aikidosec/firewall": "1.9.1",
