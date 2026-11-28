@@ -42,6 +42,7 @@ export const SourceTypeSchema = component(
     'resolution',
     'email',
     'device_event',
+    'device',
     'tool_receipt',
     'attachment',
     'web_page',
