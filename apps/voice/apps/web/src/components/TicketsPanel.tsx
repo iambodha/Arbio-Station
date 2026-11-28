@@ -25,7 +25,7 @@ import type {
   SubTicketStatus,
   TriageProvenance,
   UrgencyLevel
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   approveKbDraft,
   approveTicketAction,
@@ -38,8 +38,8 @@ import {
   scanProactiveSignals,
   triggerProactiveTicket,
   updateSubTicketStatus
-} from '../lib/api';
-import type { SituationSummary } from '../lib/protocol';
+} from '@arbio-station/voice-client/lib/api';
+import type { SituationSummary } from '@arbio-station/voice-client/lib/protocol';
 
 export const DEFAULT_ARBIO_SCENARIOS: SituationSummary[] = [
   {

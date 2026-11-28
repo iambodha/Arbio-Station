@@ -18,6 +18,8 @@
   "dependencies": {
     "@arbio-station/api-client": "workspace:*",
     "@arbio-station/tickets": "workspace:*",
+    "@arbio-station/voice-client": "workspace:*",
+    "@arbio-station/voice-protocol": "workspace:*",
     "lucide-react": "^1.82.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

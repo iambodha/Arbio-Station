@@ -1,7 +1,7 @@
 import type {
   ContextRepository, Language, ProviderCallbacks, ProviderConfig, ProviderHealth, Role, SupervisorInput, SupervisorResult,
   TranscriptionConnection, TranslationConnection, VoiceConnection
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import type { ContextPort, ProviderPort } from '@arbio-station/core';
 import { capabilitiesFrom } from './config';
 

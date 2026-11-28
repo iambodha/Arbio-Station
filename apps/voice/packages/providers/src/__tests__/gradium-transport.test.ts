@@ -6,7 +6,7 @@ import type {
   ProviderConfig,
   ProviderHealth,
   TranscriptItem,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   GRADIUM_OUTPUT_PCM_FORMAT,
   WS_CLOSED,

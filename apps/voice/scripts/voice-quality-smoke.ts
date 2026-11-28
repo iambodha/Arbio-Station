@@ -1,7 +1,7 @@
 /** Explicitly opted-in real-provider check. Uses synthetic facts, never guest data. */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { GoogleGenAI } from '@google/genai';
-import type { Language, SourceReference, VoiceConnection } from '../packages/contracts/src/index';
+import type { Language, SourceReference, VoiceConnection } from '@arbio-station/voice-protocol';
 import { connectVoice } from '../packages/providers/src/voice';
 
 if (process.env.ALLOW_LIVE_SMOKE_TESTS !== 'true' || !process.env.GOOGLE_API_KEY) {

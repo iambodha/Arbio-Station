@@ -5,7 +5,7 @@ import type {
   ProviderConfig,
   ProviderHealth,
   TranscriptionConnection,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   AudioStreamTracker,
   BoundedQueue,
@@ -262,7 +262,7 @@ export async function connectTranscription(
           ? Math.max(startMs ?? 0, getSentInputMs())
           : undefined;
 
-    // Stamp provider-reported language when present and representable in @arbio-station/contracts Language;
+    // Stamp provider-reported language when present and representable in @arbio-station/voice-protocol Language;
     // otherwise fall back to the participant's configured Language (contract requires 'en'|'de'|'fr').
     const resolvedLanguage: Language =
       segmentLanguage ?? streamDetectedLanguage ?? fallbackLanguage;

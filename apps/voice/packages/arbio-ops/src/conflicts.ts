@@ -1,4 +1,4 @@
-import { conflictWarningSchema, type ConflictWarning } from '@arbio-station/contracts';
+import { conflictWarningSchema, type ConflictWarning } from '@arbio-station/voice-protocol';
 import {
   doesEmailMatchUnit,
   resolveUnitHierarchyInDataset

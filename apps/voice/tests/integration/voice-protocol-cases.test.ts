@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { caseScenarioFileSchema } from './cases.js';
+import { caseScenarioFileSchema } from '@arbio-station/voice-protocol';
 
-const file = resolve(import.meta.dirname, '../../../fixtures/cases/case-scenarios.json');
+const file = resolve(import.meta.dirname, '../../fixtures/cases/case-scenarios.json');
 
 describe('case scenario dataset', () => {
   const data = caseScenarioFileSchema.parse(JSON.parse(readFileSync(file, 'utf8')));

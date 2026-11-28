@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Role } from '@arbio-station/contracts';
+import type { Role } from '@arbio-station/voice-protocol';
 
 /** 32 random bytes → 43 base64url chars (256 bits of entropy). */
 export const TOKEN_BYTES = 32;

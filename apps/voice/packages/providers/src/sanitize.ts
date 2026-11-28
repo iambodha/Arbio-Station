@@ -1,4 +1,4 @@
-import type { ProviderConfig } from '@arbio-station/contracts';
+import type { ProviderConfig } from '@arbio-station/voice-protocol';
 
 const DEFAULT_GRADIUM_BASE = 'https://api.gradium.ai';
 const MAX_SAFE_ERROR_LENGTH = 280;

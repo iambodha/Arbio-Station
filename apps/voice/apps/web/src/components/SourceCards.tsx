@@ -1,4 +1,4 @@
-import type { ScreenCard, ScreenCardCategory } from '@arbio-station/contracts';
+import type { ScreenCard, ScreenCardCategory } from '@arbio-station/voice-protocol';
 import {
   Bell,
   Calendar,

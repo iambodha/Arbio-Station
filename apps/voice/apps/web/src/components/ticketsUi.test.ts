@@ -7,7 +7,7 @@ import type {
   KbUpdateDraft,
   ParentTicket,
   ProactiveSignal
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   decodeServerEventFrame,
   parseActionApproveResponse,
@@ -21,9 +21,9 @@ import {
   parseTicketListResponse,
   parseTraceListResponse,
   parseUnitCatalog
-} from '../lib/protocol';
-import { createSession, fetchSessionTrace, fetchTickets, updateCaseDraft } from '../lib/api';
-import { clientReducer, initialClientState, reduceServerEvent } from '../lib/sessionReducer';
+} from '@arbio-station/voice-client/lib/protocol';
+import { createSession, fetchSessionTrace, fetchTickets, updateCaseDraft } from '@arbio-station/voice-client/lib/api';
+import { clientReducer, initialClientState, reduceServerEvent } from '@arbio-station/voice-client/lib/sessionReducer';
 import {
   STAGE_ORDER,
   formatDurationMs,

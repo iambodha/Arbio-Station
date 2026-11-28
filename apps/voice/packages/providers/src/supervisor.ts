@@ -12,7 +12,7 @@ import type {
   SourceReference,
   SupervisorInput,
   SupervisorResult,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import { SUPERVISOR_SYSTEM_PROMPT } from '@arbio-station/prompts';
 import {
   ProviderError,

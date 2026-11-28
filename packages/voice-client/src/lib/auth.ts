@@ -1,4 +1,4 @@
-import { roleSchema, type Role } from '@arbio-station/contracts';
+import { roleSchema, type Role } from '@arbio-station/voice-protocol';
 
 export interface AccessReady {
   kind: 'ready';

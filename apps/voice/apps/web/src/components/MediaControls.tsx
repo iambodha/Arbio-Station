@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { Mic, MicOff, PhoneOff, Square } from 'lucide-react';
-import type { MicrophoneState } from '../lib/sessionReducer';
+import type { MicrophoneState } from '@arbio-station/voice-client/lib/sessionReducer';
 
 function microphoneStatus(state: MicrophoneState): string {
   if (state === 'capturing') return 'Listening. The activity meter moves only when input is measured.';

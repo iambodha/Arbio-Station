@@ -1,6 +1,6 @@
 import { GoogleGenAI, type GenerateContentConfig } from '@google/genai';
 import { z } from 'zod';
-import type { TriageProvenance } from '@arbio-station/contracts';
+import type { TriageProvenance } from '@arbio-station/voice-protocol';
 import type {
   GeminiGenerateContentFn,
   GeminiGenerateContentResponseLike,

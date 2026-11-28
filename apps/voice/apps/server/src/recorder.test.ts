@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AudioInput, ProviderCallbacks, TranscriptionConnection, VoiceConnection } from '@arbio-station/contracts';
+import type { AudioInput, ProviderCallbacks, TranscriptionConnection, VoiceConnection } from '@arbio-station/voice-protocol';
 import type { ProviderPort, RuntimeSink } from '@arbio-station/core';
 import { recordingEnabled, SessionRecorder, WavWriter, wavHeader } from './recorder';
 

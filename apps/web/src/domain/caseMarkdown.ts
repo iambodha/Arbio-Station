@@ -1,4 +1,4 @@
-import type { Ticket } from '@arbio-station/contracts';
+import type { Ticket } from '@arbio-station/voice-protocol';
 import type { UploadRef } from '../clients/types';
 import type { GuestStage } from './stage';
 import type { Locale } from './types';

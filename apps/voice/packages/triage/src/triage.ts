@@ -10,7 +10,7 @@ import {
   type CaseScope,
   type UrgencyLevel,
   type UrgencyModifier,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   BABY_TEAM_KEYS,
   type BabyTeamKey,

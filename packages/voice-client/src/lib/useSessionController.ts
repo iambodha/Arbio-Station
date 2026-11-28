@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { CaseDraftSnapshot, ClientCommand, ConversationMode, Role, RoomCredentials, ServerEvent, SessionSnapshot } from '@arbio-station/contracts';
+import type { CaseDraftSnapshot, ClientCommand, ConversationMode, Role, RoomCredentials, ServerEvent, SessionSnapshot } from '@arbio-station/voice-protocol';
 import type { AccessReady } from './auth';
 import {
   endSessionHttp,

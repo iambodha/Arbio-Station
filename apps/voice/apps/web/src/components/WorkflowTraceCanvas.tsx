@@ -23,7 +23,7 @@ import type {
   ExecutionTraceStage,
   ExecutionTraceStatus,
   ExecutionTraceStep
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 
 export const STAGE_ORDER: readonly ExecutionTraceStage[] = [
   'speech',

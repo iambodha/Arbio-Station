@@ -9,7 +9,7 @@ import {
   type SubTicketDraft,
   type UrgencyLevel,
   type UrgencyModifier,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import type { TriagePipelineInput, TriageResult } from './types.js';
 import {
   buildLocalizedGuestDraft,

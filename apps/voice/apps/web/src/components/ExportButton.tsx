@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { downloadTranscriptExport } from '../lib/api';
+import { downloadTranscriptExport } from '@arbio-station/voice-client/lib/api';
 
 export function ExportTranscriptButton({ sessionId, token }: { sessionId: string; token: string }) {
   const [busy, setBusy] = useState(false);

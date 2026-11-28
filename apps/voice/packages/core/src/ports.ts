@@ -1,7 +1,7 @@
 import type {
   ContextRepository, Language, ProviderCallbacks, ProviderHealth, Role, SupervisorInput, SupervisorResult,
   TranscriptionConnection, TranslationConnection, VoiceConnection, VoiceToolRequest, VoiceToolResult
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 
 /**
  * Provider functions with configuration already bound. The server builds this from the

@@ -1,4 +1,4 @@
-import type { ServerEvent } from '@arbio-station/contracts';
+import type { ServerEvent } from '@arbio-station/voice-protocol';
 import { base64ToUint8Array, pcm16ToFloat32, resampleFloat32Block } from './pcm';
 import type { PlaybackState } from '../lib/sessionReducer';
 

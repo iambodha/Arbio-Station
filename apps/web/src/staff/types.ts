@@ -1,4 +1,4 @@
-// DRAFT — future source: @arbio-station/contracts; confirm against docs/api/openapi.yaml
+// DRAFT — future source: @arbio-station/voice-protocol; confirm against docs/api/openapi.yaml
 
 export type RuntimeMode = 'simulation' | 'sandbox' | 'live';
 export type Priority = 'P1' | 'P2' | 'P3';

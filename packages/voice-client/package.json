@@ -1,0 +1,32 @@
+{
+  "name": "@arbio-station/voice-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser runtime for Station voice sessions: WebSocket client, session reducer, microphone capture, PCM playback and peer media. Used by the guest app and the operator app.",
+  "type": "module",
+  "exports": {
+    "./lib/*": "./src/lib/*.ts",
+    "./media/*": "./src/media/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "echo \"voice-client: linter added by the platform workstream\"",
+    "check": "pnpm typecheck && pnpm test"
+  },
+  "engines": { "node": ">=22.7" },
+  "dependencies": {
+    "@arbio-station/voice-protocol": "workspace:*",
+    "@opentok/client": "^2.36.0",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": { "react": "^19.3.1" },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "react": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

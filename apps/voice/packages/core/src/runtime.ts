@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type {
   AudioInput, CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, ProviderCallbacks, ProviderHealth, ScreenCard, SourceReference,
   SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection, VoiceContextResult, VoiceToolRequest, VoiceToolResult
-} from '@arbio-station/contracts';
-import { languageSchema } from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
+import { languageSchema } from '@arbio-station/voice-protocol';
 import { gateGuidance, GUIDANCE_NEWER_SPEECH, type GateDecision, type GuidanceRequest } from './guidance';
 import { LIMITS } from './limits';
 import type { ContextPort, ProviderPort } from './ports';

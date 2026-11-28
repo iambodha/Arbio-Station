@@ -1,5 +1,5 @@
-import type { SessionController } from '../lib/useSessionController';
-import { canManageDocuments } from '../lib/routing';
+import type { SessionController } from '@arbio-station/voice-client/lib/useSessionController';
+import { canManageDocuments } from '@arbio-station/voice-client/lib/routing';
 import { CaptionList } from './CaptionList';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DocumentsPanel } from './DocumentsPanel';

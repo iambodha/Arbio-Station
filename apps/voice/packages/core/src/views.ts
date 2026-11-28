@@ -1,4 +1,4 @@
-import type { CoverageGap, Participant, ProviderHealth, Role, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type { CoverageGap, Participant, ProviderHealth, Role, SessionSnapshot, TranscriptItem } from '@arbio-station/voice-protocol';
 import { LIMITS } from './limits';
 import type { SessionRecord, TranscriptRecord } from './records';
 

@@ -3,7 +3,7 @@ import {
   kbUpdateDraftSchema,
   type KbUpdateDraft,
   type ParentTicket
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import type {
   KbDraftFactoryOptions,
   KbProposalInput,

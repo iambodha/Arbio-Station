@@ -1,4 +1,4 @@
-import type { CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, Role, RoomCredentials, SessionCreated, SessionSnapshot } from '@arbio-station/contracts';
+import type { CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, Role, RoomCredentials, SessionCreated, SessionSnapshot } from '@arbio-station/voice-protocol';
 import { buildExport, type SessionExport } from './export';
 import type { SessionPersistence } from './persistence';
 import type { ContextPort, ProviderPort } from './ports';

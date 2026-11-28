@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LiveServerMessage, type LiveCallbacks, type LiveConnectConfig, type LiveSendToolResponseParameters } from '@google/genai';
-import type { SourceReference } from '@arbio-station/contracts';
+import type { SourceReference } from '@arbio-station/voice-protocol';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT } from '../../packages/core/src/testing/fakes';
 import { connectVoice } from '../../packages/providers/src/voice';

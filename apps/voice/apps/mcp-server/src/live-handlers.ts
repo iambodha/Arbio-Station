@@ -7,7 +7,7 @@ import type {
   ProactiveSignal,
   SourceReference,
   Team
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   ArbioOpsStore,
   createArbioOpsStore,

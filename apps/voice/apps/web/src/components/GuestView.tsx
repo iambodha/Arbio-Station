@@ -1,5 +1,5 @@
-import type { SessionController } from '../lib/useSessionController';
-import { guestHumanPresenceCopy, translatedModeAvailable } from '../lib/routing';
+import type { SessionController } from '@arbio-station/voice-client/lib/useSessionController';
+import { guestHumanPresenceCopy, translatedModeAvailable } from '@arbio-station/voice-client/lib/routing';
 import { CaptionList } from './CaptionList';
 import { CaseReviewCard } from './CaseReviewCard';
 import { ConnectionStatus } from './ConnectionStatus';

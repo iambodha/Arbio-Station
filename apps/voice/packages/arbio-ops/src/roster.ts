@@ -1,4 +1,4 @@
-import type { Team } from '@arbio-station/contracts';
+import type { Team } from '@arbio-station/voice-protocol';
 import { DEFAULT_SNAPSHOT_AT } from './loader.js';
 import type { ArbioDataset, PersonRecord, RosterAssignee, ShiftStatus } from './types.js';
 

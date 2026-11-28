@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
-import type { ProviderHealth, SessionSnapshot } from '@arbio-station/contracts';
-import { fetchHealth } from '../lib/api';
-import type { ClientError, ConnectionState, PeerState } from '../lib/sessionReducer';
+import type { ProviderHealth, SessionSnapshot } from '@arbio-station/voice-protocol';
+import { fetchHealth } from '@arbio-station/voice-client/lib/api';
+import type { ClientError, ConnectionState, PeerState } from '@arbio-station/voice-client/lib/sessionReducer';
 
 function healthClass(state: ProviderHealth['state']): string {
   if (state === 'failed') return 'error';

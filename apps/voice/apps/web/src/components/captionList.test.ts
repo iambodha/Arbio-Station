@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { TranscriptItem } from '@arbio-station/contracts';
+import type { TranscriptItem } from '@arbio-station/voice-protocol';
 import { CaptionList } from './CaptionList';
 
 function transcriptItem(overrides: Partial<TranscriptItem> & Pick<TranscriptItem, 'id' | 'text'>): TranscriptItem {

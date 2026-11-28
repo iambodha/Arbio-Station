@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Ticket } from '@arbio-station/contracts';
+import type { Ticket } from '@arbio-station/voice-protocol';
 import { mapTicketToGuestStage, STAGE_ORDER } from './stage';
 
 const base: Ticket = {

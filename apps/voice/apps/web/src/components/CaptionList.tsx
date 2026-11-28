@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import type { TranscriptItem } from '@arbio-station/contracts';
-import { buildCaptionRows } from '../lib/sessionReducer';
+import type { TranscriptItem } from '@arbio-station/voice-protocol';
+import { buildCaptionRows } from '@arbio-station/voice-client/lib/sessionReducer';
 
 function formatTime(timestamp: string): string {
   const date = new Date(timestamp);

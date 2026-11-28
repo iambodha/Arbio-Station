@@ -496,7 +496,7 @@ Nodes (8): ReplayTicketEventResult, ParentTicket, SubTicket, ActionExecutionCont
 
 ### Community 96 - "paths"
 Cohesion: 0.22
-Nodes (9): paths, @arbio-station/arbio-ops, @arbio-station/context, @arbio-station/contracts, @arbio-station/core, @arbio-station/prompts, @arbio-station/providers, @arbio-station/tickets (+1 more)
+Nodes (9): paths, @arbio-station/arbio-ops, @arbio-station/context, @arbio-station/voice-protocol, @arbio-station/core, @arbio-station/prompts, @arbio-station/providers, @arbio-station/tickets (+1 more)
 
 ## Knowledge Gaps
 - **1 isolated node(s):** `index.html (Arbio Station voice session shell)`

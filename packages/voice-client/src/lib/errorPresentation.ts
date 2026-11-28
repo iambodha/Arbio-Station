@@ -1,4 +1,4 @@
-import type { Role } from '@arbio-station/contracts';
+import type { Role } from '@arbio-station/voice-protocol';
 import type { ClientError } from './sessionReducer';
 
 const TRANSITIONAL_AUDIO_REJECTIONS = new Set(['muted', 'stale_epoch', 'stale_sequence', 'not_in_conversation']);

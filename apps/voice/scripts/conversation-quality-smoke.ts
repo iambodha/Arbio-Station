@@ -1,6 +1,6 @@
 /** Real voice + real supervisor through the session runtime, with synthetic typed input. */
 import { mkdir, writeFile } from 'node:fs/promises';
-import type { TranscriptItem } from '../packages/contracts/src/index';
+import type { TranscriptItem } from '@arbio-station/voice-protocol';
 import { MemoryPersistence, SessionController } from '../packages/core/src/index';
 import { createFakeContext, DEMO_UNIT } from '../packages/core/src/testing/fakes';
 import * as providerModule from '../packages/providers/src/index';

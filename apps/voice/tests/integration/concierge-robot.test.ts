@@ -7,13 +7,13 @@ import {
   type LiveConnectConfig,
   type LiveSendToolResponseParameters
 } from '@google/genai';
-import type { ServerEvent, SessionCreated, SourceReference } from '@arbio-station/contracts';
+import type { ServerEvent, SessionCreated, SourceReference } from '@arbio-station/voice-protocol';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders } from '../../packages/core/src/testing/fakes';
 import { connectVoice } from '../../packages/providers/src/voice';
 import { createArbioStationServer, type ArbioStationServer } from '../../apps/server/src/app';
 import { createV2TOrchestrator } from '../../apps/server/src/v2t';
-import { decodeServerEventFrame } from '../../apps/web/src/lib/protocol';
+import { decodeServerEventFrame } from '@arbio-station/voice-client/lib/protocol';
 
 const ORIGIN = 'http://localhost:5173';
 const LINDENHOF_LOFT_31 = 'unt-a80ad179fd0b';

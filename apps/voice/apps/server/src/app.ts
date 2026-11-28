@@ -14,7 +14,7 @@ import {
   urgencyLevelSchema,
   type DocumentDisclosure,
   type Role
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import { can, isSafeId, parseBearer, SessionError, type Permission, type SessionController } from '@arbio-station/core';
 import { TicketError, type TicketListFilter } from '@arbio-station/v2t-tickets';
 import type { TranscriptTurn } from '@arbio-station/triage';

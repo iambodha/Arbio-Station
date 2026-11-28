@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InteractionStatus, LiveServerMessage, type LiveCallbacks, type LiveSendClientContentParameters } from '@google/genai';
-import type { Guidance, ProviderHealth } from '@arbio-station/contracts';
+import type { Guidance, ProviderHealth } from '@arbio-station/voice-protocol';
 import { connectVoice } from '../../packages/providers/src/voice';
 
 async function wire(model = 'gemini-3.8-live') {

@@ -1,4 +1,4 @@
-import type { ConversationMode, Role, ServerEvent, SessionSnapshot } from '@arbio-station/contracts';
+import type { ConversationMode, Role, ServerEvent, SessionSnapshot } from '@arbio-station/voice-protocol';
 
 export function canControlMode(role: Role): boolean {
   return role === 'operator';

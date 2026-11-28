@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Guidance, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type { Guidance, SessionSnapshot, TranscriptItem } from '@arbio-station/voice-protocol';
 import { buildCaptionRows, clientReducer, guidanceStalenessReason, initialClientState, isGuidanceCurrent } from './sessionReducer';
 
 function transcriptItem(overrides: Partial<TranscriptItem>): TranscriptItem {

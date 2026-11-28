@@ -1,4 +1,4 @@
-import type { BuildingOccupancy, ConflictWarning, ProactiveSignal, Team } from '@arbio-station/contracts';
+import type { BuildingOccupancy, ConflictWarning, ProactiveSignal, Team } from '@arbio-station/voice-protocol';
 import { detectAllConflicts, detectUnitConflicts, getSupersededKbIds } from './conflicts.js';
 import {
   doesEmailMatchUnit,

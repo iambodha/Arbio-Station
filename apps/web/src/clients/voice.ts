@@ -1,11 +1,11 @@
 import { getGuestToken } from './api/guestToken';
-import type { MicrophoneState } from '../../../voice/apps/web/src/lib/sessionReducer';
-import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type { MicrophoneState } from '@arbio-station/voice-client/lib/sessionReducer';
+import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/voice-protocol';
 // Vibbodh's browser runtime, reused as is (apps/web owns these files).
-import { ArbioStationSocketClient } from '../../../voice/apps/web/src/lib/wsClient';
-import { MicrophoneCapture } from '../../../voice/apps/web/src/media/microphoneCapture';
-import { PlaybackController } from '../../../voice/apps/web/src/media/playback';
-import { uint8ArrayToBase64 } from '../../../voice/apps/web/src/media/pcm';
+import { ArbioStationSocketClient } from '@arbio-station/voice-client/lib/wsClient';
+import { MicrophoneCapture } from '@arbio-station/voice-client/media/microphoneCapture';
+import { PlaybackController } from '@arbio-station/voice-client/media/playback';
+import { uint8ArrayToBase64 } from '@arbio-station/voice-client/media/pcm';
 import type { Locale } from '../domain/types';
 import { t } from '../i18n/i18n';
 import { MockVoiceClient } from './mock/voice';

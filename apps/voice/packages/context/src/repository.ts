@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ContextRepository, DocumentDisclosure, KnowledgeDocument, SourceReference } from '@arbio-station/contracts';
+import type { ContextRepository, DocumentDisclosure, KnowledgeDocument, SourceReference } from '@arbio-station/voice-protocol';
 import { z } from 'zod';
 import { getQontextIntegrationStatus, type QontextIntegrationStatus } from './adapters/qontext.js';
 import { ContextRepositoryError } from './errors.js';

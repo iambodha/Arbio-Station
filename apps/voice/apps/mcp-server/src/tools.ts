@@ -12,7 +12,7 @@ import {
   unitIdParamSchema,
   urgencyLevelSchema,
   type GuestTicketStatusView
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   ArbioMcpError,
   TOOL_ALLOWED_ROLES,

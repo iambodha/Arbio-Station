@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ticketSchema } from '@arbio-station/contracts';
+import { ticketSchema } from '@arbio-station/voice-protocol';
 import { resetAllStores } from './store';
 import { CONFIRM_AFTER_MS, askQuestion, mockTickets, onCaseEvent } from './tickets';
 import { mockHistory } from './history';

@@ -4,7 +4,7 @@
 import type {
   AudioInput, ContextRepository, DocumentDisclosure, Guidance, KnowledgeDocument, Language, ProviderCallbacks, ProviderHealth, Role,
   SourceReference, SupervisorInput, SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import type { ContextPort, ProviderPort } from '../ports';
 
 export interface FakeConnection {

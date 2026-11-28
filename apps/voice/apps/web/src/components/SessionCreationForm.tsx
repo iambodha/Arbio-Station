@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { Language, ProviderHealth, SessionSnapshot } from '@arbio-station/contracts';
-import { fetchHealth, fetchUnits } from '../lib/api';
-import type { UnitCatalogItem } from '../lib/protocol';
+import type { Language, ProviderHealth, SessionSnapshot } from '@arbio-station/voice-protocol';
+import { fetchHealth, fetchUnits } from '@arbio-station/voice-client/lib/api';
+import type { UnitCatalogItem } from '@arbio-station/voice-client/lib/protocol';
 
 export interface SessionCreationInput {
   language: Language;

@@ -6,7 +6,7 @@ import {
   caseScenarioFileSchema,
   type BuildingOccupancy,
   type CaseIntakePayload,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   analyzeCasePhoto,
   applyPolicyFirewall,

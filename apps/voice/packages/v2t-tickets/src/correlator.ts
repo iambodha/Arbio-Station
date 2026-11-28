@@ -3,7 +3,7 @@ import {
   type CaseCategory,
   type GuestCase,
   type ParentTicket
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import type { CorrelationMatch, CorrelatorLookupOptions } from './types.js';
 
 export const BUILDING_CORRELATABLE_CATEGORIES: ReadonlySet<CaseCategory> = new Set<CaseCategory>([

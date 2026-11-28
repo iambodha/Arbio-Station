@@ -1,4 +1,4 @@
-import type { CaseCategory, Ticket } from '@arbio-station/contracts';
+import type { CaseCategory, Ticket } from '@arbio-station/voice-protocol';
 import type { AppNotification, GuestQuestion, HistoryEntry, Notice, StayRequest } from '../types';
 
 export const RSV = {

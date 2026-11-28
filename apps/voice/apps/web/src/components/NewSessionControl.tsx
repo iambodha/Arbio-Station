@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type { Role } from '@arbio-station/contracts';
-import { createSession } from '../lib/api';
-import { buildSessionPath, rememberToken, type AccessReady } from '../lib/auth';
+import type { Role } from '@arbio-station/voice-protocol';
+import { createSession } from '@arbio-station/voice-client/lib/api';
+import { buildSessionPath, rememberToken, type AccessReady } from '@arbio-station/voice-client/lib/auth';
 import { SessionCreationForm, type SessionCreationInput } from './SessionCreationForm';
 
 export function NewSessionControl({ onCreated, endCurrentSession }: { onCreated: (access: AccessReady, links: Record<Role, string>) => void; endCurrentSession: () => Promise<void> }) {

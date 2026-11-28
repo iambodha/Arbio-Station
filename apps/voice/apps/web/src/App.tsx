@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CircleAlert, LoaderCircle, X } from 'lucide-react';
-import type { Role } from '@arbio-station/contracts';
-import { createSession } from './lib/api';
-import { buildSessionPath, readCreatedLinks, rememberCreatedLinks, rememberToken, resolveBrowserAccess, type AccessReady, type AccessResolution } from './lib/auth';
-import { errorMessageForRole } from './lib/errorPresentation';
-import { useSessionController } from './lib/useSessionController';
-import type { ConnectionState } from './lib/sessionReducer';
+import type { Role } from '@arbio-station/voice-protocol';
+import { createSession } from '@arbio-station/voice-client/lib/api';
+import { buildSessionPath, readCreatedLinks, rememberCreatedLinks, rememberToken, resolveBrowserAccess, type AccessReady, type AccessResolution } from '@arbio-station/voice-client/lib/auth';
+import { errorMessageForRole } from '@arbio-station/voice-client/lib/errorPresentation';
+import { useSessionController } from '@arbio-station/voice-client/lib/useSessionController';
+import type { ConnectionState } from '@arbio-station/voice-client/lib/sessionReducer';
 import { GuestView } from './components/GuestView';
 import { HumanView } from './components/HumanView';
 import { OperatorView } from './components/OperatorView';

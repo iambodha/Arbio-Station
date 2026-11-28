@@ -9,7 +9,7 @@ import type {
   SessionCreated,
   SessionSnapshot,
   SubTicketStatus
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   parseActionApproveResponse,
   parseActionRejectResponse,

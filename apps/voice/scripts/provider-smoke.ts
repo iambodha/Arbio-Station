@@ -1,5 +1,5 @@
 /** Opt-in, billable connectivity checks. Only synthetic speech is sent. No credentials/content logged. */
-import type { Language, ProviderCallbacks, ProviderConfig, SupervisorInput } from '../packages/contracts/src/index';
+import type { Language, ProviderCallbacks, ProviderConfig, SupervisorInput } from '@arbio-station/voice-protocol';
 import { connectVoice, connectTranscription, connectTranslation, supervise } from '../packages/providers/src/index';
 import { resamplePcm16Mono } from '../packages/providers/src/audio';
 import { ProviderError } from '../packages/providers/src/sanitize';

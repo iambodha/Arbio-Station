@@ -4,7 +4,7 @@ import type {
   ProactiveSignal,
   Team,
   UrgencyLevel
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 
 export type Audience = 'guest' | 'staff';
 

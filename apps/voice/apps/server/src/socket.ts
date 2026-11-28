@@ -11,7 +11,7 @@ import {
   type Role,
   type ScreenCard,
   type ServerEvent
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import { can, isSafeId, LIMITS, SessionError, type OutboundAudio, type RuntimeSink, type SessionController } from '@arbio-station/core';
 import { clientKey, hostAllowed, originAllowed, RateLimiter, type OriginPolicy } from './guards';
 import { sanitizeDraftForGuest } from './v2t';

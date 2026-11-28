@@ -14,7 +14,7 @@ import {
   type Team,
   type TicketStatus,
   type UrgencyLevel
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 
 export type McpCaseChannel = z.infer<typeof caseChannelSchema>;
 export type McpReporter = z.infer<typeof reporterSchema>;

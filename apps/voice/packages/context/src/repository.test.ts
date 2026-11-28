@@ -1,7 +1,7 @@
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { DocumentDisclosure, SessionSnapshot, SourceReference } from '@arbio-station/contracts';
+import type { DocumentDisclosure, SessionSnapshot, SourceReference } from '@arbio-station/voice-protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildLocalGuidance,

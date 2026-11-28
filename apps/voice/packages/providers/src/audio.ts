@@ -1,4 +1,4 @@
-import type { AudioInput } from '@arbio-station/contracts';
+import type { AudioInput } from '@arbio-station/voice-protocol';
 import { ProviderError } from './sanitize.js';
 
 export const MAX_PCM_FRAME_BYTES = 96_000;

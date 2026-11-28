@@ -1,4 +1,4 @@
-import type { ScreenCard, SourceReference, SupervisorInput, SupervisorResult, TranscriptItem } from '@arbio-station/contracts';
+import type { ScreenCard, SourceReference, SupervisorInput, SupervisorResult, TranscriptItem } from '@arbio-station/voice-protocol';
 import { z } from 'zod';
 import { ContextRepositoryError } from './errors.js';
 import { unitIdSchema } from './model.js';

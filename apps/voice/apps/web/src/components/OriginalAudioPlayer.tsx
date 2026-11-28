@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Ear, VolumeX } from 'lucide-react';
-import type { PeerState } from '../lib/sessionReducer';
+import type { PeerState } from '@arbio-station/voice-client/lib/sessionReducer';
 
 export function OriginalAudioPlayer({
   stream,

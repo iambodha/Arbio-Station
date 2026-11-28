@@ -1,4 +1,4 @@
-import type { ConversationMode, CoverageGap, Guidance, Language, Role, ScreenCard, SessionAccess, TranscriptItem } from '@arbio-station/contracts';
+import type { ConversationMode, CoverageGap, Guidance, Language, Role, ScreenCard, SessionAccess, TranscriptItem } from '@arbio-station/voice-protocol';
 import { createCapabilityToken, hashToken, randomId, roleForToken } from './capabilities';
 import { LIMITS } from './limits';
 import type { SessionPersistence } from './persistence';

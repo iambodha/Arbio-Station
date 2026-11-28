@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { KnowledgeDocument } from '@arbio-station/contracts';
+import type { KnowledgeDocument } from '@arbio-station/voice-protocol';
 
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 export const MAX_PDF_PAGES = 100;

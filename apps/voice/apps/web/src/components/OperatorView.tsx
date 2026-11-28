@@ -1,8 +1,8 @@
 import { PhoneOff } from 'lucide-react';
-import type { Role } from '@arbio-station/contracts';
-import type { SessionController } from '../lib/useSessionController';
-import type { AccessReady } from '../lib/auth';
-import { canManageDocuments, translatedModeAvailable } from '../lib/routing';
+import type { Role } from '@arbio-station/voice-protocol';
+import type { SessionController } from '@arbio-station/voice-client/lib/useSessionController';
+import type { AccessReady } from '@arbio-station/voice-client/lib/auth';
+import { canManageDocuments, translatedModeAvailable } from '@arbio-station/voice-client/lib/routing';
 import { CaptionList } from './CaptionList';
 import { ConnectionStatus } from './ConnectionStatus';
 import { DocumentsPanel } from './DocumentsPanel';

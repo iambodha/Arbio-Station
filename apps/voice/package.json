@@ -29,6 +29,8 @@
   },
   "dependencies": {
     "@arbio-station/api-client": "workspace:*",
+    "@arbio-station/voice-client": "workspace:*",
+    "@arbio-station/voice-protocol": "workspace:*",
     "@google/genai": "^3.6.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentok/client": "^2.36.0",

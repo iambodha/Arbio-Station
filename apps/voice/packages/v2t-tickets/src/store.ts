@@ -17,7 +17,7 @@ import {
   type GuestCase,
   type KbUpdateDraft,
   type ParentTicket
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   TICKET_LIMITS,
   TicketStoreError,

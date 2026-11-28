@@ -1,5 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
-import type { Role, SessionCreated } from '../../packages/contracts/src/index';
+import type { Role, SessionCreated } from '@arbio-station/voice-protocol';
 import { createSyntheticPdf } from '../../packages/context/src/test-support/pdf-fixture';
 
 test('guest, human and operator share a room with private guidance and working microphone lifecycle', async ({ browser, request }) => {

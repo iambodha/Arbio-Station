@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import type { ConnectionState, MicrophoneState, PlaybackState } from '../lib/sessionReducer';
+import type { ConnectionState, MicrophoneState, PlaybackState } from '@arbio-station/voice-client/lib/sessionReducer';
 
 function connectionText(connection: ConnectionState): string {
   if (connection === 'connected') return 'Connected';

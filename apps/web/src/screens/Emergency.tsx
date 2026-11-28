@@ -1,4 +1,4 @@
-import type { CaseCategory } from '@arbio-station/contracts';
+import type { CaseCategory } from '@arbio-station/voice-protocol';
 import { Phone } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';

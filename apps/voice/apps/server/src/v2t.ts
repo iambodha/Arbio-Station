@@ -26,7 +26,7 @@ import {
   type Team,
   type VoiceToolRequest,
   type VoiceToolResult
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-protocol';
 import {
   createArbioOpsStore,
   loadArbioDataset,
