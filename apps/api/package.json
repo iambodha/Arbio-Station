@@ -1,0 +1,42 @@
+{
+  "name": "@arbio-station/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HTTP API for the Arbio case core: Hono, Drizzle (Postgres / PGlite), Better Auth with mandatory TOTP, hash-chained audit log.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "seed": "tsx src/scripts/seed.ts",
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check": "pnpm typecheck && pnpm lint && pnpm test"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "@aikidosec/firewall": "1.9.1",
+    "@arbio-station/tickets": "workspace:*",
+    "@electric-sql/pglite": "0.6.1",
+    "@hono/node-server": "2.1.11",
+    "better-auth": "1.7.28",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "jose": "6.2.18",
+    "postgres": "4.1.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "24.19.4",
+    "drizzle-kit": "0.31.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

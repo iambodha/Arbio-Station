@@ -1,8 +1,8 @@
 {
   "name": "@arbio-station/tickets",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Case service core for Arbio: event-sourced cases, tasks, actions, approvals. Pure TypeScript, no I/O frameworks.",
+  "description": "Case service core for Arbio: event-sourced ticket tree (incident, case, subticket), ownership, priority, agent proposals. Pure TypeScript, no I/O frameworks.",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -18,15 +18,15 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   },
   "dependencies": {
-    "zod": "^4.6.7"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
-    "@types/node": "20",
-    "typescript": "^7.0.2",
-    "vitest": "^4.1.12"
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }

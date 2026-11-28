@@ -6,3 +6,10 @@ secrets/
 
 # macOS
 .DS_Store
+
+# Node / build
+node_modules/
+dist/
+coverage/
+.pglite/
+*.log

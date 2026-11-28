@@ -1,0 +1,16 @@
+{
+  "name": "arbio-station",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
+    "typecheck": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api typecheck",
+    "lint": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api lint",
+    "test": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api test",
+    "check": "pnpm typecheck && pnpm lint && pnpm test"
+  }
+}

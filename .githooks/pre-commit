@@ -1,0 +1,17 @@
+#!/bin/sh
+# Pre-commit: typecheck + Biome + all tests. A failing check blocks the commit.
+# Installed by `pnpm install` (root "prepare" script sets core.hooksPath=.githooks).
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+  # shellcheck disable=SC1091
+  . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" >/dev/null 2>&1
+  nvm use --silent >/dev/null 2>&1 || true
+fi
+required="v$(tr -d '[:space:]' < .nvmrc)"
+if [ "$(node --version)" != "$required" ]; then
+  echo "pre-commit: need Node $required (found $(node --version)). Run: nvm install && nvm use" >&2
+  exit 1
+fi
+echo "pre-commit: pnpm check (typecheck + biome + tests)"
+pnpm check
