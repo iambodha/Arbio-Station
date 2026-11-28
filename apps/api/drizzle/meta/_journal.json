@@ -15,6 +15,13 @@
       "when": 1795878822777,
       "tag": "0001_events_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795881946294,
+      "tag": "0002_intake_log",
+      "breakpoints": true
     }
   ]
 }

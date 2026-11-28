@@ -37,7 +37,23 @@ const main = async (): Promise<void> => {
     });
   });
 
+  // Time-based rules (handover escalation, shift-end prompts, guest updates) once a minute.
+  // In demo mode business time is the simulated clock, moved only by /demo/advance.
+  const ticker = env.demoMode
+    ? null
+    : setInterval(() => {
+        deps.station
+          ?.current()
+          .tick()
+          .catch((error: unknown) =>
+            logger.error('tick failed', {
+              errorName: error instanceof Error ? error.name : 'unknown',
+            }),
+          );
+      }, 60_000);
+
   const shutdown = () => {
+    if (ticker) clearInterval(ticker);
     server.close();
     void database.close().finally(() => process.exit(0));
   };

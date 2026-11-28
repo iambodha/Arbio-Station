@@ -6,6 +6,7 @@ import { createDatabase, type Database } from './db/client.js';
 import type { Env } from './env.js';
 import { createLogger, type Logger } from './logging/logger.js';
 import { DEFAULT_DATA_DIR } from './paths.js';
+import { createStationHolder } from './station/runtime.js';
 import { createEventBus } from './stream/bus.js';
 
 export interface Runtime {
@@ -30,11 +31,22 @@ export const createRuntime = async (
   });
   if (database.kind === 'pglite') await database.migrate();
   const data = await loadArbioDataSource(env.arbioDataDir ?? DEFAULT_DATA_DIR);
+  const bus = createEventBus();
+  const station = await createStationHolder({
+    demoMode: env.demoMode,
+    db: database.db,
+    pack: data,
+    bus,
+    logger,
+    clock,
+  });
   const deps: AppDeps = {
     env,
     db: database.db,
     auth: createAuth({ db: database.db, env, logger }),
-    bus: createEventBus(),
+    bus,
+    station,
+    pack: data,
     clock,
     logger,
     guestTokens: createGuestTokens({

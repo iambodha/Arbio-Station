@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { Clock } from '@arbio-station/tickets';
+import { type ArbioDataSource, type Clock, ReservationIdSchema } from '@arbio-station/tickets';
 import { Hono, type MiddlewareHandler } from 'hono';
+import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
 import type { Auth } from './auth/better-auth.js';
 import { type GuestTokens, requireGuest } from './auth/guest-token.js';
@@ -28,6 +29,9 @@ import {
   rateLimit,
 } from './security/rate-limit.js';
 import type { ZenHooks } from './security/zen.js';
+import { guestRoutes } from './station/guest-routes.js';
+import type { StationHolder } from './station/holder.js';
+import { intakeRoutes, staffRoutes } from './station/routes.js';
 import type { EventBus } from './stream/bus.js';
 import { streamRoutes } from './stream/routes.js';
 
@@ -39,6 +43,13 @@ export interface AppDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly guestTokens: GuestTokens;
+  /**
+   * The tickets core on the event store (intake, inbox, decisions, ticket tree, buildings,
+   * guest status). Without it only the infrastructure routes are mounted (auth, audit, stream).
+   */
+  readonly station?: StationHolder;
+  /** The data pack (demo controls replay its situations). */
+  readonly pack?: ArbioDataSource;
   /** Aikido Zen hooks (production entry point only). */
   readonly zen?: ZenHooks;
   readonly rateLimiter?: RateLimiter;
@@ -62,6 +73,8 @@ export interface RouteKit {
 }
 
 const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
+
+const GuestLinkBodySchema = z.strictObject({ reservationId: ReservationIdSchema });
 
 /** Request id (X-Request-Id) and one structured access-log line per request. */
 const requestContext =
@@ -154,22 +167,48 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
 
   // Staff (2FA-verified).
   app.get('/me', kit.requireStaff, (c) => c.json({ actor: staffActorOf(c) }));
+  // A guest link for one reservation (sent by Guest Communication). The token is returned once
+  // and never logged; it is valid until check-out + 24 h.
+  app.post('/guest-links', kit.requireStaff, async (c) => {
+    const body = GuestLinkBodySchema.parse(await c.req.json().catch(() => ({})));
+    const issued = await deps.guestTokens.issue(body.reservationId);
+    logger.info('guest link issued', {
+      reservationId: issued.reservationId,
+      issuedBy: staffActorOf(c).staffId,
+      tokenId: issued.jti,
+    });
+    return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
+  });
   app.use('/stream', kit.requireStaff);
   app.route('/stream', streamRoutes({ bus, clock, heartbeatMs: deps.heartbeatMs }));
   app.use('/audit/*', kit.requireStaff);
-  app.route('/audit', auditRoutes(db));
-  // TODO(integration): GET /inbox, POST /decisions, /tickets/:id (+ claim, handover, accept,
-  // decline), GET /buildings, GET /buildings/:id → mount with kit.requireStaff.
+  // Events and read tables live in the station's database (the same one outside demo mode).
+  app.route(
+    '/audit',
+    auditRoutes(() => deps.station?.db() ?? db),
+  );
+  const station = deps.station;
+  if (station) {
+    for (const path of [
+      '/inbox',
+      '/decisions',
+      '/queue',
+      '/tickets/*',
+      '/buildings',
+      '/buildings/*',
+    ]) {
+      app.use(path, kit.requireStaff);
+    }
+    app.route('/', staffRoutes(station));
+  }
 
   // Signed webhooks.
   app.use('/intake/*', kit.requireWebhook);
-  // TODO(integration): POST /intake/guest-case, /intake/intent, /intake/external-event.
+  if (station) app.route('/intake', intakeRoutes(station));
 
   // Guests (token scoped to one reservation).
   app.use('/guest/*', kit.requireGuest);
-  // TODO(integration): GET /guest/status (+ messages / intents), filtered by guestActorOf(c).
-
-  // TODO(integration): /demo/* (DEMO_MODE only, admin).
+  if (station) app.route('/guest', guestRoutes(station));
 
   deps.extend?.(app, kit);
   return app;

@@ -202,6 +202,41 @@ export const auditTrail = pgTable(
   ],
 );
 
+/**
+ * Intake log: one row per accepted intake (idempotency) and the inputs the station must replay
+ * after a restart that are not events: occupancy changes and cleaning-plan changes, and the
+ * detector findings already handled (a finding attached to an existing case has no origin key).
+ * Payloads hold resource ids and dates only (no names, no free text from guests, no codes);
+ * other intakes store only their key and the ticket they landed on.
+ */
+export const INTAKE_KINDS = [
+  'guest_case',
+  'intent',
+  'external_event',
+  'occupancy_change',
+  'job_change',
+  'detector',
+] as const;
+
+export const intakeLog = pgTable(
+  'intake_log',
+  {
+    seq: bigserial('seq', { mode: 'number' }).primaryKey(),
+    key: text('key').notNull(),
+    kind: text('kind', { enum: INTAKE_KINDS }).notNull(),
+    ticketId: text('ticket_id'),
+    payload: jsonb('payload').$type<unknown>(),
+    receivedAt: tz('received_at').notNull(),
+  },
+  (t) => [
+    unique('intake_log_key_unique').on(t.key),
+    check(
+      'intake_log_kind_check',
+      sql`${t.kind} in ('guest_case', 'intent', 'external_event', 'occupancy_change', 'job_change', 'detector')`,
+    ),
+  ],
+);
+
 /** Where each projector stopped (events.position), so projections can resume. */
 export const projectionCheckpoints = pgTable('projection_checkpoints', {
   name: text('name').primaryKey(),

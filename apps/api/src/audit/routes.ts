@@ -30,7 +30,7 @@ const HeadQuerySchema = z.object({
  * - GET /audit/people/:staffId            per person: yourself, or a lead / senior
  * Pagination: ?limit=1..500 (default 100) & ?before=<position>, newest first.
  */
-export const auditRoutes = (db: Db): Hono<AppEnv> => {
+export const auditRoutes = (dbOf: () => Db): Hono<AppEnv> => {
   const routes = new Hono<AppEnv>();
 
   routes.get('/chain', async (c) => {
@@ -39,7 +39,7 @@ export const auditRoutes = (db: Db): Hono<AppEnv> => {
       q.position !== undefined && q.hash !== undefined
         ? { position: q.position, hash: q.hash }
         : undefined;
-    const result = await verifyChain(db, expectedHead ? { expectedHead } : {});
+    const result = await verifyChain(dbOf(), expectedHead ? { expectedHead } : {});
     return c.json(result, result.ok ? 200 : 409);
   });
 
@@ -47,7 +47,11 @@ export const auditRoutes = (db: Db): Hono<AppEnv> => {
     const page = PageQuerySchema.parse(c.req.query());
     const ticketId = IdSchema.parse(c.req.param('ticketId'));
     return c.json({
-      entries: await listAudit(db, { ticketId, limit: page.limit, beforePosition: page.before }),
+      entries: await listAudit(dbOf(), {
+        ticketId,
+        limit: page.limit,
+        beforePosition: page.before,
+      }),
     });
   });
 
@@ -55,7 +59,11 @@ export const auditRoutes = (db: Db): Hono<AppEnv> => {
     const page = PageQuerySchema.parse(c.req.query());
     const buildingId = IdSchema.parse(c.req.param('buildingId'));
     return c.json({
-      entries: await listAudit(db, { buildingId, limit: page.limit, beforePosition: page.before }),
+      entries: await listAudit(dbOf(), {
+        buildingId,
+        limit: page.limit,
+        beforePosition: page.before,
+      }),
     });
   });
 
@@ -72,7 +80,7 @@ export const auditRoutes = (db: Db): Hono<AppEnv> => {
       );
     }
     return c.json({
-      entries: await listAudit(db, {
+      entries: await listAudit(dbOf(), {
         actorId: staffId,
         limit: page.limit,
         beforePosition: page.before,

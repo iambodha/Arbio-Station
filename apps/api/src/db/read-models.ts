@@ -227,6 +227,36 @@ export const removeApprovalWaiting = async (db: Db, cardId: string): Promise<voi
   await db.delete(approvalsWaiting).where(eq(approvalsWaiting.cardId, cardId));
 };
 
+/** Replaces the whole table with the cards waiting now (the projector rebuilds it each run). */
+export const replaceApprovalsWaiting = async (
+  db: Db,
+  input: readonly { readonly card: DecisionCard; readonly streamId: string }[],
+  updatedAt: string,
+): Promise<void> => {
+  const rows = input.map(({ card: raw, streamId }) => {
+    const card = DecisionCardSchema.parse(raw);
+    const approver = card.requiredApprover;
+    return {
+      cardId: card.id,
+      ticketId: card.ticketId,
+      streamId: z.string().min(1).parse(streamId),
+      buildingId: card.buildingId,
+      approverKind: approver.kind,
+      approverTeam:
+        approver.kind === 'team' || approver.kind === 'team_lead' ? approver.team : null,
+      priority: card.priority,
+      deadline: toDate(card.deadline),
+      card,
+      createdAt: new Date(card.createdAt),
+      updatedAt: new Date(IsoSchema.parse(updatedAt)),
+    };
+  });
+  await db.transaction(async (tx) => {
+    await tx.delete(approvalsWaiting);
+    if (rows.length > 0) await tx.insert(approvalsWaiting).values(rows);
+  });
+};
+
 export interface ApprovalFilter {
   /** Cards whose approver is one of these teams (team or team_lead approvers). */
   readonly teams?: readonly string[];
