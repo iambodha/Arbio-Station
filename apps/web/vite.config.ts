@@ -56,7 +56,12 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), caseMarkdownWriter()],
   resolve: {
     conditions: ['source', 'module', 'browser', 'development|production'],
-    alias: { '@arbio-station/contracts': new URL('../voice/packages/contracts/src/index.ts', import.meta.url).pathname }
+    alias: {
+      '@arbio-station/contracts': new URL('../voice/packages/contracts/src/index.ts', import.meta.url).pathname,
+      // The tickets barrel includes a node-only data loader; stub its node imports for the browser.
+      'node:fs/promises': new URL('./src/shims/node-fs-promises.ts', import.meta.url).pathname,
+      'node:path': new URL('./src/shims/node-path.ts', import.meta.url).pathname,
+    }
   },
   server: {
     host: '127.0.0.1',
