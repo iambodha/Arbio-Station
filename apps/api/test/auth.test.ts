@@ -1,3 +1,9 @@
+import {
+  SignInEmailResponseSchema,
+  STAFF_SESSION_COOKIE,
+  TWO_FACTOR_CHALLENGE_COOKIE,
+  TwoFactorVerifiedSchema,
+} from '@arbio-station/contracts';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAuth } from '../src/auth/better-auth.js';
@@ -25,6 +31,28 @@ const wrongCode = (secret: string): string => {
 
 const errorCode = async (res: Response): Promise<string> =>
   ((await res.json()) as { error: { code: string } }).error.code;
+
+const isCleared = (setCookie: string): boolean =>
+  /;\s*max-age=0/i.test(setCookie) || /^[^=]+=\s*(;|$)/.test(setCookie);
+
+/** Names of cookies a response sets (cookies it clears with Max-Age=0 are excluded). */
+const cookieNames = (res: Response): string[] =>
+  res.headers
+    .getSetCookie()
+    .filter((c) => !isCleared(c))
+    .map((c) => c.split('=')[0]?.trim() ?? '');
+
+const clearedCookieNames = (res: Response): string[] =>
+  res.headers
+    .getSetCookie()
+    .filter(isCleared)
+    .map((c) => c.split('=')[0]?.trim() ?? '');
+
+const onlyCookie = (jar: string, name: string): string =>
+  jar
+    .split('; ')
+    .filter((c) => c.startsWith(`${name}=`))
+    .join('; ');
 
 describe('RFC 6238 helper', () => {
   it('matches the RFC 6238 SHA-1 test vectors', () => {
@@ -57,6 +85,63 @@ describe('staff auth: mandatory TOTP 2FA', () => {
     const me = await jsonRequest(t, 'GET', '/me', undefined, cookie);
     expect(me.status).toBe(401);
     expect(await errorCode(me)).toBe('UNAUTHENTICATED');
+  });
+
+  it('v1 contract: the password step sets only the twoFactorChallenge cookie and verifyTotp accepts it alone', async () => {
+    const account = await provision(t);
+    const { res, cookie } = await signIn(t, account.spec.email, account.password);
+    const body = await res.json();
+    expect(SignInEmailResponseSchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({ twoFactorRedirect: true });
+    expect(cookieNames(res)).toContain(TWO_FACTOR_CHALLENGE_COOKIE);
+    expect(cookieNames(res)).not.toContain(STAFF_SESSION_COOKIE);
+    expect(clearedCookieNames(res)).toContain(STAFF_SESSION_COOKIE);
+
+    // Only the challenge cookie: no session exists yet, and none is needed.
+    const challenge = onlyCookie(cookie, TWO_FACTOR_CHALLENGE_COOKIE);
+    expect(challenge).not.toBe('');
+    const verify = await jsonRequest(
+      t,
+      'POST',
+      '/auth/two-factor/verify-totp',
+      { code: totp(account.totpSecret ?? '') },
+      challenge,
+    );
+    expect(verify.status).toBe(200);
+    expect(TwoFactorVerifiedSchema.safeParse(await verify.json()).success).toBe(true);
+    expect(cookieNames(verify)).toContain(STAFF_SESSION_COOKIE);
+    expect(clearedCookieNames(verify)).toContain(TWO_FACTOR_CHALLENGE_COOKIE);
+    const verified = mergeCookies(challenge, verify);
+    expect(verified).not.toContain(`${TWO_FACTOR_CHALLENGE_COOKIE}=`);
+    expect((await jsonRequest(t, 'GET', '/me', undefined, verified)).status).toBe(200);
+  });
+
+  it('v1 contract: before enrolment the password step sets a staffSession that verifyTotp accepts', async () => {
+    const account = await provision(t, staffSpec(), { enrollTotp: false });
+    const { res, cookie } = await signIn(t, account.spec.email, account.password);
+    expect(SignInEmailResponseSchema.safeParse(await res.json()).success).toBe(true);
+    expect(cookieNames(res)).toContain(STAFF_SESSION_COOKIE);
+    expect(cookieNames(res)).not.toContain(TWO_FACTOR_CHALLENGE_COOKIE);
+    const preEnrolment = onlyCookie(cookie, STAFF_SESSION_COOKIE);
+    const enable = await jsonRequest(
+      t,
+      'POST',
+      '/auth/two-factor/enable',
+      { password: account.password },
+      preEnrolment,
+    );
+    expect(enable.status).toBe(200);
+    const secret = secretFromOtpauthUri(((await enable.json()) as { totpURI: string }).totpURI);
+    const verify = await jsonRequest(
+      t,
+      'POST',
+      '/auth/two-factor/verify-totp',
+      { code: totp(secret) },
+      preEnrolment,
+    );
+    expect(verify.status).toBe(200);
+    expect(TwoFactorVerifiedSchema.safeParse(await verify.json()).success).toBe(true);
+    expect(cookieNames(verify)).toContain(STAFF_SESSION_COOKIE);
   });
 
   it('password + correct TOTP code → 2FA-verified session → staff Actor', async () => {
@@ -363,6 +448,16 @@ describe('staff cookies in production', () => {
       expect(sessionCookie).toMatch(/;\s*Secure/i);
       expect(sessionCookie).toMatch(/HttpOnly/i);
       expect(sessionCookie).toMatch(/SameSite=Strict/i);
+
+      const enrolled = await provision(t, staffSpec());
+      const challenge = await t.app.request('/auth/sign-in/email', {
+        method: 'POST',
+        headers: { origin: 'https://staff.arbio.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: enrolled.spec.email, password: enrolled.password }),
+      });
+      expect(challenge.status).toBe(200);
+      expect(cookieNames(challenge)).toContain(`__Secure-${TWO_FACTOR_CHALLENGE_COOKIE}`);
+      expect(cookieNames(challenge)).not.toContain(`__Secure-${STAFF_SESSION_COOKIE}`);
     } finally {
       await t.close();
     }

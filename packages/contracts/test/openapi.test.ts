@@ -13,6 +13,9 @@ import {
   PATH_PARAMS,
   pathParamsOf,
   SCOPES,
+  SignInEmailResponseSchema,
+  STAFF_SESSION_COOKIE,
+  TWO_FACTOR_CHALLENGE_COOKIE,
 } from '../src/index.js';
 
 const SPEC_PATH = fileURLToPath(new URL('../../../docs/api/openapi.yaml', import.meta.url));
@@ -236,6 +239,50 @@ describe('operations', () => {
     ]) {
       expect(ids.has(id), id).toBe(true);
     }
+  });
+
+  it('models the Better Auth password → TOTP bootstrap (challenge cookie, no session yet)', () => {
+    const schemes = (spec.components as Json).securitySchemes as Record<string, Json>;
+    expect(schemes.twoFactorChallenge).toMatchObject({
+      type: 'apiKey',
+      in: 'cookie',
+      name: TWO_FACTOR_CHALLENGE_COOKIE,
+    });
+    expect(schemes.staffSession).toMatchObject({ in: 'cookie', name: STAFF_SESSION_COOKIE });
+    const opOf = (id: string) => {
+      const found = operations.find((o) => o.op.operationId === id);
+      if (!found) throw new Error(id);
+      return found.op;
+    };
+
+    const signIn = opOf('signInEmail');
+    expect(signIn.security).toEqual([]);
+    // verifyTotp: EITHER the challenge cookie (sign-in) OR the pre-enrolment session (enrolment);
+    // it must never demand an already MFA-verified staff session.
+    const verify = opOf('verifyTotp');
+    expect(verify.security).toEqual([{ twoFactorChallenge: [] }, { staffSession: [] }]);
+    expect(verify['x-mfa-required']).toBe(false);
+    for (const id of ['enableTwoFactor', 'getTotpUri', 'signOut']) {
+      expect(opOf(id).security, id).toEqual([{ staffSession: [] }]);
+      expect(opOf(id)['x-mfa-required'], id).toBe(false);
+    }
+    // The challenge cookie authorizes verifyTotp and nothing else.
+    const challengeUsers = operations
+      .filter(({ op }) => JSON.stringify(op.security).includes('twoFactorChallenge'))
+      .map(({ op }) => op.operationId);
+    expect(challengeUsers).toEqual(['verifyTotp']);
+    expect(OPERATIONS.filter((o) => o.twoFactorChallenge).map((o) => o.operationId)).toEqual([
+      'verifyTotp',
+    ]);
+
+    // Both password-step outcomes parse; the enrolled one carries no session data.
+    expect(
+      SignInEmailResponseSchema.safeParse({ twoFactorRedirect: true, twoFactorMethods: ['totp'] })
+        .success,
+    ).toBe(true);
+    const user = { id: 'u1', email: 'a@arbio-demo.test', name: 'A', twoFactorEnabled: false };
+    expect(SignInEmailResponseSchema.safeParse({ redirect: false, user }).success).toBe(true);
+    expect(SignInEmailResponseSchema.safeParse({ twoFactorRedirect: false }).success).toBe(false);
   });
 
   it('guest operations only use guest scopes and the guest bearer', () => {

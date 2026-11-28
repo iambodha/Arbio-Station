@@ -126,11 +126,6 @@ export const SignInEmailRequestSchema = component(
   }),
   'Password step of staff sign-in (Better Auth). A TOTP step always follows.',
 );
-export const SignInEmailResponseSchema = component(
-  'SignInEmailResponse',
-  z.object({ twoFactorRedirect: z.boolean() }),
-  'true: password accepted, now POST /v1/auth/two-factor/verify-totp (challenge cookie set).',
-);
 export const AuthUserSchema = component(
   'AuthUser',
   z.object({
@@ -140,6 +135,25 @@ export const AuthUserSchema = component(
     twoFactorEnabled: z.boolean(),
   }),
   'Better Auth user (staff account).',
+);
+export const SignInEmailResponseSchema = component(
+  'SignInEmailResponse',
+  z.union([
+    z
+      .object({
+        twoFactorRedirect: z.literal(true),
+        twoFactorMethods: z.array(z.literal('totp')),
+      })
+      .describe(
+        'TOTP-enrolled: no session yet; the twoFactorChallenge cookie is set. POST /v1/auth/two-factor/verify-totp.',
+      ),
+    z
+      .object({ redirect: z.boolean(), user: AuthUserSchema })
+      .describe(
+        'Not yet enrolled: a staffSession that is not MFA-verified is set; enrol with enableTwoFactor + verifyTotp.',
+      ),
+  ]),
+  'Password accepted. Session tokens are never echoed in the body (httpOnly cookies only).',
 );
 export const AuthSessionSchema = component(
   'AuthSession',

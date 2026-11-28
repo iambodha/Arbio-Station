@@ -206,6 +206,12 @@ export interface OperationDef {
   readonly idempotency?: 'required' | 'none';
   /** Staff operations normally need a TOTP-verified session; false for the 2FA bootstrap steps. */
   readonly mfaRequired?: boolean;
+  /**
+   * Better Auth TOTP bootstrap (verifyTotp only). The caller has no MFA-verified session yet and
+   * authenticates with EITHER the password-step challenge cookie (enrolled account) OR the
+   * pre-enrolment staff session that called enableTwoFactor. Generated security: twoFactorChallenge | staffSession.
+   */
+  readonly twoFactorChallenge?: boolean;
   readonly demoOnly?: boolean;
 }
 
@@ -304,7 +310,7 @@ const platform: readonly OperationDef[] = [
     idempotency: 'none',
     summary: 'Staff sign-in, password step',
     description:
-      'Rate-limited. On success the 2FA challenge cookie is set; continue with verifyTotp.',
+      'Rate-limited. TOTP-enrolled account: NO session is created; the twoFactorChallenge cookie is set and the body is {twoFactorRedirect: true}; continue with verifyTotp. Account not yet enrolled: a staffSession that is not MFA-verified is set; it only reaches the 2FA bootstrap operations (enableTwoFactor, getTotpUri, verifyTotp, signOut).',
     body: B.SignInEmailRequestSchema,
     success: json(B.SignInEmailResponseSchema),
     errors: ['unauthenticated', 'rate_limited'],
@@ -319,8 +325,10 @@ const platform: readonly OperationDef[] = [
     scopes: [],
     idempotency: 'none',
     mfaRequired: false,
+    twoFactorChallenge: true,
     summary: 'Staff sign-in, TOTP step',
-    description: 'Creates the MFA-verified session. Trusted devices are refused.',
+    description:
+      'Bootstrap exception: never requires an MFA-verified session. Sign-in: authenticate with the twoFactorChallenge cookie from signInEmail; on success the challenge is consumed (cookie expired) and a new MFA-verified staffSession cookie is set. Enrolment: authenticate with the pre-enrolment staffSession that called enableTwoFactor; on success it is replaced by a new MFA-verified session. Trusted devices are refused.',
     body: B.VerifyTotpRequestSchema,
     success: json(B.TwoFactorVerifiedSchema),
     errors: ['unauthenticated', 'rate_limited'],

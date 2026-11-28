@@ -95,6 +95,16 @@ const paramJsonSchemas = (leaves: readonly z.ZodType[]): Map<z.ZodType, JsonSche
   return result;
 };
 
+/** Better Auth cookie names (cookiePrefix "arbio"; production prefixes them with "__Secure-"). */
+export const STAFF_SESSION_COOKIE = 'arbio.session_token';
+export const TWO_FACTOR_CHALLENGE_COOKIE = 'arbio.two_factor';
+
+/** verifyTotp: challenge cookie (sign-in) OR the pre-enrolment session (enrolment). */
+const TWO_FACTOR_BOOTSTRAP_SECURITY: readonly JsonObject[] = [
+  { twoFactorChallenge: [] },
+  { staffSession: [] },
+];
+
 const SECURITY: Readonly<Record<Audience, readonly JsonObject[]>> = {
   public: [],
   staff: [{ staffSession: [] }],
@@ -232,7 +242,9 @@ const operationObject = (op: OperationDef, queryLeaves: Map<z.ZodType, JsonSchem
     summary: op.summary,
   };
   if (op.description) operation.description = op.description;
-  operation.security = SECURITY[op.audience];
+  operation.security = op.twoFactorChallenge
+    ? TWO_FACTOR_BOOTSTRAP_SECURITY
+    : SECURITY[op.audience];
   if (parameters.length > 0) operation.parameters = parameters;
   if (op.body) {
     operation.requestBody = {
@@ -386,9 +398,16 @@ export const buildOpenApiDocument = (): JsonObject => {
         staffSession: {
           type: 'apiKey',
           in: 'cookie',
-          name: 'arbio.session_token',
+          name: STAFF_SESSION_COOKIE,
           description:
             'Better Auth session cookie (httpOnly, SameSite=Strict; "__Secure-" prefixed in production). Staff operations require a TOTP-verified session (x-mfa-required). Cookie-authenticated mutations must send an allowed Origin (CSRF guard).',
+        },
+        twoFactorChallenge: {
+          type: 'apiKey',
+          in: 'cookie',
+          name: TWO_FACTOR_CHALLENGE_COOKIE,
+          description:
+            'Better Auth two-factor challenge cookie (signed, httpOnly, SameSite=Strict; "__Secure-" prefixed in production). Set by signInEmail instead of a session when the account has TOTP enrolled. Accepted ONLY by verifyTotp, which consumes it and sets staffSession. It is not a session and authorizes nothing else.',
         },
         guestBearer: {
           type: 'http',

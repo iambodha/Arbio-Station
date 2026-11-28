@@ -32,7 +32,8 @@
 - **Async:** `202` = durably accepted, never "done".
 - **SSE:** frame `id: <cursor>`, `event: <type>`, `data: {"id","type","occurredAt","data"}`; resume with
   `Last-Event-ID` or `?cursor=`; replays never re-run work; 15 s comment keep-alive.
-- **Security schemes:** `staffSession` (Better Auth cookie, TOTP-verified), `guestBearer`
+- **Security schemes:** `staffSession` (Better Auth cookie, TOTP-verified; see the W0-fix1 amendment
+  for the `twoFactorChallenge` sign-in bootstrap), `guestBearer`
   (reservation-bound JWT with `guest:*` scopes), `intakeHmac` v1 (per-client key id; signature over
   timestamp, method, path+query and body hash; each signature accepted once). Voice acting for a
   verified guest sends HMAC + the guest bearer.
@@ -68,3 +69,18 @@ camelCase, Zod, `{ data, meta }` list envelopes and resource/action event conven
   them in the notice payload alongside its existing domain `data.eventId`.
 
 The YAML is regenerated from these Zod contracts; the original SSE transport and event type names remain.
+
+## Amended (2026-11-28, W0-fix1)
+
+Review R-W0 / gate Q-W0 corrections:
+
+- **Staff sign-in bootstrap.** Better Auth creates NO session at the password step of a TOTP-enrolled
+  account: it clears `arbio.session_token` and sets the signed challenge cookie `arbio.two_factor`
+  (`__Secure-` prefixed in production, 10 min). A new security scheme `twoFactorChallenge` (cookie
+  `arbio.two_factor`) models it. `verifyTotp` is the only operation that accepts it, with security
+  `twoFactorChallenge | staffSession`: the challenge (sign-in) or the not-yet-MFA-verified session of
+  an account that is enrolling (`signInEmail` → `enableTwoFactor` → `verifyTotp`). Either way a new
+  MFA-verified `staffSession` replaces it. `enableTwoFactor`, `getTotpUri` and `signOut` keep
+  `staffSession` with `x-mfa-required: false`. `SignInEmailResponse` documents both password-step
+  outcomes. `apps/api/test/auth.test.ts` pins the cookie names to the contract constants
+  `TWO_FACTOR_CHALLENGE_COOKIE` / `STAFF_SESSION_COOKIE`.
