@@ -1,0 +1,97 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Button } from '../../../ui/Button';
+import type { CopilotCommand, CopilotMessage } from '../../types';
+import { CitedText } from '../evidence/citations';
+import { CorrectStation } from './CorrectStation';
+
+export const COMMAND_LABELS: Record<CopilotCommand, string> = {
+  investigate: 'Investigate', compare_options: 'Compare options', draft_guest_reply: 'Draft guest reply',
+  retry_vendor: 'Retry vendor', schedule_followup: 'Schedule follow-up', escalate: 'Escalate',
+};
+
+type Props = {
+  caseId: string; messages: CopilotMessage[]; streaming: CopilotMessage | null; paused: boolean; evidenceIds: ReadonlySet<string>;
+  onAsk(input: { text: string } | { command: CopilotCommand }): void; onHandBack?(): void;
+};
+
+const CHIP = 'ark-focusable ark-t-display-12 cursor-pointer rounded-full border border-[var(--ark-divider-strong)] bg-transparent px-2.5 py-1 hover:bg-[var(--ark-background-tint)] disabled:cursor-not-allowed disabled:opacity-50';
+
+function Steps({ steps }: { steps: CopilotMessage['steps'] }) {
+  if (!steps.length) return null;
+  return (
+    <ul className="m-0 mb-1.5 list-none p-0 ark-t-display-12 text-[var(--ark-text-subtle)]">
+      {steps.map(s => (
+        <li key={s.label} className="flex items-center gap-1.5 py-px">
+          {s.status === 'running'
+            ? <span aria-hidden className="inline-block size-2.5 animate-spin rounded-full border-[1.5px] border-[var(--ark-divider-strong)] border-t-[var(--ark-text-default)] motion-reduce:animate-none" />
+            : <span aria-hidden className="w-3 text-[10px]">{s.status === 'done' ? '✓' : '✕'}</span>}
+          <span>{s.label}{s.status === 'running' && <span className="sr-only"> (running)</span>}{s.status === 'failed' && <span className="sr-only"> (failed)</span>}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }) {
+  if (m.role === 'system') return <div className="self-center text-center font-mono text-[11px] uppercase text-[var(--ark-text-subtle)]">{m.text}</div>;
+  if (m.role === 'staff') return <div className="ark-t-display-14 max-w-[85%] self-end rounded-[12px_12px_2px_12px] bg-[var(--ark-background-inverse)] px-[11px] py-[7px] text-[var(--ark-text-inverse)]">{m.text}</div>;
+  return (
+    <div className="ark-t-display-14 leading-normal">
+      <Steps steps={m.steps} />
+      {m.text && <CitedText text={m.text} known={known} />}
+      {m.draft && (
+        <div className="mt-1.5">
+          <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Draft, not sent</span>
+          <div className="mt-0.5 rounded-[10px] bg-[var(--ark-background-tint)] px-2.5 py-1.5">{m.draft}</div>
+          <div className="mt-1.5 flex gap-1.5">
+            <Button disabled title="Wired later">Send to guest</Button>
+            <Button variant="outline" disabled title="Wired later">Edit</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds, onAsk, onHandBack }: Props) {
+  const [text, setText] = useState('');
+  const [correcting, setCorrecting] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }); }, [messages, streaming]);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (!t || streaming) return;
+    onAsk({ text: t }); setText('');
+  };
+
+  return (
+    <aside aria-label="Copilot" className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between border-b border-[var(--ark-divider)] px-3.5 py-2.5">
+        <span className="ark-t-mono-11uc">Copilot · this case</span>
+        <span className="ark-t-display-12 rounded-full border border-[var(--ark-divider-medium)] px-2 text-[var(--ark-text-subtle)]">same agent as voice</span>
+      </div>
+      <div aria-live="polite" className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-3.5 py-3">
+        {messages.map(m => <Message key={m.id} m={m} known={evidenceIds} />)}
+        {streaming && <Message m={streaming} known={evidenceIds} />}
+        <div ref={end} />
+      </div>
+      <div className="flex flex-wrap gap-1.5 border-t border-[var(--ark-divider)] px-3.5 py-2">
+        {paused && <button type="button" onClick={onHandBack} className={`${CHIP} !border-transparent !bg-[var(--ark-brand)] !text-[var(--ark-dark-100)]`}>Hand back to Station</button>}
+        {(Object.keys(COMMAND_LABELS) as CopilotCommand[]).map(c => (
+          <button key={c} type="button" disabled={!!streaming} onClick={() => onAsk({ command: c })} className={CHIP}>{COMMAND_LABELS[c]}</button>
+        ))}
+      </div>
+      <form onSubmit={submit} className="flex gap-2 px-3.5 pb-3.5 pt-2.5">
+        <input
+          aria-label="Ask Station about this case" placeholder="Ask Station about this case…" value={text} onChange={e => setText(e.target.value)}
+          className="ark-focusable ark-t-display-14 h-9 flex-1 rounded-[10px] border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-3 text-[var(--ark-text-default)]"
+        />
+        <Button type="submit" disabled={!!streaming || !text.trim()}>Send</Button>
+      </form>
+      <button type="button" onClick={() => setCorrecting(true)} className="ark-focusable ark-t-display-12 cursor-pointer self-start border-0 bg-transparent px-3.5 pb-2.5 text-[var(--ark-text-subtle)] underline">Something wrong? Correct Station</button>
+      <CorrectStation caseId={caseId} open={correcting} onClose={() => setCorrecting(false)} />
+    </aside>
+  );
+}
