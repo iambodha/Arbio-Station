@@ -53,6 +53,8 @@ export class VerificationService {
     let actionIds: string[] = [];
     switch (claim.kind) {
       case 'guest_confirmation':
+        if (!snapshot.fixReportedAt?.[problemId])
+          throw new OperationsError('validation_failed', 'This problem has no reported fix');
         if (
           ctx.actor.kind !== 'guest' ||
           !hasScopes(ctx, ['guest:cases:write']) ||

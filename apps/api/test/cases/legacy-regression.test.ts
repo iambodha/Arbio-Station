@@ -69,3 +69,29 @@ it('S1 probe: dishwasher and oven stay separate; unnamed wifi confirmation canno
     ),
   ).toBe(false);
 });
+
+it('voice re-extraction updates the same heater on an urgency bump, without merging a second problem', async () => {
+  const report = (sequence: number, key: string, suggestedPriority: 'medium' | 'urgent') =>
+    station.intakeGuestCase({
+      schemaVersion: 1,
+      extractionId: `bipo-ext-voice-call-${sequence}-${key}`,
+      conversationId: 'voice-call',
+      reservationId: 'rsv-3eeb36b503f1',
+      reportedAt: '2026-11-28T09:00:00.000Z',
+      language: 'en',
+      category: 'heating_hot_water',
+      title: 'Heater broken',
+      summary: 'Heater broken',
+      suggestedPriority,
+      confidence: 0.99,
+    });
+  const first = await report(1, 'heater', 'medium');
+  const bumped = await report(2, 'heater', 'urgent');
+  const different = await report(3, 'second-heater', 'medium');
+  if (!first.ok || !bumped.ok || !different.ok) throw new Error('Intake failed');
+  expect(bumped.value.ticketId).toBe(first.value.ticketId);
+  expect(different.value.ticketId).not.toBe(first.value.ticketId);
+  expect((await station.tickets()).find((t) => t.id === first.value.ticketId)?.priority).toBe(
+    'urgent',
+  );
+});

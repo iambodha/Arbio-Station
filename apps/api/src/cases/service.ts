@@ -3,6 +3,8 @@ import {
   actorRefOf,
   type CaseWorkspace,
   type Case as ContractCase,
+  type EvidenceItem,
+  type GuestCase,
   hasScopes,
   type Problem,
   ProblemSchema,
@@ -22,7 +24,13 @@ import {
 } from '@arbio-station/tickets';
 import { and, asc, desc, eq, gt, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { type AuthorizationInput, approvalCard, authorize, mayApprove } from '../policy/index.js';
+import {
+  type AuthorizationInput,
+  approvalCard,
+  approvalExpiry,
+  authorize,
+  mayApprove,
+} from '../policy/index.js';
 import { chainHash, GENESIS_HASH } from '../store/canonical-json.js';
 import { type VerificationClaim, VerificationService } from '../verification/index.js';
 import { guestCaseOf, operationsRowOf, timelineItemOf } from './projections.js';
@@ -33,6 +41,8 @@ export interface CaseServiceOptions {
   readonly now?: () => string;
   readonly eventId?: () => string;
   readonly tool?: (id: string) => ToolDef | undefined;
+  /** Evidence adapter returns authorized, redacted items for the action evidence ids. */
+  readonly evidence?: (ctx: RequestContext, ids: readonly string[]) => Promise<EvidenceItem[]>;
   readonly policyFacts?: (
     ctx: RequestContext,
     c: ContractCase,
@@ -135,12 +145,30 @@ export class CaseService {
     return s;
   }
 
+  async execute<T extends RequestContext>(
+    ctx: T,
+    caseId: string,
+    command: CaseServiceCommand,
+    options: { readonly ifMatch: number },
+  ): Promise<{
+    case: T['actor']['kind'] extends 'guest'
+      ? GuestCase
+      : 'guest' extends T['actor']['kind']
+        ? ContractCase | GuestCase
+        : ContractCase;
+    eventIds: string[];
+    events: OperationsEvent['event'][];
+  }>;
   async execute(
     ctx: RequestContext,
     caseId: string,
     command: CaseServiceCommand,
     { ifMatch }: { readonly ifMatch: number },
-  ): Promise<{ case: ContractCase; eventIds: string[]; events: OperationsEvent['event'][] }> {
+  ): Promise<{
+    case: ContractCase | GuestCase;
+    eventIds: string[];
+    events: OperationsEvent['event'][];
+  }> {
     // TypeScript is not a runtime authority boundary. Only this service calls a verifier.
     if ((command as { type: string }).type === 'record_resolution')
       throw new OperationsError('forbidden', 'Use verify_problem to record a resolution');
@@ -152,15 +180,17 @@ export class CaseService {
         ? ctx.actor.kind === 'guest'
           ? 'guest:cases:write'
           : 'cases:resolve'
-        : command.type === 'decide_approval'
-          ? 'approvals:decide'
-          : command.type === 'propose_action'
-            ? 'actions:propose'
-            : command.type === 'confirm_action' && command.proof.kind === 'human_assertion'
-              ? 'actions:assert'
-              : command.type.endsWith('_action')
-                ? 'actions:operate'
-                : 'cases:write',
+        : command.type === 'expire_approval'
+          ? 'actions:operate'
+          : command.type === 'decide_approval'
+            ? 'approvals:decide'
+            : command.type === 'propose_action'
+              ? 'actions:propose'
+              : command.type === 'confirm_action' && command.proof.kind === 'human_assertion'
+                ? 'actions:assert'
+                : command.type.endsWith('_action')
+                  ? 'actions:operate'
+                  : 'cases:write',
     );
     if (
       (ctx.actor.kind === 'guest' && command.type !== 'verify_problem') ||
@@ -194,14 +224,8 @@ export class CaseService {
                 action: a,
                 case: previous.case,
                 policy,
-                impact: {
-                  summary: `Execute ${tool.title} for this case.`,
-                  guestFacing: true,
-                  reversible: false,
-                  affectedReservations: previous.case.scope.reservationIds.length,
-                  risk: 'high',
-                },
-                evidence: [],
+                impact: null,
+                evidence: (await this.options.evidence?.(ctx, a.evidenceIds)) ?? [],
                 alternatives: [
                   {
                     id: 'take_over',
@@ -215,7 +239,7 @@ export class CaseService {
                   typeof a.input.amountEur === 'number'
                     ? { amountMinor: Math.round(a.input.amountEur * 100), currency: 'EUR' }
                     : null,
-                expiresAt: new Date(Date.parse(now) + 3600000).toISOString(),
+                expiresAt: approvalExpiry(tool, now),
               },
               now,
             )
@@ -253,7 +277,7 @@ export class CaseService {
     }
     // Reject credential fields rather than placing them in immutable history. Free text is
     // filtered before snapshots, event payloads or the outbox can see it.
-    const clean = (value: unknown, key = ''): unknown => {
+    const clean = (value: unknown, key = '', structured = false): unknown => {
       if (
         /^(?:access_?code|door_?code|key_?box_?code|password|secret|token|pin|credential)$/i.test(
           key,
@@ -262,15 +286,23 @@ export class CaseService {
       )
         throw new OperationsError('validation_failed', 'Credentials cannot enter case history');
       if (typeof value === 'string') {
-        const identifier =
-          /^(?:rsv|unt|prp|bld|cty|sml|cas|act|tsk)-[0-9A-Za-z]{6,64}$/.test(value) ||
-          /^(?:[a-z]{3})_[a-z0-9]{8,40}$/.test(value);
-        if (identifier || /(?:Id|Ids|At|Key)$/.test(key)) return value;
+        if (
+          structured ||
+          !/^(?:text|statement|reason|title|summary|inputPreview|rationale|symptoms|selfHelpTried|guestImpact|note|description|detail)$/.test(
+            key,
+          )
+        )
+          return value;
         return this.options.redact?.(ctx, redactText(value)) ?? redactText(value);
       }
-      if (Array.isArray(value)) return value.map((item) => clean(item, key));
+      if (Array.isArray(value)) return value.map((item) => clean(item, key, structured));
       if (value && typeof value === 'object')
-        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v, k)]));
+        return Object.fromEntries(
+          Object.entries(value).map(([k, v]) => [
+            k,
+            clean(v, k, structured || ['input', 'receipt', 'fingerprint'].includes(k)),
+          ]),
+        );
       return value;
     };
     const records = decideCase(previous, caseId, clean(internal) as OperationsCommand, {
@@ -279,7 +311,7 @@ export class CaseService {
       eventId: this.#eventId,
     });
     const final = records.at(-1)?.snapshot;
-    if (!final) return { case: previous?.case as ContractCase, eventIds: [], events: [] };
+    if (!final) throw new OperationsError('validation_failed', 'Command produced no state');
     const c = final.case;
     const row = {
       tenantId: ctx.tenantId,
@@ -410,9 +442,9 @@ export class CaseService {
       await this.options.onEvents?.(tx, ctx, records);
     });
     return {
-      case: c,
-      eventIds: records.map((r) => r.event.id),
-      events: records.map((r) => r.event),
+      case: ctx.actor.kind === 'guest' ? guestCaseOf(c) : c,
+      eventIds: ctx.actor.kind === 'guest' ? [] : records.map((r) => r.event.id),
+      events: ctx.actor.kind === 'guest' ? [] : records.map((r) => r.event),
     };
   }
 

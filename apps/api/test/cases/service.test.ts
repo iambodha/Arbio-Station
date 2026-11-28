@@ -13,7 +13,7 @@ import {
   type InterpretedProblemSignal,
 } from '../../src/correlation/index.js';
 import { createTestDatabase, type Database } from '../../src/db/client.js';
-import { authorize, scopesFor } from '../../src/policy/index.js';
+import { approvalCard, approvalExpiry, authorize, scopesFor } from '../../src/policy/index.js';
 import { VerificationService } from '../../src/verification/index.js';
 import {
   action,
@@ -173,8 +173,11 @@ describe('operations services on PostgreSQL/PGlite', () => {
       },
       { ifMatch: report.case.version },
     );
-    expect(resolved.case.state).toBe('resolved');
-    expect(resolved.case.resolutionId).toBeTruthy();
+    GuestCaseSchema.parse(resolved.case);
+    expect(resolved.case).toMatchObject({ status: 'resolved' });
+    expect(resolved.events).toEqual([]);
+    expect(resolved.eventIds).toEqual([]);
+    expect(JSON.stringify(resolved)).not.toMatch(/resolutionId|verifiedBy|fingerprint/);
     const timeline = await cases.timeline(context(), opened.case.id, null, 2);
     expect(timeline.nextCursor).not.toBeNull();
     expect(
@@ -189,7 +192,13 @@ describe('operations services on PostgreSQL/PGlite', () => {
       await cases.execute(
         worker(),
         c.id,
-        { type: 'propose_action', action: action(s) },
+        {
+          type: 'propose_action',
+          action: {
+            ...action(s),
+            input: { postalCode: '10115', roomNumber: '1204', summary: '48213' },
+          },
+        },
         { ifMatch: c.version },
       )
     ).case;
@@ -218,10 +227,10 @@ describe('operations services on PostgreSQL/PGlite', () => {
     const receipt = {
       adapterId: 'test.adapter',
       adapterMode: 'simulated' as const,
-      providerRef: 'message-1',
+      providerRef: '48213',
       receivedAt: NOW,
       status: 'accepted' as const,
-      result: null,
+      result: { postalCode: '10115', roomNumber: '1204' },
       evidenceId: null,
     };
     await expect(
@@ -232,6 +241,20 @@ describe('operations services on PostgreSQL/PGlite', () => {
         { ifMatch: c.version },
       ),
     ).rejects.toThrow('not a completed effect');
+    for (const mismatch of [{ adapterId: 'wrong.adapter' }, { adapterMode: 'live' as const }]) {
+      await expect(
+        cases.execute(
+          worker(),
+          c.id,
+          {
+            type: 'confirm_action',
+            actionId: 'act_00000001',
+            proof: { kind: 'receipt', receipt: { ...receipt, status: 'completed', ...mismatch } },
+          },
+          { ifMatch: c.version },
+        ),
+      ).rejects.toThrow('does not match execution adapter');
+    }
     c = (
       await cases.execute(
         worker(),
@@ -244,7 +267,12 @@ describe('operations services on PostgreSQL/PGlite', () => {
         { ifMatch: c.version },
       )
     ).case;
-    expect((await cases.snapshot(worker(), c.id)).actions[0]?.proof).toBeTruthy();
+    const persisted = (await cases.snapshot(worker(), c.id)).actions[0];
+    expect(persisted?.input).toEqual({ postalCode: '10115', roomNumber: '1204', summary: '48213' });
+    expect(persisted?.proof).toMatchObject({
+      receipt: { providerRef: '48213', result: { postalCode: '10115', roomNumber: '1204' } },
+    });
+    expect(await cases.verifyHistory(context(), c.id)).toBe(true);
     const heating = fixture(6, 'heating', 'heating_hot_water');
     heating.case.state = 'verifying';
     heating.actions = (await cases.snapshot(worker(), c.id)).actions.map((a) => ({
@@ -258,6 +286,24 @@ describe('operations services on PostgreSQL/PGlite', () => {
         actionId: 'act_00000001',
       }),
     ).toThrow('does not prove repair');
+  });
+
+  it('preserves numeric fingerprint values in immutable snapshots', async () => {
+    const s = fixture(37);
+    const p = problemOf(s);
+    p.fingerprint.object.label = '48213';
+    p.fingerprint.location.room = '1204';
+    p.fingerprint.symptom = '10115';
+    await cases.execute(
+      context(),
+      s.case.id,
+      { type: 'open', case: s.case, problem: p },
+      { ifMatch: 0 },
+    );
+    expect(problemOf(await cases.snapshot(context(), s.case.id)).fingerprint).toEqual(
+      p.fingerprint,
+    );
+    expect(await cases.verifyHistory(context(), s.case.id)).toBe(true);
   });
 
   it('rolls back events and snapshot if the transactional outbox fails', async () => {
@@ -305,7 +351,7 @@ describe('operations services on PostgreSQL/PGlite', () => {
     if (!card) throw new Error('Missing approval');
     expect(card).toMatchObject({
       policy: { policyVersion: 'operations@1' },
-      impact: { risk: 'high' },
+      impact: null,
     });
     const expired = new CaseService({ ...cases.options, now: () => '2026-11-29T10:00:00.000Z' });
     await expect(
@@ -332,6 +378,150 @@ describe('operations services on PostgreSQL/PGlite', () => {
     expect((await cases.snapshot(worker(), c.id)).actions[0]?.state).toBe('authorized');
     expect((await cases.snapshot(worker(), c.id)).actions[0]?.proof).toBeNull();
     expect(await cases.verifyHistory(context(), c.id)).toBe(true);
+  });
+
+  it.each(['reject', 'take_over'] as const)(
+    'expires approvals durably and allows %s afterwards',
+    async (decision) => {
+      let c = (await open(decision === 'reject' ? 31 : 32)).case;
+      const run = async (command: Parameters<CaseService['execute']>[2]) => {
+        c = (await cases.execute(worker(), c.id, command, { ifMatch: c.version })).case;
+      };
+      await run({
+        type: 'propose_action',
+        action: action(await cases.snapshot(worker(), c.id), 'maintenance.test_change'),
+      });
+      await run({ type: 'authorize_action', actionId: 'act_00000001' });
+      const card = (await cases.snapshot(worker(), c.id)).approvals[0];
+      if (!card) throw new Error('Missing card');
+      const expired = new CaseService({ ...cases.options, now: () => '2026-11-30T10:00:00.000Z' });
+      c = (
+        await expired.execute(
+          worker(),
+          c.id,
+          { type: 'expire_approval', approvalId: card.approvalId },
+          { ifMatch: c.version },
+        )
+      ).case;
+      const snapshot = await expired.snapshot(worker(), c.id);
+      expect(snapshot.actions[0]?.state).toBe('cancelled');
+      expect(snapshot.approvals[0]?.status).toBe('expired');
+      expect(
+        (await expired.operationsRows(context())).data.find((r) => r.caseId === c.id)
+          ?.pendingApprovals,
+      ).toBe(0);
+      await expired.execute(
+        context(),
+        c.id,
+        { type: 'decide_approval', approvalId: card.approvalId, decision, note: null },
+        { ifMatch: c.version },
+      );
+      expect(await expired.verifyHistory(context(), c.id)).toBe(true);
+    },
+  );
+
+  it('does not let a reported fix for one problem verify another', async () => {
+    let c = (await open(33)).case;
+    const other = { ...problemOf(fixture(34, 'oven')), caseId: c.id };
+    c = (
+      await cases.execute(
+        context(),
+        c.id,
+        {
+          type: 'add_problem',
+          problem: other,
+          explanation: {
+            reasonCode: 'distinct_problem',
+            summary: 'Explicit link',
+            confidence: null,
+            evidenceIds: [],
+            decidedBy: { kind: 'staff', id: 'sophie.wendt', displayName: null },
+            decidedAt: NOW,
+          },
+        },
+        { ifMatch: c.version },
+      )
+    ).case;
+    c = (
+      await cases.execute(
+        context(),
+        c.id,
+        { type: 'transition', to: 'investigating', reason: 'investigate', nextEvent },
+        { ifMatch: c.version },
+      )
+    ).case;
+    c = (
+      await cases.execute(
+        worker(),
+        c.id,
+        { type: 'report_fix', problemId: c.primaryProblemId, nextEvent },
+        { ifMatch: c.version },
+      )
+    ).case;
+    await expect(
+      cases.execute(
+        guest(),
+        c.id,
+        { type: 'verify_problem', problemId: other.id, claim: { kind: 'guest_confirmation' } },
+        { ifMatch: c.version },
+      ),
+    ).rejects.toThrow('no reported fix');
+  });
+
+  it('blocks update, delete and truncate of immutable history', async () => {
+    for (const statement of [
+      'UPDATE case_history SET hash = hash',
+      'DELETE FROM case_history',
+      'TRUNCATE case_history',
+    ]) {
+      await expect(database.exec(statement)).rejects.toThrow('case_history is append-only');
+    }
+    expect(await cases.verifyHistory(context(), 'cas_00000001')).toBe(true);
+  });
+
+  it('includes authorized evidence items on approval cards when supplied by the evidence adapter', async () => {
+    const evidence = {
+      evidenceId: 'evd_00000036',
+      sourceId: 'src_00000036',
+      sourceType: 'repair_job' as const,
+      kind: 'repair' as const,
+      title: 'Repair evidence',
+      excerpt: 'Verified source excerpt',
+      relevanceReason: 'Supports action',
+      score: null,
+      rank: 1,
+      visibility: 'staff' as const,
+      sourceTimestamp: NOW,
+      verifiedOutcome: null,
+    };
+    const service = new CaseService({
+      ...cases.options,
+      evidence: async (_ctx, ids) => {
+        expect(ids).toEqual([evidence.evidenceId]);
+        return [evidence];
+      },
+    });
+    let c = (await open(36)).case;
+    const a = action(await cases.snapshot(worker(), c.id), 'maintenance.test_change');
+    a.evidenceIds = [evidence.evidenceId];
+    c = (
+      await service.execute(
+        worker(),
+        c.id,
+        { type: 'propose_action', action: a },
+        { ifMatch: c.version },
+      )
+    ).case;
+    await service.execute(
+      worker(),
+      c.id,
+      { type: 'authorize_action', actionId: a.id },
+      { ifMatch: c.version },
+    );
+    expect((await service.snapshot(worker(), c.id)).approvals[0]).toMatchObject({
+      impact: null,
+      evidence: [evidence],
+    });
   });
 
   it('records every unresolved next event durably and hands off to jobs atomically once', async () => {
@@ -393,18 +583,18 @@ describe('operations services on PostgreSQL/PGlite', () => {
         { ifMatch: c.version },
       )
     ).case;
-    c = (
-      await cases.execute(
-        guest(),
-        c.id,
-        {
-          type: 'verify_problem',
-          problemId: c.primaryProblemId,
-          claim: { kind: 'guest_confirmation' },
-        },
-        { ifMatch: c.version },
-      )
-    ).case;
+    const id = c.id;
+    await cases.execute(
+      guest(),
+      c.id,
+      {
+        type: 'verify_problem',
+        problemId: c.primaryProblemId,
+        claim: { kind: 'guest_confirmation' },
+      },
+      { ifMatch: c.version },
+    );
+    c = (await cases.snapshot(context(), id)).case;
     expect(c.state).toBe('verifying');
     expect(
       (await cases.snapshot(context(), c.id)).problems.find(
@@ -413,16 +603,23 @@ describe('operations services on PostgreSQL/PGlite', () => {
     ).toBe('active');
     c = (
       await cases.execute(
-        guest(),
+        worker(),
         c.id,
-        {
-          type: 'verify_problem',
-          problemId: oven.case.primaryProblemId,
-          claim: { kind: 'guest_confirmation' },
-        },
+        { type: 'report_fix', problemId: oven.case.primaryProblemId, nextEvent },
         { ifMatch: c.version },
       )
     ).case;
+    await cases.execute(
+      guest(),
+      c.id,
+      {
+        type: 'verify_problem',
+        problemId: oven.case.primaryProblemId,
+        claim: { kind: 'guest_confirmation' },
+      },
+      { ifMatch: c.version },
+    );
+    c = (await cases.snapshot(context(), id)).case;
     expect(c.state).toBe('resolved');
   });
 
@@ -537,6 +734,20 @@ describe('correlation and policy regressions', () => {
     };
     expect((await correlation.correlate(context(), other)).decision).toBe('new_problem');
   });
+  it('keeps an old active object as a candidate and clarifies changed symptoms', async () => {
+    const correlation = new CorrelationService(repository, () => NOW);
+    const report = signal();
+    if (!report.fingerprint) throw new Error('Missing fingerprint');
+    report.fingerprint = { ...report.fingerprint, observedFrom: '2026-12-01T10:00:00.000Z' };
+    expect((await correlation.correlate(context(), report)).problemId).toBe(
+      dishwasher.case.primaryProblemId,
+    );
+    report.fingerprint.symptom = 'leaks';
+    expect(await correlation.correlate(context(), report)).toMatchObject({
+      decision: 'clarify',
+      clarificationRequired: true,
+    });
+  });
   it('wifi is back requires a named problem; a conflicting oven target is never mutated', async () => {
     const correlation = new CorrelationService(repository, () => NOW);
     const unnamed = { ...signal(wifi), intent: 'confirm_fixed' as const };
@@ -571,6 +782,71 @@ describe('correlation and policy regressions', () => {
       'cases:write',
     );
     expect(scopesFor(guest().actor).every((s) => s.startsWith('guest:'))).toBe(true);
+  });
+  it('records a partial four-eyes vote and fills the missing slot with a different FinOps senior', () => {
+    const s = fixture(35);
+    const a = action(s, 'maintenance.test_change');
+    const policy = authorize(
+      worker(),
+      { tool: tool(a.toolId, 'approval'), input: {}, case: s.case },
+      NOW,
+    );
+    policy.requiredApprover = { kind: 'finops_and_senior' };
+    const card = approvalCard(
+      context(),
+      {
+        approvalId: 'apr_00000035',
+        action: a,
+        case: s.case,
+        policy,
+        impact: null,
+        evidence: [],
+        alternatives: [],
+        cost: null,
+        expiresAt: approvalExpiry(tool(), NOW),
+      },
+      NOW,
+    );
+    a.state = 'awaiting_approval';
+    a.policy = policy;
+    a.approvalId = card.approvalId;
+    s.actions = [a];
+    s.approvals = [card];
+    const voter = (id: string) =>
+      context({
+        kind: 'staff',
+        staffId: id,
+        team: 'finops',
+        roles: ['senior'],
+        sessionId: id,
+        mfaVerified: true,
+      });
+    let seq = 0;
+    const vote = (snapshot: typeof s, id: string) =>
+      decideCase(
+        snapshot,
+        s.case.id,
+        { type: 'decide_approval', approvalId: card.approvalId, decision: 'approve', note: null },
+        { request: voter(id), now: NOW, eventId: () => `evt_${String(++seq).padStart(8, '0')}` },
+      );
+    const first = vote(s, 'finops.one');
+    expect(first.map((r) => r.event.type)).toEqual(['approval.vote_recorded']);
+    const partial = first.at(-1)?.snapshot;
+    if (!partial) throw new Error('Missing partial vote');
+    expect(partial.approvals[0]?.status).toBe('pending');
+    expect(() => vote(partial, 'finops.one')).toThrow('different person');
+    const completed = vote(partial, 'finops.two');
+    expect(completed.map((r) => r.event.type)).toContain('approval.decided');
+    expect(completed.at(-1)?.snapshot.approvalVotes.map((v) => v.coverage)).toEqual([
+      'finops',
+      'senior',
+    ]);
+    expect(approvalExpiry({ ...tool(), capability: 'locks' }, NOW)).toBe(
+      '2026-11-28T10:15:00.000Z',
+    );
+    expect(approvalExpiry({ ...tool(), capability: 'payments' }, NOW)).toBe(
+      '2026-11-28T18:00:00.000Z',
+    );
   });
   it('domain replay enforces required next events and contiguous streams', () => {
     const s = fixture();

@@ -35,7 +35,7 @@ export interface CorrelationResult {
   readonly problemId: string | null;
   readonly caseId: string | null;
   readonly incidentId: string | null;
-  readonly decision: 'new_problem' | 'same_problem' | 'related';
+  readonly decision: 'new_problem' | 'same_problem' | 'related' | 'clarify';
   readonly explanation: LinkExplanation;
   readonly clarificationRequired: boolean;
 }
@@ -121,7 +121,7 @@ export class CorrelationService {
       problemId: null,
       caseId: null,
       incidentId: null,
-      decision: 'related',
+      decision: 'clarify',
       explanation: explain('distinct_problem', summary),
       clarificationRequired: true,
     });
@@ -151,7 +151,14 @@ export class CorrelationService {
           'The named case does not identify exactly one accessible problem. Ask for the problem.',
         );
       const p = named[0] as Problem;
-      if (signal.fingerprint && !sameProblemFingerprint(p.fingerprint, signal.fingerprint))
+      if (
+        signal.fingerprint &&
+        !sameProblemFingerprint(
+          p.fingerprint,
+          signal.fingerprint,
+          p.status === 'active' ? Infinity : 12 * 3600000,
+        )
+      )
         return clarification(
           'The named problem conflicts with the observed object, location, symptom or time window.',
         );
@@ -175,12 +182,21 @@ export class CorrelationService {
     )
       return clarification('A concrete object and location are required to identify a problem.');
     const candidates = all.filter(
-      (p) => p.status === 'active' && sameProblemFingerprint(p.fingerprint, fingerprint),
+      (p) =>
+        p.status === 'active' &&
+        !!objectOf(p.fingerprint) &&
+        objectOf(p.fingerprint) === objectOf(fingerprint) &&
+        p.fingerprint.object.kind === fingerprint.object.kind &&
+        sameLocation(p.fingerprint, fingerprint),
     );
     if (candidates.length > 1)
       return clarification('Several problems match the fingerprint; ask which one.');
     if (candidates.length === 1) {
       const p = candidates[0] as Problem;
+      if (normalized(p.fingerprint.symptom) !== normalized(fingerprint.symptom))
+        return clarification(
+          'An active problem concerns this object and location; clarify whether the changed symptom is the same problem.',
+        );
       return {
         problemId: p.id,
         caseId: p.caseId,
@@ -188,7 +204,7 @@ export class CorrelationService {
         decision: 'same_problem',
         explanation: explain(
           'same_location_and_symptom',
-          'Same concrete object, location, normalized symptom and overlapping observation window.',
+          'Same active concrete object, location and normalized symptom; age does not break active identity.',
         ),
         clarificationRequired: false,
       };
@@ -224,7 +240,7 @@ export class CorrelationService {
           )
         : explain(
             'distinct_problem',
-            'No active problem shares this object, location, symptom and observation window.',
+            'No active problem shares this concrete object and location.',
           ),
     };
   }

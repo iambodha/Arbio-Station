@@ -22,6 +22,9 @@ $$;
 DROP TRIGGER IF EXISTS case_history_immutable ON case_history;
 CREATE TRIGGER case_history_immutable BEFORE UPDATE OR DELETE ON case_history
 FOR EACH ROW EXECUTE FUNCTION reject_case_history_mutation();
+DROP TRIGGER IF EXISTS case_history_no_truncate ON case_history;
+CREATE TRIGGER case_history_no_truncate BEFORE TRUNCATE ON case_history
+FOR EACH STATEMENT EXECUTE FUNCTION reject_case_history_mutation();
 CREATE TABLE IF NOT EXISTS case_work_outbox (
   tenant_id text NOT NULL, key text NOT NULL, case_id text NOT NULL, version integer NOT NULL,
   kind text NOT NULL CHECK (kind IN ('next_event', 'execute_action', 'reconcile_action')),

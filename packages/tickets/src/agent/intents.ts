@@ -791,7 +791,11 @@ export const intentFactCommands = (
       domainError('RESERVATION_NOT_IN_CASE', `${intent.reservationId} is not part of ${ticket.id}`),
     );
   }
-  if (NEEDS_TICKET.includes(intent.kind) && intent.ticketId !== ticket.id) {
+  if (
+    NEEDS_TICKET.includes(intent.kind) &&
+    intent.ticketId !== ticket.id &&
+    !ticket.subtickets.some((t) => t.id === intent.ticketId)
+  ) {
     return err(domainError('UNKNOWN_TICKET', 'Clarification required: name the affected ticket'));
   }
   const actor = { source: 'bot' as const, botId: intent.botId };

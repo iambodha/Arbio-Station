@@ -1,6 +1,16 @@
 import type { Problem } from '@arbio-station/contracts';
 import type { OperationsEvent, OperationsSnapshot } from '@arbio-station/tickets';
-import { index, integer, jsonb, pgTable, primaryKey, text } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+} from 'drizzle-orm/pg-core';
 
 /** Owned migration: cases/migrations/0031_cases.sql. W1 registers it in the migration journal. */
 export const caseSnapshots = pgTable(
@@ -25,6 +35,9 @@ export const caseSnapshots = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.caseId] }),
+    check('case_snapshots_version_check', sql`${t.version} > 0`),
+    index('case_snapshots_property_idx').on(t.tenantId, t.propertyId, t.updatedAt, t.caseId),
+    index('case_snapshots_building_idx').on(t.tenantId, t.buildingId, t.updatedAt, t.caseId),
     index('case_snapshots_queue_idx').on(t.tenantId, t.team, t.state, t.updatedAt, t.caseId),
   ],
 );
@@ -39,7 +52,15 @@ export const caseHistory = pgTable(
     previousHash: text('previous_hash').notNull(),
     hash: text('hash').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.tenantId, t.caseId, t.seq] })],
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.caseId, t.seq] }),
+    check('case_history_seq_check', sql`${t.seq} > 0`),
+    foreignKey({
+      name: 'case_history_tenant_id_case_id_fkey',
+      columns: [t.tenantId, t.caseId],
+      foreignColumns: [caseSnapshots.tenantId, caseSnapshots.caseId],
+    }),
+  ],
 );
 
 /** Transactional handoff to W3b's scheduler/worker; no in-process timers or adapter calls. */
@@ -57,6 +78,14 @@ export const caseWorkOutbox = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.key] }),
+    check(
+      'case_work_outbox_kind_check',
+      sql`${t.kind} IN ('next_event', 'execute_action', 'reconcile_action')`,
+    ),
+    check(
+      'case_work_outbox_status_check',
+      sql`${t.status} IN ('pending', 'dispatched', 'cancelled')`,
+    ),
     index('case_work_outbox_due_idx').on(t.tenantId, t.status, t.dueAt),
   ],
 );
@@ -73,6 +102,11 @@ export const caseProblems = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.problemId] }),
+    foreignKey({
+      name: 'case_problems_tenant_id_case_id_fkey',
+      columns: [t.tenantId, t.caseId],
+      foreignColumns: [caseSnapshots.tenantId, caseSnapshots.caseId],
+    }),
     index('case_problems_reservation_idx').on(t.tenantId, t.reservationId, t.caseId),
   ],
 );

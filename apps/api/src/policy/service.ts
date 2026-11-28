@@ -25,6 +25,18 @@ import {
   OperationsError,
 } from '@arbio-station/tickets';
 
+export const APPROVAL_EXPIRY_MS = {
+  default: 24 * 3600000,
+  payments: 8 * 3600000,
+  locks: 15 * 60000,
+} as const;
+export const approvalExpiry = (tool: ToolDef, now: string): string =>
+  new Date(
+    Date.parse(now) +
+      (APPROVAL_EXPIRY_MS[tool.capability as keyof typeof APPROVAL_EXPIRY_MS] ??
+        APPROVAL_EXPIRY_MS.default),
+  ).toISOString();
+
 export const POLICY_VERSION = 'operations@1';
 const STAFF_MEMBER: readonly Scope[] = [
   'system:read',

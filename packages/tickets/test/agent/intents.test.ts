@@ -279,6 +279,37 @@ describe('mapIntent: bots send intents, the core maps them to proposals', () => 
 });
 
 describe('intentFactCommands: what the guest said is a fact', () => {
+  it('accepts a subticket identity belonging to the resolved root', async () => {
+    const world = await makeWorld();
+    const anna = await openAnna(world);
+    const added = await run(world, {
+      type: 'OpenSubticket',
+      caseId: anna.id,
+      actor: { source: 'system' },
+      subticket: {
+        kind: 'organise_technician',
+        owningTeam: 'property_management_de',
+        description: 'Repair',
+      },
+    });
+    const child = added.case.subtickets[0];
+    if (!child) throw new Error('Missing child');
+    expect(
+      must(
+        intentFactCommands(
+          intent('guest_reports_still_broken', ANNA, { ticketId: child.id }),
+          added.case,
+        ),
+      )[0],
+    ).toMatchObject({ type: 'GuestReportsStillBroken', caseId: anna.id });
+    expect(
+      intentFactCommands(
+        intent('guest_reports_still_broken', ANNA, { ticketId: 'tsk-ffffffffffff' }),
+        added.case,
+      ),
+    ).toMatchObject({ ok: false, error: { code: 'UNKNOWN_TICKET' } });
+  });
+
   it('still broken, fixed and move answers become guest commands by the bot', async () => {
     const world = await makeWorld();
     const anna = await openAnna(world);

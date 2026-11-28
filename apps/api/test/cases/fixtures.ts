@@ -4,21 +4,25 @@ import { z } from 'zod';
 import { scopesFor } from '../../src/policy/index.js';
 
 export const NOW = '2026-11-28T10:00:00.000Z';
-export const context = (
-  actor: RequestContext['actor'] = {
-    kind: 'staff',
-    staffId: 'sophie.wendt',
-    team: 'property_management_de',
-    roles: ['lead'],
-    sessionId: 'staff-session',
-    mfaVerified: true,
-  },
-): RequestContext => ({
-  tenantId: 'ten_00000001',
-  actor,
-  scopes: scopesFor(actor),
-  correlationId: 'cor_00000001',
-});
+const defaultActor = {
+  kind: 'staff' as const,
+  staffId: 'sophie.wendt',
+  team: 'property_management_de' as const,
+  roles: ['lead' as const],
+  sessionId: 'staff-session',
+  mfaVerified: true as const,
+};
+type ActorContext<A extends RequestContext['actor']> = Omit<RequestContext, 'actor'> & { actor: A };
+export function context(): ActorContext<typeof defaultActor>;
+export function context<A extends RequestContext['actor']>(actor: A): ActorContext<A>;
+export function context(actor: RequestContext['actor'] = defaultActor): RequestContext {
+  return {
+    tenantId: 'ten_00000001',
+    actor,
+    scopes: scopesFor(actor),
+    correlationId: 'cor_00000001',
+  };
+}
 export const worker = () => context({ kind: 'system', component: 'job_runner' });
 export const guest = () =>
   context({

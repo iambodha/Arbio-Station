@@ -1,9 +1,4 @@
 import {
-  CaseStatusSchema,
-  ActionStateSchema as LegacyActionStateSchema,
-} from '@arbio-station/tickets';
-import { describe, expect, it } from 'vitest';
-import {
   ACTION_EVENT_STATE,
   ACTION_STATES,
   ACTION_TRANSITIONS,
@@ -20,7 +15,9 @@ import {
   legacyActionState,
   mapLegacyStatus,
   TERMINAL_CASE_STATES,
-} from '../src/index.js';
+} from '@arbio-station/contracts-core';
+import { describe, expect, it } from 'vitest';
+import { CaseStatusSchema, ActionStateSchema as LegacyActionStateSchema } from '../src/index.js';
 
 const reachableFrom = (start: CaseState): Set<CaseState> => {
   const seen = new Set<CaseState>([start]);

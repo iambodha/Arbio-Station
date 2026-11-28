@@ -35,9 +35,9 @@ extraction cannot set tiers, approvers, teams or amounts.
 }
 ```
 
-A second extraction of the same open conversation (new `extractionId`, same
-`conversationId` and reservation) updates the facts (`UpdateFacts`) instead of opening a
-second case. Latest fact wins; every revision stays in `factsHistory`. Extraction may raise
+A second voice extraction with the same explicit per-problem key (embedded after the
+sequence in `bipo-ext-<conversationId>-<sequence>-<problemKey>`) updates the active case
+facts (`UpdateFacts`). Other extractions open distinct cases; conversation alone is never identity. Latest fact wins; every revision stays in `factsHistory`. Extraction may raise
 priority, never lower it.
 
 ## 2. Ticket tree and ownership
@@ -250,8 +250,7 @@ cardId, ok, decisionId, ticketId, denials[] } | { cardId, ok: false, error: { co
 
 **Learning:** every decision is observed on the `policy` stream: acceptance stats per action
 type; the same correction 3× → a rule suggestion; ≥ 90 % accepted unchanged over ≥ 20
-decisions → an autonomy suggestion. Only a lead approves rules or promotes an action type to
-`safe_auto`; backup codes, remote unlock, refunds, cancellations and owner contact never
+decisions → an autonomy suggestion. Learning suggestions never widen action authority; versioned policy alone sets automation tiers; backup codes, remote unlock, refunds, cancellations and owner contact never
 become automatic.
 
 ## 7. Guest view (`GET /guest/status`)
@@ -345,3 +344,10 @@ the read tables are updated; clients refetch what they show. `DemoReset` (stream
 18. **"Available for the remaining nights"** (spec, building-aware priority): a repair drops to low when a suitable unit is free from at most 24 h from now (after its departure cleaning) until check-out, as in the spec's S07 scenario (Top 12 is free from Sunday). The guest may spend one more night in the flat with the problem. Lockouts (`access`) are never lowered, and an assessment never goes below the safety floors. Should the replacement have to cover tonight?
 19. **HMAC scope**: the signature covers `timestamp + "." + body`, not the method and path; the replay cache stops re-use on another route. Bind the path too (a protocol change for the voice and extraction teams)?
 20. **`personal_data` table**: ready (by id, erasable per reservation) but no producer yet; guest names, emails and phones still come from the data pack. Who writes contact data from conversations?
+
+| Operational rule | Source |
+|---|---|
+| A reported fix is tracked per problem; only that problem may receive guest confirmation. Bots report fixes but never confirm them. | Blueprint A-008/A-021; W3a review m-2 |
+| Approval expiry follows capability policy; expiry cancels the action, with rejection or takeover still available. Four-eyes partial votes never mean approval. | Blueprint A-019; W3a review M-1/m-4 |
+| Learning cannot widen action authority. Structured tool arguments, receipts and fingerprint labels retain their values; only known free text is redacted. | Blueprint A-023/A-011; W3a review B-2 |
+| Active object and location remain correlation candidates regardless of age; changed symptoms require clarification. Voice intake uses explicit stable problem keys. | Blueprint A-014/A-015; W3a review M-2/m-5 |

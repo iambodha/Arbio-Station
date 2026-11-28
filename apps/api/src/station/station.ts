@@ -241,8 +241,7 @@ export class Station {
   readonly #planner: Planner;
   readonly #station: PostgresEventStore<StationEvent>;
   #stationVersion = 0;
-  /** Refs of occupancy changes already recorded (external event ids, executed actions). */
-  readonly #occupancyRefs = new Set<string>();
+  /** Persisted occupancy changes replayed into the data overlay. */
   #changes: OccupancyChange[] = [];
   #data: ArbioDataSource;
   #queue: Promise<unknown> = Promise.resolve();
@@ -274,7 +273,6 @@ export class Station {
     for (const e of recorded) {
       if (e.type === 'OccupancyChangeRecorded') {
         station.#changes.push(e.payload.change);
-        station.#occupancyRefs.add(e.payload.ref);
       } else if (e.type === 'CleaningPlanChanged') {
         await station.#jobPlan.reschedule(
           e.payload.jobId,
@@ -285,7 +283,6 @@ export class Station {
     }
     station.#overlay();
     await station.#serial(async () => {
-      await station.#afterWrite();
       await station.#project(true);
     });
     return station;
@@ -375,7 +372,7 @@ export class Station {
         }),
       );
       const proposalIds = await this.#record(svc, proposals);
-      await this.#afterWrite();
+
       await this.#receipt(key, 'guest_case', ticketId.value);
       await this.#project();
       return ok({ ticketId: ticketId.value, duplicate: false, proposalIds });
@@ -436,7 +433,7 @@ export class Station {
       botId: intent.botId,
     });
     const ticketId = await this.#ticketOfProposal(svc, mapped.value, proposalIds);
-    await this.#afterWrite();
+
     await this.#receipt(key, 'intent', ticketId);
     await this.#project();
     return ok({ ticketId, duplicate: false, proposalIds });
@@ -498,7 +495,7 @@ export class Station {
         await this.#input(svc, config, { kind: 'external_event', event }),
       );
       const proposalIds = await this.#record(svc, proposals);
-      await this.#afterWrite();
+
       await this.#receipt(key, 'external_event', ticket?.id ?? null);
       await this.#project();
       return ok({ ticketId: ticket?.id ?? null, duplicate: false, proposalIds });
@@ -529,7 +526,7 @@ export class Station {
         },
         SYSTEM_ACTOR,
       );
-      await this.#afterWrite();
+
       await this.#project();
       return ok({ ticketId: null, duplicate: false, proposalIds: [] });
     });
@@ -543,7 +540,7 @@ export class Station {
         await this.#input(svc, config, { kind: 'detector_sweep' }),
       );
       const proposalIds = await this.#record(svc, proposals);
-      await this.#afterWrite();
+
       await this.#project();
       return ok({ ticketId: null, duplicate: false, proposalIds });
     });
@@ -554,7 +551,7 @@ export class Station {
     return this.#serial(async () => {
       const { svc } = await this.#service();
       const events = await svc.tickAll();
-      await this.#afterWrite();
+
       await this.#project(true);
       return events;
     });
@@ -729,7 +726,7 @@ export class Station {
           denials: denialsOf(run.value.events),
         });
       }
-      await this.#afterWrite();
+
       await this.#project();
       return outcomes;
     });
@@ -749,7 +746,7 @@ export class Station {
       if (!root) return err(domainError('UNKNOWN_TICKET', `No ticket ${ticketId}`));
       const r = await svc.execute(build(root.id));
       if (!r.ok) return r;
-      await this.#afterWrite();
+
       await this.#project();
       return ok(r.value.events);
     });
@@ -871,9 +868,30 @@ export class Station {
 
   /** Legacy extraction has no problem fingerprint. Never infer identity from its title/category. */
   async #openOrUpdate(svc: CaseService, g: GuestCaseInput): Promise<Result<string, DomainError>> {
-    // Intake-log idempotency handles repeated extraction ids. W2's structured interpretation
-    // goes through CorrelationService; explicit named commands can still update legacy facts.
+    // Voice embeds its stable per-problem key after the extraction sequence. Do not
+    // infer identity from conversation/category/title: another problem needs another key.
+    const prefix = `bipo-ext-${g.conversationId}-`;
+    const voiceKey = g.extractionId.startsWith(prefix)
+      ? g.extractionId.slice(prefix.length).match(/^\d+-(.+)$/)?.[1]
+      : undefined;
+    const key = voiceKey
+      ? `voice_problem:${g.reservationId}:${g.conversationId}:${voiceKey}`
+      : null;
+    const existing = key ? await findIntake(this.#deps.db, key) : null;
+    if (existing?.ticketId) {
+      const ticket = await svc.get(existing.ticketId);
+      if (ticket && !isTerminal(ticket.status)) {
+        const updated = await svc.execute({
+          type: 'UpdateFacts',
+          caseId: ticket.id,
+          actor: EXTRACTION_BOT,
+          guestCase: g,
+        });
+        return updated.ok ? ok(ticket.id) : updated;
+      }
+    }
     const opened = await svc.openFromGuestCase(g, EXTRACTION_BOT);
+    if (opened.ok && key) await this.#receipt(key, 'guest_case', opened.value.case.id);
     return opened.ok ? ok(opened.value.case.id) : opened;
   }
 
@@ -978,9 +996,6 @@ export class Station {
     return recorded;
   }
 
-  /** Legacy writes never claim external effects. Durable workers own execution via cases. */
-  async #afterWrite(): Promise<void> {}
-
   #occupancyChangeOf(event: ExternalEventInput): Result<OccupancyChange, DomainError> | null {
     const at = event.occurredAt;
     if (event.kind === 'new_booking') {
@@ -1020,7 +1035,6 @@ export class Station {
     approvedBy: string | null = null,
   ): Promise<string[]> {
     await this.#recordStation('OccupancyChangeRecorded', { change, ref }, actor, approvedBy);
-    this.#occupancyRefs.add(ref);
     this.#changes.push(change);
     this.#overlay();
     const fresh = (await this.#service()).svc;

@@ -25,6 +25,13 @@ import { z } from 'zod';
 
 /** The persisted operational aggregate. Legacy ticket streams remain readable separately. */
 export const OperationsSnapshotSchema = z.object({
+  fixReportedAt: z.record(z.string(), z.string()).optional(),
+  executionAttempts: z
+    .record(
+      z.string(),
+      z.object({ adapterId: z.string(), adapterMode: z.enum(['simulated', 'sandbox', 'live']) }),
+    )
+    .optional(),
   case: CaseSchema,
   problems: z.array(ProblemSchema).min(1),
   actions: z.array(ActionSchema),
@@ -75,6 +82,7 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
     policy: PolicyDecisionSchema,
     approval: ApprovalCardSchema.optional(),
   }),
+  z.strictObject({ type: z.literal('expire_approval'), approvalId: z.string() }),
   z.strictObject({
     type: z.literal('decide_approval'),
     approvalId: z.string(),
@@ -272,6 +280,7 @@ export const decideCase = (
     };
     if (to === 'investigating' && isTerminalCaseState(from)) {
       s.case.resolutionId = null;
+      s.fixReportedAt = {};
       s.problems = s.problems.map((p) =>
         p.status === 'resolved' ? { ...p, status: 'active', resolutionId: null } : p,
       );
@@ -366,6 +375,7 @@ export const decideCase = (
           escalation: null,
           cancellation: null,
         });
+      s.fixReportedAt = { ...s.fixReportedAt, [cmd.problemId]: now };
       emit('problem.updated', { caseId, problemId: cmd.problemId, changed: ['fix_reported'] });
       break;
     case 'record_resolution': {
@@ -387,6 +397,8 @@ export const decideCase = (
           !(request.actor.kind === 'service' && request.actor.serviceId !== 'worker'),
         'Agent reports cannot verify a fix',
       );
+      if (r.method === 'guest_confirmation')
+        requireOperation(s.fixReportedAt?.[r.problemId], 'This problem has no reported fix');
       s.resolutions.push(r);
       if (r.verdict === 'resolved')
         s.problems = s.problems.map((p) =>
@@ -508,10 +520,33 @@ export const decideCase = (
       });
       break;
     }
+    case 'expire_approval': {
+      const card = s.approvals.find((c) => c.approvalId === cmd.approvalId);
+      requireOperation(
+        card && card.status === 'pending' && card.expiresAt && card.expiresAt <= now,
+        'Approval is not due for expiry',
+      );
+      if (!card) break;
+      card.status = 'expired';
+      const a = actionOf(card.action.actionId);
+      changeAction(a, 'cancelled');
+      emit('approval.expired', { approvalId: card.approvalId, actionId: a.id, caseId });
+      emit('action.cancelled', {
+        actionId: a.id,
+        caseId,
+        by: 'approval',
+        reason: 'approval_expired',
+        approvalId: card.approvalId,
+      });
+      break;
+    }
     case 'decide_approval': {
       const card = s.approvals.find((card) => card.approvalId === cmd.approvalId);
       requireOperation(
-        card && card.status === 'pending' && (!card.expiresAt || card.expiresAt > now),
+        card &&
+          (card.status === 'pending' ||
+            (card.status === 'expired' && cmd.decision !== 'approve')) &&
+          (cmd.decision !== 'approve' || !card.expiresAt || card.expiresAt > now),
         'Approval is missing, decided or expired',
       );
       if (!card || request.actor.kind !== 'staff')
@@ -526,7 +561,12 @@ export const decideCase = (
           'Four-eyes approval requires a different person',
         );
         const coverage =
-          actor.team === 'finops' ? 'finops' : actor.roles.includes('senior') ? 'senior' : null;
+          actor.team === 'finops' &&
+          !s.approvalVotes.some((v) => v.approvalId === card.approvalId && v.coverage === 'finops')
+            ? 'finops'
+            : actor.roles.includes('senior')
+              ? 'senior'
+              : null;
         requireOperation(coverage, 'FinOps or senior approval required');
         s.approvalVotes.push({
           approvalId: card.approvalId,
@@ -539,14 +579,12 @@ export const decideCase = (
           !votes.some((v) => v.coverage === 'finops') ||
           !votes.some((v) => v.coverage === 'senior')
         ) {
-          emit('approval.decided', {
+          emit('approval.vote_recorded', {
             approvalId: card.approvalId,
             actionId: a.id,
             caseId,
-            outcome: 'approved',
-            decidedBy: actor.staffId,
-            note: cmd.note,
-            modifiedInput: null,
+            coverage,
+            staffId: actor.staffId,
           });
           break;
         }
@@ -576,7 +614,8 @@ export const decideCase = (
           policyVersion: card.policy.policyVersion,
         });
       } else {
-        changeAction(a, cmd.decision === 'reject' ? 'rejected' : 'cancelled');
+        if (a.state !== 'cancelled')
+          changeAction(a, cmd.decision === 'reject' ? 'rejected' : 'cancelled');
         if (cmd.decision === 'take_over') s.case.agentMode = 'paused';
         emit(cmd.decision === 'reject' ? 'action.rejected' : 'action.cancelled', {
           actionId: a.id,
@@ -599,6 +638,10 @@ export const decideCase = (
       changeAction(a, 'executing');
       a.attempts++;
       a.lastExecutionId = cmd.executionId;
+      s.executionAttempts = {
+        ...s.executionAttempts,
+        [a.id]: { adapterId: cmd.adapterId, adapterMode: cmd.adapterMode },
+      };
       emit('action.execution_started', {
         actionId: a.id,
         caseId,
@@ -619,11 +662,19 @@ export const decideCase = (
             cmd.proof.assertion.assertedBy === request.actor.staffId,
           'Only authenticated staff may assert an effect',
         );
-      else
+      else {
+        const attempt = s.executionAttempts?.[a.id];
+        requireOperation(
+          attempt &&
+            attempt.adapterId === cmd.proof.receipt.adapterId &&
+            attempt.adapterMode === cmd.proof.receipt.adapterMode,
+          'Receipt does not match execution adapter',
+        );
         requireOperation(
           cmd.proof.receipt.status === 'completed',
           'Accepted or rejected receipt is not a completed effect',
         );
+      }
       // A typed manual assertion has no adapter attempt/execution id (ADR 0003).
       if (cmd.proof.kind === 'human_assertion' && a.state === 'authorized')
         changeAction(a, 'executing');
