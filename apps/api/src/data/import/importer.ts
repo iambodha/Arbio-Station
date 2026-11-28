@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { loadArbioPack } from '@arbio-station/tickets';
 import type { AccessSecretCipher } from '../../db/access-secrets.js';
 import type { Db } from '../../db/client.js';
@@ -80,10 +80,29 @@ export interface ImportOptions {
   readonly cipher: AccessSecretCipher;
 }
 
+export class PackPathError extends Error {
+  constructor() {
+    super('pack file path escapes the data directory');
+    this.name = 'PackPathError';
+  }
+}
+
+/**
+ * Resolves a pack file inside `dataDir` and refuses anything that would land outside it
+ * (`..` segments, absolute names, other drives), so only files of the pack directory are read.
+ */
+export const packFilePath = (dataDir: string, name: string): string => {
+  const root = resolve(dataDir);
+  const path = resolve(root, name);
+  const rel = relative(root, path);
+  if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) throw new PackPathError();
+  return path;
+};
+
 const readChecksums = async (dir: string) => {
   const files: Record<string, { sha256: string; bytes: number }> = {};
   for (const name of PACK_FILE_NAMES) {
-    const bytes = await readFile(join(dir, name));
+    const bytes = await readFile(packFilePath(dir, name));
     files[name] = { sha256: `sha256:${createHashHex(bytes)}`, bytes: bytes.length };
   }
   const packChecksum = `sha256:${sha256Hex(

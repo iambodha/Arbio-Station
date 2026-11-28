@@ -8,6 +8,8 @@ export {
   type ImportReport,
   importArbioPack,
   PACK_FILE_NAMES,
+  PackPathError,
+  packFilePath,
 } from './importer.js';
 export type { ArbioPack } from './pack-types.js';
 export { detectSecretsInText, SecretDictionary } from './scrub.js';

@@ -60,7 +60,7 @@ export const upsertStaged = async (
   const set: Record<string, SQL> = {};
   for (const [jsKey, col] of Object.entries(columns)) {
     if (keys.includes(jsKey) || jsKey === 'createdAt' || col.generated) continue;
-    set[jsKey] = sql.raw(`excluded."${col.name}"`);
+    set[jsKey] = sql`excluded.${sql.identifier(col.name)}`;
   }
   const lineageCol = columns.sourceLineage as PgColumn;
   const target = keys.map((k) => columns[k] as PgColumn);

@@ -42,23 +42,84 @@ export const tsvector = customType<{ data: string; driverData: string }>({
 });
 
 export const FTS_CONFIGS = ['simple', 'english', 'german'] as const;
+type FtsConfig = (typeof FTS_CONFIGS)[number];
 
 type FtsWeight = 'A' | 'B' | 'C' | 'D';
 
+/**
+ * DDL cannot take bind parameters, so every SQL token of a generated column comes from a fixed
+ * fragment or a quoted identifier of this allow-list; nothing is interpolated into SQL text.
+ */
+const FTS_CONFIG_SQL: Readonly<Record<FtsConfig, SQL>> = {
+  simple: sql`'simple'::regconfig`,
+  english: sql`'english'::regconfig`,
+  german: sql`'german'::regconfig`,
+};
+const FTS_WEIGHT_SQL: Readonly<Record<FtsWeight, SQL>> = {
+  A: sql`'A'`,
+  B: sql`'B'`,
+  C: sql`'C'`,
+  D: sql`'D'`,
+};
+const FTS_COLUMNS = [
+  'attachments_text',
+  'attempted_actions_text',
+  'availability_text',
+  'body',
+  'capabilities_text',
+  'category',
+  'check_in_hints',
+  'city',
+  'company',
+  'correction',
+  'department',
+  'description',
+  'excerpt',
+  'from_name',
+  'full_address',
+  'headline',
+  'id_reference',
+  'location',
+  'location_in_building',
+  'name',
+  'notes',
+  'operational_notes',
+  'original_recommendation',
+  'problem_signature',
+  'rationale',
+  'sku',
+  'speaker_name',
+  'status_note',
+  'subject',
+  'summary',
+  'symptom',
+  'tags_text',
+  'text_original',
+  'title',
+  'unit_number',
+  'verification_method',
+  'zip_code',
+] as const;
+type FtsColumn = (typeof FTS_COLUMNS)[number];
+
+const allowed = <T extends string>(list: readonly T[], value: T): T => {
+  if (!list.includes(value)) throw new Error('column is not in the SQL allow-list');
+  return value;
+};
+
 /** Generated weighted tsvector over unqualified columns of the same table. */
-const ftsOf = (parts: readonly (readonly [column: string, weight: FtsWeight])[]): SQL =>
-  sql.raw(
-    parts
-      .flatMap(([column, weight]) =>
-        FTS_CONFIGS.map(
-          (cfg) =>
-            `setweight(to_tsvector('${cfg}'::regconfig, coalesce("${column}", '')), '${weight}')`,
-        ),
-      )
-      .join(' || '),
+const ftsOf = (parts: readonly (readonly [column: FtsColumn, weight: FtsWeight])[]): SQL =>
+  sql.join(
+    parts.flatMap(([column, weight]) =>
+      FTS_CONFIGS.map(
+        (cfg) =>
+          sql`setweight(to_tsvector(${FTS_CONFIG_SQL[cfg]}, coalesce(${sql.identifier(allowed(FTS_COLUMNS, column))}, '')), ${FTS_WEIGHT_SQL[weight]})`,
+      ),
+    ),
+    sql` || `,
   );
 
-const searchVector = (parts: readonly (readonly [string, FtsWeight])[]) =>
+const searchVector = (parts: readonly (readonly [FtsColumn, FtsWeight])[]) =>
   tsvector('search_vector').generatedAlwaysAs(ftsOf(parts));
 
 /** Where a row came from (D-001, D-016). Never contains secret values or hashes of them. */
@@ -101,8 +162,18 @@ export const CONTACT_KINDS = [
 export type ContactKind = (typeof CONTACT_KINDS)[number];
 export const TURN_SPEAKERS = ['guest', 'assistant', 'staff', 'system'] as const;
 
-const inList = (column: string, values: readonly string[]): SQL =>
-  sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(', ')})`);
+const IN_LIST_COLUMNS = ['freshness_state', 'kind', 'speaker', 'visibility'] as const;
+
+/**
+ * `"<column>" in ('a', 'b')` for CHECK constraints: the column is a quoted identifier from an
+ * allow-list and the values are parameters, inlined (escaped) by drizzle because DDL has no
+ * bind parameters.
+ */
+const inList = (column: (typeof IN_LIST_COLUMNS)[number], values: readonly string[]): SQL =>
+  sql`${sql.identifier(allowed(IN_LIST_COLUMNS, column))} in (${sql.join(
+    values.map((v) => sql`${v}`),
+    sql`, `,
+  )})`.inlineParams();
 
 const operational = () => ({
   tenantId: text('tenant_id')

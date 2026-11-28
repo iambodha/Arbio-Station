@@ -359,7 +359,7 @@ export const createContextService = (deps: ContextServiceDeps) => {
         ? sql<boolean>`(${evidence.anchorIds} && ${textArray(tiers[tier])})`
         : sql<boolean>`false`;
     const tierScores = (Object.keys(TIERS) as Tier[]).map(
-      (t) => sql`(case when ${tierHit(t)} then ${sql.raw(String(TIERS[t]))} else 0 end)`,
+      (t) => sql`(case when ${tierHit(t)} then ${TIERS[t]}::float8 else 0.0::float8 end)`,
     );
     const best = sql`greatest(${sql.join(tierScores, sql`, `)})`;
     const sum = sql.join(tierScores, sql` + `);
