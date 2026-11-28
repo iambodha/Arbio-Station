@@ -10,13 +10,14 @@ export interface BackupCodeConflict {
 }
 
 /**
- * Finds disagreeing backup key box codes between the unit notes and knowledge entries.
- * The pack is messy on purpose: Studio 11 has 2580 in the unit notes and 1937 in knowledge.
+ * Every backup key box code the pack states for a unit, with where it says so (unit notes,
+ * knowledge entries). Callers never log or store the codes; they compare them or hand one to
+ * the verified guest at response time.
  */
-export const findBackupCodeConflict = (
+export const backupKeyBoxCodes = (
   unitId: string,
   data: ArbioDataSource,
-): BackupCodeConflict | null => {
+): readonly { readonly code: string; readonly source: string }[] => {
   const codes: { code: string; source: string }[] = [];
   const notes = data.unit(unitId)?.operationalInfo?.notes ?? '';
   const fromNotes = BACKUP_CODE.exec(notes)?.[1];
@@ -26,6 +27,18 @@ export const findBackupCodeConflict = (
     const found = BACKUP_CODE.exec(k.latestRevision.bodyMarkdown)?.[1];
     if (found) codes.push({ code: found, source: `knowledge ${k.resourceId}` });
   }
+  return codes;
+};
+
+/**
+ * Finds disagreeing backup key box codes between the unit notes and knowledge entries.
+ * The pack is messy on purpose: Studio 11's unit notes and knowledge kne-c0ef2ad3446e differ.
+ */
+export const findBackupCodeConflict = (
+  unitId: string,
+  data: ArbioDataSource,
+): BackupCodeConflict | null => {
+  const codes = backupKeyBoxCodes(unitId, data);
   return new Set(codes.map((c) => c.code)).size > 1 ? { codes } : null;
 };
 

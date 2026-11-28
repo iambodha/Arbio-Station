@@ -21,6 +21,7 @@ import { type Job, jobFromRecord } from '../jobs/job.js';
 import { reason, source } from '../priority/text.js';
 import type { IdGenerator } from '../shared/ids.js';
 import { err, ok, type Result } from '../shared/result.js';
+import { stepProblem } from './guard.js';
 import { guestNamesOf, redactText } from './redact.js';
 import { stepsToCommands } from './steps.js';
 
@@ -396,6 +397,16 @@ const firstActionStep = (steps: readonly ProposalStep[]): ActionStep | undefined
 
 const invalid = (message: string) => err(domainError('INVALID_DECISION', message));
 
+/** Path segments a decision may never edit: the step's kind, target ticket, action and guest. */
+const LOCKED_SEGMENTS: ReadonlySet<string> = new Set([
+  'kind',
+  'ticketId',
+  'actionType',
+  'reservationId',
+  'templateKey',
+  'proposal',
+]);
+
 const subjectKey = (s: DecisionCard['subject']) =>
   s.kind === 'action' ? `action:${s.actionId}` : `proposal:${s.proposalId}`;
 
@@ -556,6 +567,10 @@ export const decisionToCommands = (
       for (const e of decision.edits) {
         const path = segmentsOf(e.path);
         if (path[0] !== 'steps' || path.length < 3) return invalid(`Cannot edit ${e.path}`);
+        // What a step is and whom it is for are not editable (a card is about this guest).
+        if (path.some((segment) => LOCKED_SEGMENTS.has(segment))) {
+          return invalid(`Cannot edit ${e.path}`);
+        }
         if (!sameValue(getPath(draft, path), e.from))
           return invalid(`Stale edit: ${e.path} changed`);
         if (!setPath(draft, path, e.to)) return invalid(`Cannot edit ${e.path}`);
@@ -566,6 +581,8 @@ export const decisionToCommands = (
         const parsed = ProposalStepSchema.safeParse(raw);
         if (!parsed.success)
           return invalid(`Edited step is not valid: ${parsed.error.issues[0]?.message ?? ''}`);
+        const problem = stepProblem(parsed.data, ticket, [], ctx.tickets);
+        if (problem) return invalid(`Edited step does not fit this ticket: ${problem}`);
         steps.push(parsed.data);
       }
       const stepIndex = Number(segmentsOf(first.path)[1]);

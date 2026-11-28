@@ -1,3 +1,4 @@
+import { CODE_RELEASE_ACTIONS } from '../config/actions.js';
 import type { Action, Case } from '../domain/case.js';
 import type { CommandOf } from '../domain/commands.js';
 import { type Actor, actorIdOf, approverLabel } from '../domain/common.js';
@@ -105,6 +106,11 @@ export const proposeAction = (
   const state = draft.state;
   if (isTerminal(state.status)) {
     return domainError('CASE_IS_TERMINAL', `Case is ${state.status}`);
+  }
+  // An action is only ever for a guest of this case (never another guest's reservation).
+  const reservationId = cmd.params.reservationId;
+  if (typeof reservationId === 'string' && !state.refs.reservationIds.includes(reservationId)) {
+    return domainError('RESERVATION_NOT_IN_CASE', `${reservationId} is not part of ${state.id}`);
   }
   const policy = resolveActionPolicy({
     type: cmd.actionType,
@@ -309,7 +315,7 @@ export const executeAction = (
       `${actor.source} cannot execute actions`,
     );
   }
-  if (action.type === 'release_backup_code') {
+  if (CODE_RELEASE_ACTIONS.includes(action.type)) {
     // A code is shown only to the verified guest, through ReleaseBackupCode (Phase 4).
     return deny(
       draft,

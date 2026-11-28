@@ -225,3 +225,13 @@ export const COMPENSATION_SHARE_OF_NIGHTLY_RATE: Readonly<
   major: 0.5,
   severe: 1,
 };
+
+/**
+ * Actions that hand an access code to someone. ExecuteAction never runs them: a code leaves the
+ * system only through ReleaseBackupCode, to the verified guest (SECURITY.md, Phase 4).
+ */
+export const CODE_RELEASE_ACTIONS: readonly ActionType[] = [
+  'release_backup_code',
+  'send_backup_key_code',
+  'resend_access_code',
+];

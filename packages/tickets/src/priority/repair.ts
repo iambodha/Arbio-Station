@@ -9,11 +9,14 @@ import { isTerminal } from '../domain/status.js';
  * Building incidents (scope building/property), reservation-scope cases (stay changes, double
  * bookings, compensation …) and internal planning tickets from detectors are not repairs.
  */
+/**
+ * Not `access`: a guest who cannot get in cannot wait in the flat for a move tomorrow
+ * (HOW_WE_WORK §6), so a lockout is never lowered by building-aware priority.
+ */
 export const REPAIR_CATEGORIES: readonly Category[] = [
   'heating_hot_water',
   'water',
   'power',
-  'access',
   'safety',
   'pests',
   'cleaning',
