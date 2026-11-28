@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -10,9 +12,42 @@ const rewrite = (r: { setHeader(k: string, v: string): void }, req: { headers: {
   if (req.headers.origin && OWN.has(req.headers.origin)) r.setHeader('origin', ORIGIN);
 };
 
+// Dev-only: writes staff case Markdown to <repo>/docs/cases/<reservationId>/<caseId>.md. This writes files, so ids are
+// validated strictly (no dots or slashes can match) and the resolved path must stay under docs/cases.
+const RESERVATION_ID = /^[a-z]{3}-[0-9a-f]{12}$/;
+const CASE_ID = /^[A-Za-z0-9][\w-]{0,79}$/; // seeds use 'tkt-anna-heating', new cases 'tkt-new-<n>-<ms>'
+function caseMarkdownWriter(): Plugin {
+  const root = resolve(import.meta.dirname, '../../docs/cases');
+  return {
+    name: 'case-markdown-writer',
+    configureServer(server) {
+      server.middlewares.use('/guest-api/cases', (req, res, next) => {
+        const m = /^\/([^/]+)\/markdown\/?$/.exec(req.url?.split('?')[0] ?? '');
+        if (req.method !== 'POST' || !m) return next();
+        const fail = (code: number) => { res.statusCode = code; res.end(); };
+        const caseId = decodeURIComponent(m[1]!);
+        if (!CASE_ID.test(caseId)) return fail(400);
+        let body = '';
+        req.on('data', c => { body += c; if (body.length > 1_000_000) { fail(413); req.destroy(); } });
+        req.on('end', () => {
+          try {
+            const { reservationId, markdown } = JSON.parse(body) as { reservationId?: unknown; markdown?: unknown };
+            if (typeof reservationId !== 'string' || !RESERVATION_ID.test(reservationId) || typeof markdown !== 'string') return fail(400);
+            const file = resolve(root, reservationId, `${caseId}.md`);
+            if (!file.startsWith(root + sep)) return fail(400);
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, markdown);
+            res.statusCode = 204; res.end();
+          } catch { fail(400); }
+        });
+      });
+    }
+  };
+}
+
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), caseMarkdownWriter()],
   resolve: {
     alias: { '@arbio-station/contracts': new URL('../../packages/contracts/src/index.ts', import.meta.url).pathname }
   },
