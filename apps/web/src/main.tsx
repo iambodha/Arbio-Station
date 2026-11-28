@@ -1,13 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import './styles/ark.css';
 import App from './App';
-import './styles.css';
+import { initTheme } from './ui/theme';
 
-const rootElement = document.getElementById('root');
-if (!rootElement) throw new Error('Missing #root element');
-
-createRoot(rootElement).render(
-  <StrictMode>
-    <App />
-  </StrictMode>
-);
+initTheme();
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

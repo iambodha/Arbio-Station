@@ -1,10 +1,10 @@
-import type { MicrophoneState } from '../../../web/src/lib/sessionReducer';
+import type { MicrophoneState } from '../../../voice/apps/web/src/lib/sessionReducer';
 import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
 // Vibbodh's browser runtime, reused as is (apps/web owns these files).
-import { ArbioStationSocketClient } from '../../../web/src/lib/wsClient';
-import { MicrophoneCapture } from '../../../web/src/media/microphoneCapture';
-import { PlaybackController } from '../../../web/src/media/playback';
-import { uint8ArrayToBase64 } from '../../../web/src/media/pcm';
+import { ArbioStationSocketClient } from '../../../voice/apps/web/src/lib/wsClient';
+import { MicrophoneCapture } from '../../../voice/apps/web/src/media/microphoneCapture';
+import { PlaybackController } from '../../../voice/apps/web/src/media/playback';
+import { uint8ArrayToBase64 } from '../../../voice/apps/web/src/media/pcm';
 import type { Locale } from '../domain/types';
 import { t } from '../i18n/i18n';
 import { MockVoiceClient } from './mock/voice';

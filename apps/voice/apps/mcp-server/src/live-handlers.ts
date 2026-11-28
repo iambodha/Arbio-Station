@@ -35,7 +35,7 @@ import {
   TicketService,
   createTicketService,
   inferTargetLayerFromScope
-} from '@arbio-station/tickets';
+} from '@arbio-station/v2t-tickets';
 import {
   ArbioMcpError,
   type ArbioMcpHandlers,
@@ -447,7 +447,7 @@ function wrapTicketError(error: unknown): never {
  * Wires all 8 Arbio MCP tools and unit resource discovery to the real Wave 1 packages:
  *   - `@arbio-station/arbio-ops` (`ArbioOpsStore`)
  *   - `@arbio-station/triage` (`TriagePipeline`)
- *   - `@arbio-station/tickets` (`TicketService`)
+ *   - `@arbio-station/v2t-tickets` (`TicketService`)
  */
 export function createLiveArbioMcpHandlers(
   options: CreateLiveArbioMcpHandlersOptions = {}

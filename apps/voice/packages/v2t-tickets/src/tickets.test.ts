@@ -227,7 +227,7 @@ afterEach(() => {
   }
 });
 
-describe('packages/tickets — Agentic Parent Ticket + Baby Tickets Core', () => {
+describe('packages/v2t-tickets — Agentic Parent Ticket + Baby Tickets Core', () => {
   it('handles idempotent ingestCase without creating duplicates', () => {
     const service = new TicketService({ now: () => new Date(BASE_TIME) });
     const payload = makeIntakePayload();

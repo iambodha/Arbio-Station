@@ -13,7 +13,7 @@
       "@arbio-station/prompts": ["./packages/prompts/src/index.ts"],
       "@arbio-station/arbio-ops": ["./packages/arbio-ops/src/index.ts"],
       "@arbio-station/triage": ["./packages/triage/src/index.ts"],
-      "@arbio-station/tickets": ["./packages/tickets/src/index.ts"]
+      "@arbio-station/v2t-tickets": ["./packages/v2t-tickets/src/index.ts"]
     }
   },
   "include": ["apps", "packages", "scripts", "tests", "vitest.config.ts", "playwright.config.ts", "playwright.vite.config.ts"]

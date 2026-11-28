@@ -52,7 +52,7 @@ import {
   type IngestResult,
   type TicketEvent,
   type TicketService
-} from '@arbio-station/tickets';
+} from '@arbio-station/v2t-tickets';
 
 const MAX_DRAFTS_IN_MEMORY = 500;
 const MAX_TRACE_STEPS_PER_SESSION = 250;

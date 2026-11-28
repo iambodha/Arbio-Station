@@ -1,163 +1,92 @@
-import { useCallback, useEffect, useState } from 'react';
-import { CircleAlert, LoaderCircle, X } from 'lucide-react';
-import type { Role } from '@arbio-station/contracts';
-import { createSession } from './lib/api';
-import { buildSessionPath, readCreatedLinks, rememberCreatedLinks, rememberToken, resolveBrowserAccess, type AccessReady, type AccessResolution } from './lib/auth';
-import { errorMessageForRole } from './lib/errorPresentation';
-import { useSessionController } from './lib/useSessionController';
-import type { ConnectionState } from './lib/sessionReducer';
-import { GuestView } from './components/GuestView';
-import { HumanView } from './components/HumanView';
-import { OperatorView } from './components/OperatorView';
-import { SessionCreationForm, type SessionCreationInput } from './components/SessionCreationForm';
+import { useEffect } from 'react';
+import { Outlet, ScrollRestoration, createBrowserRouter, useLocation, useRouteError } from 'react-router';
+import { RouterProvider } from 'react-router/dom';
+import { DemoSwitcher } from './ui/DemoSwitcher';
+import Shell from './ui/Shell';
+import Entry, { Page } from './screens/Entry';
+import { useT } from './i18n/i18n';
+import { ErrorState } from './ui/ErrorState';
+import NotFound from './screens/NotFound';
+import Home from './screens/Home';
+import Issues from './screens/Issues';
+import IssueDetail from './screens/IssueDetail';
+import ReportProblem from './screens/ReportProblem';
+import Emergency from './screens/Emergency';
+import Requests from './screens/Requests';
+import Guide from './screens/Guide';
+import More from './screens/More';
+import Stay from './screens/Stay';
+import History from './screens/History';
+import Station from './screens/Station';
+import Device from './screens/Device';
+import Settings from './screens/Settings';
+import Roadmap from './screens/Roadmap';
 
-function roleTitle(role: Role): string {
-  if (role === 'guest') return 'Guest';
-  if (role === 'human') return 'Human support';
-  return 'Restricted inspector';
+const TITLES: Record<string, string> = {
+  issues: 'issues.title', 'issues/new': 'report.title', emergency: 'report.emergency.title', requests: 'requests.title',
+  guide: 'guide.title', more: 'more.title', stay: 'stay.title', history: 'history.title', station: 'station.title',
+  device: 'device.title', settings: 'settings.title', roadmap: 'more.roadmap.title',
+};
+function titleKey(path: string): string {
+  if (path === '/') return 'shell.entry.title';
+  const rest = /^\/s\/[^/]+\/?(.*?)\/?$/.exec(path)?.[1];
+  if (rest === undefined) return 'shell.notFound.title';
+  if (rest === '') return 'home.title';
+  return TITLES[rest] ?? (rest.startsWith('issues/') ? 'issues.detail.title' : 'shell.notFound.title');
 }
 
-/** Participant-facing loading copy: no transport/protocol internals. */
-export function sessionLoadingCopy(connection: ConnectionState): { title: string; body: string } {
-  if (connection === 'reconnecting' || connection === 'disconnected') {
-    return {
-      title: 'Reconnecting to the session',
-      body: 'The connection was interrupted. Arbio Station is trying to bring you back into the session; you can retry if this takes too long.'
-    };
-  }
-  return {
-    title: 'Joining the session',
-    body: 'Setting up your place in the session. This usually takes a few seconds.'
-  };
+/** "<Screen> · Arbio", updated on route and locale change. */
+function useDocumentTitle() {
+  const t = useT();
+  const { pathname } = useLocation();
+  const title = t(titleKey(pathname)).replace(/\.$/, '');
+  useEffect(() => { document.title = `${title} · ${t('shell.brand')}`; }, [title, t]);
 }
 
-function CreateSessionScreen({ onCreated }: { onCreated: (access: AccessReady, links: Record<Role, string>) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const create = useCallback(async (input: SessionCreationInput): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const created = await createSession(input);
-      rememberToken(window.sessionStorage, created.session.id, 'operator', created.tokens.operator);
-      window.history.replaceState(null, '', buildSessionPath(created.session.id, 'operator'));
-      onCreated({ kind: 'ready', sessionId: created.session.id, role: 'operator', token: created.tokens.operator }, created.links);
-    } catch {
-      setError('The session could not be created. Start the local Arbio Station API, then try again.');
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, onCreated]);
-
-  return (
-    <main className="setup-screen">
-      <section className="panel setup-panel" aria-labelledby="setup-title">
-        <h1 id="setup-title">Create an Arbio Station test room</h1>
-        <p className="muted-text">
-          Choose the guest and human-support languages before starting. The operator session supplies separate capability-protected guest and human links.
-        </p>
-        <SessionCreationForm
-          busy={busy}
-          error={error}
-          submitLabel={busy ? 'Creating session…' : 'Create session'}
-          onSubmit={create}
-        />
-      </section>
-    </main>
-  );
+function Root() {
+  useDocumentTitle();
+  return <><Outlet /><DemoSwitcher /><ScrollRestoration /></>;
 }
 
-function InvalidAccessScreen({ reason }: { reason: string }) {
-  return (
-    <main className="setup-screen">
-      <section className="panel setup-panel" aria-labelledby="invalid-link-title">
-        <div className="error-heading"><CircleAlert aria-hidden="true" size={22} /><h1 id="invalid-link-title">Session link unavailable</h1></div>
-        <p>{reason}</p>
-        <a className="button primary link-button" href="/">Create a new local operator session</a>
-      </section>
-    </main>
-  );
+/** Render errors: a quiet message with "Try again" (reload). Inside a stay the nav stays visible. */
+function RouteError({ page }: { page?: boolean }) {
+  console.error(useRouteError());
+  const body = <div className="my-auto"><ErrorState onRetry={() => window.location.reload()} /></div>;
+  return page ? <Page>{body}</Page> : body;
 }
 
-function SessionApp({ access, createdLinks, onSessionCreated }: { access: AccessReady; createdLinks: Record<Role, string> | null; onSessionCreated: (access: AccessReady, links: Record<Role, string>) => void }) {
-  const controller = useSessionController(access);
-  const { state } = controller;
-  const snapshot = state.snapshot;
-  const loadingCopy = sessionLoadingCopy(state.connection);
-
-  useEffect(() => {
-    document.title = `Arbio Station — ${roleTitle(controller.role)}`;
-    return () => {
-      document.title = 'Arbio Station voice session';
-    };
-  }, [controller.role]);
-
-  return (
-    <div className={`app-shell role-${controller.role}`}>
-      <a className="skip-link" href="#main-content">Skip to session content</a>
-      <header className="app-header">
-        <div>
-          <strong className="brand">Arbio Station</strong>
-          <span className="header-divider" aria-hidden="true" />
-          <span>{roleTitle(controller.role)}</span>
-        </div>
-        <div className="header-session" aria-label="Session status">
-          {snapshot ? <span>{snapshot.status === 'active' ? 'Active session' : 'Session ended'}</span> : <span>Loading session</span>}
-          {snapshot?.demo ? <span className="demo-badge header-demo">demo/unconfigured providers</span> : null}
-        </div>
-      </header>
-
-      {state.lastError ? (
-        <div className="global-error" role="alert">
-          <CircleAlert aria-hidden="true" size={18} />
-          <span>{errorMessageForRole(state.lastError, controller.role)}</span>
-          <button type="button" className="icon-button inverse" onClick={controller.actions.dismissError} aria-label="Dismiss error">
-            <X aria-hidden="true" size={16} />
-          </button>
-        </div>
-      ) : null}
-
-      <main id="main-content" className="main-content">
-        {!snapshot ? (
-          <section className="panel loading-panel" aria-live="polite">
-            <LoaderCircle aria-hidden="true" size={22} className="spinner" />
-            <h1>{loadingCopy.title}</h1>
-            <p className="muted-text">{loadingCopy.body}</p>
-            {state.connection === 'disconnected' || state.connection === 'reconnecting' ? (
-              <button type="button" className="button secondary" onClick={controller.actions.reconnectNow}>Retry connection</button>
-            ) : null}
-          </section>
-        ) : controller.role === 'guest' ? (
-          <GuestView controller={controller} />
-        ) : controller.role === 'human' ? (
-          <HumanView controller={controller} />
-        ) : (
-          <OperatorView controller={controller} createdLinks={createdLinks} onSessionCreated={onSessionCreated} />
-        )}
-      </main>
-    </div>
-  );
-}
+const router = createBrowserRouter([{
+  element: <Root />,
+  errorElement: <RouteError page />,
+  children: [
+    { path: '/', element: <Entry /> },
+    {
+      path: '/s/:reservationId', element: <Shell />,
+      children: [{
+        errorElement: <RouteError />,
+        children: [
+          { index: true, element: <Home /> },
+          { path: 'issues', element: <Issues /> },
+          { path: 'issues/new', element: <ReportProblem /> },
+          { path: 'issues/:caseId', element: <IssueDetail /> },
+          { path: 'emergency', element: <Emergency /> },
+          { path: 'requests', element: <Requests /> },
+          { path: 'guide', element: <Guide /> },
+          { path: 'more', element: <More /> },
+          { path: 'stay', element: <Stay /> },
+          { path: 'history', element: <History /> },
+          { path: 'station', element: <Station /> },
+          { path: 'device', element: <Device /> },
+          { path: 'settings', element: <Settings /> },
+          { path: 'roadmap', element: <Roadmap /> },
+          { path: '*', element: <NotFound /> },
+        ],
+      }],
+    },
+    { path: '*', element: <NotFound /> },
+  ],
+}]);
 
 export default function App() {
-  const [access, setAccess] = useState<AccessResolution>(() => resolveBrowserAccess(window));
-  const [createdLinks, setCreatedLinks] = useState<Record<Role, string> | null>(null);
-
-  const handleCreated = useCallback((readyAccess: AccessReady, links: Record<Role, string>): void => {
-    rememberCreatedLinks(window.sessionStorage, readyAccess.sessionId, links);
-    setCreatedLinks(links);
-    setAccess(readyAccess);
-  }, []);
-
-  useEffect(() => {
-    if (access.kind !== 'ready' || access.role !== 'operator' || createdLinks) return;
-    const storedLinks = readCreatedLinks(window.sessionStorage, access.sessionId);
-    if (storedLinks) setCreatedLinks(storedLinks);
-  }, [access, createdLinks]);
-
-  if (access.kind === 'create') return <CreateSessionScreen onCreated={handleCreated} />;
-  if (access.kind === 'invalid') return <InvalidAccessScreen reason={access.reason} />;
-  return <SessionApp key={`${access.sessionId}:${access.role}`} access={access} createdLinks={createdLinks} onSessionCreated={handleCreated} />;
+  return <RouterProvider router={router} />;
 }

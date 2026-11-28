@@ -16,7 +16,7 @@ import {
   type Role
 } from '@arbio-station/contracts';
 import { can, isSafeId, parseBearer, SessionError, type Permission, type SessionController } from '@arbio-station/core';
-import { TicketError, type TicketListFilter } from '@arbio-station/tickets';
+import { TicketError, type TicketListFilter } from '@arbio-station/v2t-tickets';
 import type { TranscriptTurn } from '@arbio-station/triage';
 import { clientKey, hostGuard, originAllowed, originGuard, rateLimit, RateLimiter, type OriginPolicy } from './guards';
 import { SocketHub } from './socket';
