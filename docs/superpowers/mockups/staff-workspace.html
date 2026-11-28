@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Staff workspace — mockups</title>
+<style>
+@font-face { font-family: "NHD"; src: url(fonts/NeueHaasDisplay-400.ttf); font-weight: 400; }
+@font-face { font-family: "NHD"; src: url(fonts/NeueHaasDisplay-500.ttf); font-weight: 500; }
+@font-face { font-family: "Mono"; src: url(fonts/MonumentGroteskMono-400.woff2); }
+:root {
+  --amber:#E0A030; --red:#E5484D; --brand:#ddf299; --green:#3fa66b; --blue:#4a7fd6;
+  --bg:#fff; --bg2:#f3f3f3; --raised:#f3f3f3; --soft:#e2e2e2; --tint:rgba(18,18,18,.04);
+  --text:#121212; --subtle:color-mix(in srgb,#121212 60%,#fff); --muted:#939393;
+  --div:rgba(18,18,18,.1); --div2:color-mix(in srgb,#121212 20%,transparent);
+  --inverse:#121212; --inv-text:#fff;
+  --display:"NHD",system-ui,sans-serif; --mono:"Mono",ui-monospace,monospace;
+  color-scheme: light;
+}
+html[data-theme=dark] {
+  --bg:#121212; --bg2:#212121; --raised:#161616; --soft:#2c2c2c; --tint:rgba(255,255,255,.05);
+  --text:#fff; --subtle:#939393; --muted:#e2e2e2; --div:rgba(255,255,255,.1); --div2:rgba(255,255,255,.2);
+  --inverse:#fff; --inv-text:#121212; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:var(--display); font-size:14px; -webkit-font-smoothing:antialiased; }
+button,input,select,textarea { font:inherit; color:inherit; }
+button { cursor:pointer; }
+.mono { font-family:var(--mono); font-variant-numeric:slashed-zero; }
+.uc { font-family:var(--mono); font-size:11px; letter-spacing:.02em; text-transform:uppercase; }
+:focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+@media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+
+.mk { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); z-index:50; display:flex; gap:4px; padding:4px; background:#121212; color:#fff; border-radius:999px; box-shadow:0 6px 24px rgba(0,0,0,.25); }
+.mk button { background:none; border:0; color:#bbb; padding:6px 12px; border-radius:999px; font-size:12px; }
+.mk button.on { background:var(--brand); color:#121212; }
+.mk span { color:#666; padding:6px 4px; font-size:12px; }
+#frame { height:100%; margin:0 auto; transition:max-width .2s; }
+#frame.tablet { max-width:900px; border-inline:1px dashed var(--div2); }
+
+.top { height:48px; display:flex; align-items:center; gap:16px; padding:0 16px; border-bottom:1px solid var(--div); }
+.brand { font-weight:500; letter-spacing:-.01em; }
+.brand b { background:var(--brand); color:#121212; padding:1px 6px; border-radius:4px; margin-left:6px; font-weight:500; }
+.top nav a { color:var(--text); text-decoration:none; padding:6px 10px; border-radius:6px; background:var(--tint); }
+.top .sp { flex:1; }
+.tag { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border-radius:4px; border:1px solid var(--div2); font-family:var(--mono); font-size:10px; text-transform:uppercase; letter-spacing:.03em; color:var(--subtle); white-space:nowrap; }
+.tag.sim { border-style:dashed; }
+.tag.mockdata { background:var(--amber); color:#121212; border-color:transparent; }
+.avatar { width:26px; height:26px; border-radius:50%; background:var(--soft); display:grid; place-items:center; font-size:11px; }
+.live { display:inline-flex; align-items:center; gap:6px; color:var(--subtle); font-size:12px; }
+.dot { width:7px; height:7px; border-radius:50%; background:var(--green); display:inline-block; }
+.dot.pulse { animation:p 2s infinite; } @keyframes p { 50% { opacity:.35; } }
+
+.views { display:flex; gap:2px; padding:12px 16px 0; border-bottom:1px solid var(--div); }
+.views button { border:0; background:none; padding:8px 12px 10px; border-bottom:2px solid transparent; color:var(--subtle); display:flex; gap:6px; align-items:center; }
+.views button.on { color:var(--text); border-bottom-color:var(--text); }
+.count { font-family:var(--mono); font-size:11px; background:var(--tint); padding:1px 5px; border-radius:4px; }
+.views button.on .count.hot { background:var(--red); color:#fff; }
+.toolbar { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--div); flex-wrap:wrap; }
+.search { flex:0 1 340px; display:flex; align-items:center; gap:8px; border:1px solid var(--div2); border-radius:8px; padding:0 10px; height:32px; }
+.search input { border:0; outline:0; background:none; flex:1; }
+.kbd { font-family:var(--mono); font-size:10px; border:1px solid var(--div2); border-radius:3px; padding:0 4px; color:var(--subtle); }
+.filter { height:32px; border:1px solid var(--div2); border-radius:8px; padding:0 10px; background:none; color:var(--subtle); display:inline-flex; align-items:center; gap:6px; }
+.filter.set { background:var(--tint); color:var(--text); }
+.wrap { overflow:auto; height:calc(100% - 48px - 47px - 53px); }
+table { border-collapse:separate; border-spacing:0; width:100%; min-width:1180px; }
+th { position:sticky; top:0; background:var(--bg); text-align:left; font-weight:400; padding:8px 10px; border-bottom:1px solid var(--div); white-space:nowrap; z-index:1; cursor:pointer; }
+th .uc { color:var(--subtle); } th.sorted .uc { color:var(--text); }
+td { padding:0 10px; height:38px; border-bottom:1px solid var(--div); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px; }
+tr.row { cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 38px; }
+tr.row:hover td { background:var(--tint); }
+tr.row.sel td { background:color-mix(in srgb,var(--brand) 35%,transparent); }
+tr.row.sel td:first-child { box-shadow:inset 3px 0 0 var(--text); }
+.case b { font-weight:500; } .case small { color:var(--subtle); margin-left:6px; font-family:var(--mono); font-size:11px; }
+.pri { font-family:var(--mono); font-size:11px; padding:2px 5px; border-radius:4px; }
+.P1 { background:var(--red); color:#fff; } .P2 { background:var(--amber); color:#121212; } .P3 { background:var(--tint); }
+.ai { display:inline-flex; align-items:center; gap:6px; }
+.ai i { width:8px; height:8px; border-radius:2px; display:inline-block; }
+.s-needs_human i { background:var(--red); } .s-investigating i { background:var(--blue); } .s-acting i { background:var(--blue); border-radius:50%; }
+.s-waiting_external i { background:var(--amber); } .s-verifying i { background:var(--green); border-radius:50%; } .s-paused i { background:var(--muted); }
+.sla.risk { color:var(--red); } .sla.warn { color:var(--amber); }
+.conf { display:inline-flex; align-items:center; gap:6px; } .bar { width:36px; height:4px; background:var(--tint); border-radius:2px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--text); }
+.muted { color:var(--subtle); }
+
+.wshead { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--div); flex-wrap:wrap; }
+.back { border:1px solid var(--div2); background:none; border-radius:8px; height:30px; padding:0 10px; }
+.wshead h1 { font-size:18px; font-weight:500; margin:0; letter-spacing:-.01em; }
+.ctx { display:flex; gap:14px; color:var(--subtle); font-size:12px; }
+.btn { height:30px; padding:0 12px; border-radius:8px; border:1px solid var(--div2); background:none; }
+.btn.pri-btn { background:var(--inverse); color:var(--inv-text); border-color:transparent; }
+.btn.ghost { border-color:transparent; color:var(--subtle); }
+.btn:disabled { opacity:.6; cursor:progress; }
+.panels { display:grid; grid-template-columns: 300px minmax(0,1fr) 360px; height:calc(100% - 48px - 51px); }
+.panel { overflow:auto; border-right:1px solid var(--div); }
+.panel:last-child { border-right:0; display:flex; flex-direction:column; overflow:hidden; }
+.ph { position:sticky; top:0; background:var(--bg); z-index:1; padding:10px 14px; border-bottom:1px solid var(--div); display:flex; justify-content:space-between; align-items:center; }
+.tabs { display:none; }
+#frame.tablet .panels { grid-template-columns:1fr; height:calc(100% - 48px - 51px - 41px); }
+#frame.tablet .panel { display:none; }
+#frame.tablet .panel.show { display:block; }
+#frame.tablet .panel.show:last-child { display:flex; }
+#frame.tablet .tabs { display:flex; border-bottom:1px solid var(--div); }
+.tabs button { flex:1; border:0; background:none; padding:10px; border-bottom:2px solid transparent; color:var(--subtle); }
+.tabs button.on { color:var(--text); border-bottom-color:var(--text); }
+
+.ev { margin:8px 10px; padding:10px 12px; border:1px solid var(--div); border-radius:10px; cursor:pointer; transition:box-shadow .2s, border-color .2s; }
+.ev:hover { border-color:var(--div2); }
+.ev.flash { border-color:var(--text); box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 70%,transparent); }
+.ev .r1 { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+.ev h4 { margin:0 0 4px; font-size:13px; font-weight:500; }
+.ev p { margin:0; color:var(--subtle); font-size:12px; line-height:1.4; }
+.why { margin-top:6px; font-size:11px; color:var(--text); background:var(--tint); padding:4px 6px; border-radius:4px; }
+.score { font-family:var(--mono); font-size:11px; }
+
+.mid { padding:0 0 40px; }
+.sec { padding:14px 18px; border-bottom:1px solid var(--div); }
+.sec > .uc { color:var(--subtle); display:block; margin-bottom:8px; }
+.brief { font-size:15px; line-height:1.5; margin:0; }
+cite { font-style:normal; font-family:var(--mono); font-size:10px; background:var(--tint); border:1px solid var(--div2); border-radius:3px; padding:0 3px; cursor:pointer; vertical-align:1px; }
+cite:hover { background:var(--brand); color:#121212; }
+.plan { margin:0; padding:0; list-style:none; }
+.plan li { display:flex; gap:10px; padding:5px 0; align-items:center; }
+.plan .st { width:16px; height:16px; border-radius:50%; border:1.5px solid var(--div2); display:grid; place-items:center; font-size:10px; flex:none; }
+.plan .done .st { background:var(--text); color:var(--bg); border-color:transparent; }
+.plan .now .st { border-color:var(--red); } .plan .now { font-weight:500; }
+.plan li span.muted { margin-left:auto; font-size:12px; }
+
+.card { border:1.5px solid var(--text); border-radius:14px; overflow:hidden; }
+.card .ch { padding:12px 14px; display:flex; gap:10px; align-items:flex-start; background:color-mix(in srgb,var(--brand) 45%,transparent); }
+html[data-theme=dark] .card .ch { background:color-mix(in srgb,var(--brand) 14%,transparent); }
+.card h3 { margin:0; font-size:15px; font-weight:500; }
+.card .meta { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--div); }
+.card .meta div { padding:8px 14px; border-right:1px solid var(--div); } .card .meta div:last-child { border:0; }
+.card .meta .uc { color:var(--subtle); display:block; margin-bottom:3px; }
+.card .body { padding:10px 14px; border-top:1px solid var(--div); font-size:13px; line-height:1.5; }
+.card .alt { color:var(--subtle); font-size:12px; margin-top:6px; }
+.card .acts { padding:10px 14px; display:flex; gap:8px; border-top:1px solid var(--div); align-items:center; }
+.card .acts .sp { flex:1; }
+.card.edit .editf { display:grid; } .editf { display:none; grid-template-columns:1fr 1fr; gap:8px; padding:10px 14px; border-top:1px solid var(--div); }
+.editf label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--subtle); }
+.editf input,.editf select { height:30px; border:1px solid var(--div2); border-radius:6px; padding:0 8px; background:var(--bg); }
+.card.done { border-color:var(--div2); } .card.done .ch { background:var(--tint); }
+.pending { display:inline-flex; gap:6px; align-items:center; color:var(--subtle); font-size:12px; flex-wrap:wrap; }
+.spin { width:12px; height:12px; border:2px solid var(--div2); border-top-color:var(--text); border-radius:50%; animation:sp 0.8s linear infinite; } @keyframes sp { to { transform:rotate(360deg); } }
+
+.seg { display:inline-flex; border:1px solid var(--div2); border-radius:7px; overflow:hidden; } .seg button { border:0; background:none; padding:4px 10px; font-size:12px; color:var(--subtle); } .seg button.on { background:var(--tint); color:var(--text); }
+.tl { list-style:none; margin:0; padding:0; }
+.tl li { display:grid; grid-template-columns:52px 18px 1fr; gap:6px; padding:6px 0; font-size:13px; }
+.tl time { color:var(--subtle); font-family:var(--mono); font-size:11px; padding-top:2px; }
+.tl .k { width:9px; height:9px; border-radius:50%; background:var(--div2); margin-top:5px; justify-self:center; }
+.tl .k.ai { background:var(--blue); } .tl .k.guest { background:var(--text); } .tl .k.ok { background:var(--green); } .tl .k.warn { background:var(--amber); } .tl .k.red { background:var(--red); }
+.tl .who { color:var(--subtle); font-size:11px; margin-left:6px; }
+.bubble { background:var(--tint); border-radius:10px; padding:6px 10px; margin-top:3px; line-height:1.45; }
+.bubble.voice::before { content:"voice · "; font-family:var(--mono); font-size:10px; color:var(--subtle); text-transform:uppercase; }
+.receipt { font-family:var(--mono); font-size:11px; color:var(--subtle); margin-top:2px; }
+
+.chat { flex:1; overflow:auto; padding:12px 14px; display:flex; flex-direction:column; gap:12px; }
+.msg { line-height:1.5; font-size:13px; }
+.msg.me { align-self:flex-end; background:var(--inverse); color:var(--inv-text); padding:7px 11px; border-radius:12px 12px 2px 12px; max-width:85%; }
+.msg.sys { align-self:center; font-size:11px; color:var(--subtle); font-family:var(--mono); text-transform:uppercase; text-align:center; }
+.steps { margin:0 0 6px; padding:0; list-style:none; font-size:12px; color:var(--subtle); }
+.steps li { display:flex; gap:6px; align-items:center; padding:1px 0; } .steps li::before { content:"✓"; font-size:10px; width:12px; } .steps li.run::before { content:""; width:10px; height:10px; border:1.5px solid var(--div2); border-top-color:var(--text); border-radius:50%; animation:sp .8s linear infinite; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 14px; border-top:1px solid var(--div); }
+.chip { border:1px solid var(--div2); border-radius:999px; padding:4px 10px; background:none; font-size:12px; }
+.chip:hover { background:var(--tint); }
+.compose { display:flex; gap:8px; padding:10px 14px 14px; }
+.compose input { flex:1; height:36px; border:1px solid var(--div2); border-radius:10px; padding:0 12px; background:var(--bg); }
+.correct { font-size:12px; color:var(--subtle); background:none; border:0; text-decoration:underline; padding:0 14px 10px; text-align:left; }
+
+dialog { border:0; border-radius:14px; padding:0; width:min(620px,92vw); background:var(--bg); color:var(--text); box-shadow:0 20px 60px rgba(0,0,0,.3); }
+dialog::backdrop { background:rgba(0,0,0,.35); }
+.dh { padding:14px 18px; border-bottom:1px solid var(--div); display:flex; justify-content:space-between; align-items:center; }
+.db { padding:14px 18px; line-height:1.55; }
+.prov { display:grid; grid-template-columns:120px 1fr; gap:4px 10px; font-size:12px; padding:12px 18px; background:var(--tint); margin:0; }
+.prov dt { color:var(--subtle); } .prov dd { margin:0; }
+.cform { padding:14px 18px; display:flex; flex-direction:column; gap:10px; }
+.cform label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--subtle); }
+.cform textarea,.cform select { border:1px solid var(--div2); border-radius:8px; padding:8px; background:var(--bg); min-height:34px; }
+.hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <header class="top">
+    <span class="brand">arbio <b>station</b></span>
+    <nav><a href="#" onclick="go('sheet');return false">Operations</a></nav>
+    <span class="tag mockdata">mock data</span>
+    <span class="sp"></span>
+    <span class="live"><span class="dot pulse"></span>Live</span>
+    <button class="btn ghost" title="More">⋯</button>
+    <span class="avatar">YS</span>
+  </header>
+
+  <section id="sheet">
+    <div class="views" id="views"></div>
+    <div class="toolbar">
+      <label class="search"><span class="muted">⌕</span><input id="q" placeholder="Search cases, properties, guests…" aria-label="Search"><span class="kbd">/</span></label>
+      <button class="filter set">Property: Mitte, Kanalblick ✕</button>
+      <button class="filter">Priority ▾</button>
+      <button class="filter">AI state ▾</button>
+      <button class="filter">Assignee ▾</button>
+      <span style="flex:1"></span>
+      <span class="muted" style="font-size:12px"><span class="kbd">j</span> <span class="kbd">k</span> move · <span class="kbd">↵</span> open</span>
+    </div>
+    <div class="wrap">
+      <table aria-label="Operations">
+        <thead><tr>
+          <th><span class="uc">Case</span></th><th><span class="uc">Property</span></th><th><span class="uc">Guest</span></th>
+          <th class="sorted"><span class="uc">Pri ↓</span></th><th><span class="uc">AI state</span></th><th><span class="uc">Next action</span></th>
+          <th><span class="uc">Waiting on</span></th><th><span class="uc">SLA</span></th><th><span class="uc">Owner</span></th>
+          <th><span class="uc">Conf.</span></th><th><span class="uc">Ch.</span></th><th><span class="uc">Updated</span></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="ws" class="hidden">
+    <div class="wshead">
+      <button class="back" onclick="go('sheet')">← <span class="kbd">esc</span></button>
+      <span class="pri P1">P1</span>
+      <h1>Smart-lock battery critical before check-in</h1>
+      <span class="ai s-needs_human"><i></i>needs human · <span class="muted">policy</span></span>
+      <span class="tag sim">simulated · lock adapter</span>
+      <div class="ctx"><span>Kanalblick 1.2 · Unit 4</span><span>Guest Lucia M. · ARB-30418</span><span>Check-in today 16:00</span><span class="sla risk mono">SLA 00:24</span></div>
+      <span style="flex:1"></span>
+      <button class="btn">Claim</button><button class="btn">Escalate</button>
+    </div>
+    <div class="tabs" id="tabs">
+      <button data-p="pE">Evidence · 6</button><button data-p="pC" class="on">Case</button><button data-p="pA">Copilot</button>
+    </div>
+    <div class="panels">
+      <aside class="panel" id="pE" aria-label="Evidence">
+        <div class="ph"><span class="uc">Evidence · ranked</span><span class="muted" style="font-size:12px">6 sources</span></div>
+        <div id="evlist"></div>
+      </aside>
+      <main class="panel mid show" id="pC" aria-label="Case">
+        <div class="sec">
+          <span class="uc">Station brief · 2 min ago · confidence 0.82</span>
+          <p class="brief">The front-door lock at Kanalblick 1.2 reported 6% battery <cite data-e="E1">E1</cite>. The guest arrives at 16:00 with an infant <cite data-e="E3">E3</cite>. The same lock model failed at 4% three weeks ago and locked a guest out for 40 min <cite data-e="E2">E2</cite>. Station recommends dispatching the on-call technician now to swap the batteries before arrival. The cost is above the €60 auto-approve limit <cite data-e="E5">E5</cite>.</p>
+        </div>
+        <div class="sec">
+          <span class="uc">Plan</span>
+          <ol class="plan">
+            <li class="done"><span class="st">✓</span>Detect low battery from lock telemetry<span class="muted mono">09:12</span></li>
+            <li class="done"><span class="st">✓</span>Link reservation ARB-30418, check arrival time<span class="muted mono">09:12</span></li>
+            <li class="done"><span class="st">✓</span>Find eligible technician: Kowalski Service, ETA 45 min<span class="muted mono">09:14</span></li>
+            <li class="now"><span class="st"></span>Dispatch technician (needs approval)<span class="muted">waiting on you</span></li>
+            <li><span class="st"></span>Confirm swap from lock telemetry ≥ 90%</li>
+            <li><span class="st"></span>Tell the guest arrival instructions are unchanged</li>
+          </ol>
+        </div>
+        <div class="sec">
+          <span class="uc">Needs your decision · 1</span>
+          <div class="card" id="card">
+            <div class="ch">
+              <div style="flex:1">
+                <h3>Dispatch Kowalski Service: replace lock batteries</h3>
+                <div class="muted" style="font-size:12px;margin-top:3px">Policy: maintenance spend over €60 needs staff approval · expires 15:00</div>
+              </div>
+              <span class="tag sim">simulated</span>
+            </div>
+            <div class="meta">
+              <div><span class="uc">Cost</span>€85</div>
+              <div><span class="uc">ETA</span>45 min</div>
+              <div><span class="uc">Risk if skipped</span><span style="color:var(--red)">Lockout</span></div>
+              <div><span class="uc">Evidence</span><cite data-e="E1">E1</cite> <cite data-e="E2">E2</cite> <cite data-e="E4">E4</cite></div>
+            </div>
+            <div class="body">Kowalski swapped this lock's batteries in March and replied within 20 min on 9 of their last 10 jobs <cite data-e="E4">E4</cite>.
+              <div class="alt">Alternatives: send the guest a backup code (no cost, more friction for the guest) · ask the cleaner on site at 13:00 to swap them (€0, no spare batteries confirmed)</div>
+            </div>
+            <div class="editf">
+              <label>Vendor<select><option>Kowalski Service (€85, 45 min)</option><option>HausFix Berlin (€70, 2 h)</option></select></label>
+              <label>Arrive by<input type="time" value="14:30"></label>
+              <label>Max cost (€)<input type="number" value="85"></label>
+              <label>Note to vendor<input placeholder="Optional"></label>
+            </div>
+            <div class="acts" id="acts">
+              <button class="btn pri-btn" onclick="decide('Approve')">Approve</button>
+              <button class="btn" onclick="document.getElementById('card').classList.toggle('edit')">Edit</button>
+              <button class="btn" onclick="decide('Reject')">Reject</button>
+              <span class="sp"></span>
+              <button class="btn ghost" onclick="decide('Take over')">Take over</button>
+            </div>
+          </div>
+        </div>
+        <div class="sec">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="uc muted">Activity</span>
+            <div class="seg"><button class="on">All</button><button>Conversation</button><button>Actions</button></div>
+          </div>
+          <ol class="tl" id="tl"></ol>
+        </div>
+      </main>
+      <aside class="panel" id="pA" aria-label="Copilot">
+        <div class="ph"><span class="uc">Copilot · this case</span><span class="tag">same agent as voice</span></div>
+        <div class="chat" id="chat">
+          <div class="msg sys">Station investigated before you opened this case</div>
+          <div class="msg me">Why not just send the backup code?</div>
+          <div class="msg">
+            <ul class="steps"><li>Read guest messages</li><li>Checked backup-code policy</li></ul>
+            The guest has an infant and arrives after a 9-hour trip <cite data-e="E3">E3</cite>. The last time a backup code was used at this lock, the keypad was dead too, so it didn't help <cite data-e="E2">E2</cite>. Policy prefers fixing the device when arrival is more than 4 h away <cite data-e="E6">E6</cite>.
+          </div>
+        </div>
+        <div class="chips">
+          <button class="chip" onclick="ask('Compare options')">Compare options</button>
+          <button class="chip" onclick="ask('Draft guest reply')">Draft guest reply</button>
+          <button class="chip" onclick="ask('Retry vendor')">Retry vendor</button>
+          <button class="chip" onclick="ask('Schedule follow-up')">Schedule follow-up</button>
+          <button class="chip" onclick="ask('Investigate')">Investigate</button>
+          <button class="chip" onclick="ask('Escalate')">Escalate</button>
+        </div>
+        <form class="compose" onsubmit="event.preventDefault(); ask(this.q.value); this.q.value=''"><input name="q" placeholder="Ask Station about this case…"><button class="btn pri-btn">Send</button></form>
+        <button class="correct" onclick="document.getElementById('cdlg').showModal()">Something wrong? Correct Station</button>
+      </aside>
+    </div>
+  </section>
+</div>
+
+<dialog id="src">
+  <div class="dh"><b id="srcT"></b><button class="btn ghost" onclick="src.close()">✕</button></div>
+  <dl class="prov" id="srcP"></dl>
+  <div class="db" id="srcB"></div>
+</dialog>
+<dialog id="cdlg">
+  <div class="dh"><b>Correct Station</b><button class="btn ghost" onclick="cdlg.close()">✕</button></div>
+  <form class="cform" method="dialog">
+    <label>What was wrong?<select><option>Wrong recommendation</option><option>Missing evidence</option><option>Wrong fact</option><option>Wrong tone</option></select></label>
+    <label>What should Station have done?<textarea rows="2"></textarea></label>
+    <label>Why? (helps similar future cases, never changes permissions)<textarea rows="2"></textarea></label>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" value="cancel">Cancel</button><button class="btn pri-btn">Send correction</button></div>
+  </form>
+</dialog>
+
+<div class="mk" aria-label="Mockup controls (not part of product)">
+  <button data-m="sheet" class="on">1 · Sheet</button><button data-m="ws">2 · Workspace</button>
+  <span>|</span><button id="bTab">Tablet</button><button id="bDark">Dark</button>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const views = [['Needs me',7,1],['AI managing',23],['Waiting',9],['SLA risk',3,1],['All',41]];
+$('#views').innerHTML = views.map(([n,c,h],i)=>`<button class="${i==0?'on':''}"><span>${n}</span><span class="count ${h?'hot':''}">${c}</span></button>`).join('');
+$('#views').onclick = e => { const b=e.target.closest('button'); if(!b) return; [...$('#views').children].forEach(x=>x.classList.toggle('on',x===b)); };
+
+const R = [
+ ['Smart-lock battery critical','#C-1042','Kanalblick 1.2','L. M.','P1','needs_human','Approve technician dispatch','staff','00:24','—',.82,'IoT','2m'],
+ ['Heating down, cold Saturday','#C-1039','Mitte 4B','J. K.','P1','needs_human','Approve hotel voucher €120','staff','00:41','YS',.74,'Voice','5m'],
+ ['Mould + child with asthma','#C-1031','Mitte 2A','A. R.','P1','acting','Relocating to unit 3C','system','01:10','Station',.88,'Chat','1m'],
+ ['Cleaning overlaps check-in','#C-1044','Kanalblick 3.1','T. B.','P2','needs_human','Choose: delay check-in or rush clean','staff','01:35','—',.61,'System','8m'],
+ ['Cold shower, flat 21','#C-1028','Prenzlauer 21','S. O.','P2','waiting_external','Plumber confirming ETA','vendor','02:50','Station',.79,'Voice','12m'],
+ ['Internet down before call','#C-1046','Mitte 4A','D. N.','P2','investigating','Checking router telemetry','system','03:00','Station',.55,'Chat','30s'],
+ ['Bites in the bed','#C-1021','Friedrichshain 7','M. P.','P1','verifying','Await pest-control report','vendor','05:00','YS',.9,'Email','40m'],
+ ['Late arrival at studio','#C-1047','Kreuzberg S1','E. H.','P3','acting','Sending self check-in guide','guest','—','Station',.95,'Chat','3m'],
+ ['Five friends arrive by car','#C-1035','Mitte 4B','R. V.','P3','waiting_external','Guest choosing parking option','guest','—','Station',.92,'Chat','22m'],
+ ['Neighbours called police','#C-1019','Kreuzberg 12','—','P1','paused','Human handling','staff','00:10','YS',.4,'Phone','15m'],
+ ['Stay longer, come earlier','#C-1040','Kanalblick 1.2','F. G.','P3','investigating','Checking availability','system','—','Station',.7,'Chat','6m'],
+ ['Can I bring my dog?','#C-1048','Prenzlauer 9','C. W.','P3','acting','Replying with pet policy','guest','—','Station',.97,'Chat','1m'],
+ ['Questions in Italian','#C-1049','Mitte 2B','G. B.','P3','acting','Answering parking + Wi-Fi','guest','—','Station',.93,'WhatsApp','2m'],
+ ['An old promise','#C-1012','Friedrichshain 3','K. S.','P2','needs_human','Honour €40 credit from 2025?','staff','04:00','—',.58,'Email','1h'],
+];
+const ALL = [...R, ...Array.from({length:27},(_,i)=>{const b=R[(i+3)%R.length]; return [b[0],'#C-'+(980-i),b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],(i+1)+'h']})];
+const ai = s => `<span class="ai s-${s}"><i></i>${s.replace('_',' ')}</span>`;
+let sel = 0;
+function rows(){
+  $('#rows').innerHTML = ALL.map((r,i)=>`<tr class="row ${i==sel?'sel':''}" data-i="${i}">
+   <td class="case"><b>${r[0]}</b><small>${r[1]}</small></td><td>${r[2]}</td><td class="muted">${r[3]}</td>
+   <td><span class="pri ${r[4]}">${r[4]}</span></td><td>${ai(r[5])}</td><td>${r[6]}</td><td class="muted">${r[7]}</td>
+   <td class="sla mono ${r[8]!=='—'&&r[8]<'00:45'?'risk':r[8]!=='—'&&r[8]<'02:00'?'warn':''}">${r[8]}</td><td>${r[9]}</td>
+   <td><span class="conf"><span class="bar"><i style="width:${r[10]*100}%"></i></span><span class="mono" style="font-size:11px">${r[10].toFixed(2)}</span></span></td>
+   <td class="muted">${r[11]}</td><td class="muted mono" style="font-size:11px">${r[12]}</td></tr>`).join('');
+}
+rows();
+$('#rows').onclick = e => { const t=e.target.closest('tr'); if(t){ sel=+t.dataset.i; rows(); go('ws'); } };
+
+const EV = [
+ ['E1','Telemetry','Lock KB12-front: battery 6%','Reported 09:11 today, dropping ~2%/day.','Same device as this case',0.97,'Lock telemetry · device KB12-front','09:11 today','Battery: 6% · Model: smart lock v3 · Last swap: 2026-03-04'],
+ ['E2','Past case','#C-0877 Lockout at 4% battery','Guest locked out 40 min; backup keypad also dead.','Same lock model, same building, 3 weeks ago',0.91,'Case #C-0877 · resolved','2026-11-07','Guest could not get in at 22:40. Keypad unresponsive. Technician arrived 23:20. Root cause: battery at 4%, keypad shares the same power.'],
+ ['E3','Conversation','Guest message, 2 days ago','"Arriving 16:00 with our 8-month-old, long trip from Milan"','Current reservation',0.84,'WhatsApp · ARB-30418','2026-11-26','Guest wrote (Italian, translated): "We arrive around 16:00 with our 8-month-old after a long trip from Milan. Is there a cot?"'],
+ ['E4','Vendor','Kowalski Service: history','Accepted 9 of 10 jobs in under 20 min; did the March swap here.','Eligible for lock work, on call today',0.8,'Contacts · vendor V-014','updated 2026-11-20','Capabilities: locks, electrical. Hours: 07–22. Call-out: €85. Reliability: 90% acceptance, median ETA 38 min.'],
+ ['E5','Policy','Maintenance spend limits v3','Auto-approve up to €60; above that needs staff.','Sets the approval rule',0.78,'Policy · maint-spend v3','effective 2026-09-01','Station may auto-dispatch maintenance up to €60 per case. Above €60 needs support-staff approval. Above €300 needs a lead.'],
+ ['E6','Knowledge','Backup-code guidance','Fix the device first when arrival is more than 4 h away.','The alternative being weighed',0.66,'Knowledge · access-01','v2, 2026-10-12','Backup codes are a fallback. When more than 4 h remain before arrival, fix the device first. Codes are never shown in the Station UI.'],
+];
+$('#evlist').innerHTML = EV.map(e=>`<article class="ev" id="ev-${e[0]}" data-e="${e[0]}" tabindex="0">
+  <div class="r1"><span class="tag">${e[0]} · ${e[1]}</span><span class="score">${e[5].toFixed(2)}</span></div>
+  <h4>${e[2]}</h4><p>${e[3]}</p><div class="why">Why: ${e[4]}</div></article>`).join('');
+$('#evlist').onclick = e => { const c=e.target.closest('.ev'); if(!c) return; const v=EV.find(x=>x[0]===c.dataset.e);
+  $('#srcT').textContent = v[0]+' · '+v[2];
+  $('#srcP').innerHTML = `<dt>Source</dt><dd>${v[6]}</dd><dt>Recorded</dt><dd>${v[7]}</dd><dt>Relevance</dt><dd>${v[5]} · ${v[4]}</dd><dt>Visibility</dt><dd>staff only</dd>`;
+  $('#srcB').textContent = v[8]; src.showModal(); };
+document.addEventListener('click', e => { const c=e.target.closest('cite'); if(!c) return;
+  if($('#frame').classList.contains('tablet')) tab('pE');
+  const el=$('#ev-'+c.dataset.e); el.scrollIntoView({behavior:'smooth',block:'center'}); el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'),1400); });
+
+const TL = [
+ ['09:11','warn','Lock telemetry: battery 6%','System','<div class="receipt">event iot.battery_low · device KB12-front</div>'],
+ ['09:12','ai','Case created, linked to reservation ARB-30418','Station',''],
+ ['09:12','','State new → investigating','Station',''],
+ ['09:14','ai','Searched 3 years of history: 2 similar incidents','Station',''],
+ ['09:14','ai','Checked vendor availability: Kowalski on call','Station','<div class="receipt">tool vendors.search · 0.8s · simulated</div>'],
+ ['09:15','red','State investigating → needs_human · reason: policy (spend over €60)','Station',''],
+ ['11:02','guest','Guest called','Lucia M.','<div class="bubble voice">Hi, just checking the door will work, we land at 14:30.</div>'],
+ ['11:02','ai','Replied on call','Station voice',"<div class=\"bubble\">A technician is checking your door before you arrive. I'll message you once it's confirmed.</div>"],
+];
+$('#tl').innerHTML = TL.map(t=>`<li><time>${t[0]}</time><span class="k ${t[1]}"></span><div>${t[2]}<span class="who">${t[3]}</span>${t[4]}</div></li>`).join('');
+
+function decide(kind){
+  const acts=$('#acts'); acts.querySelectorAll('button').forEach(b=>b.disabled=true);
+  acts.insertAdjacentHTML('beforeend','<span class="pending" id="pend"><span class="spin"></span>'+kind+' sent: waiting for server…</span>');
+  setTimeout(()=>{ $('#pend').remove(); const c=$('#card'); c.classList.add('done'); c.classList.remove('edit');
+    acts.innerHTML = kind==='Approve' ? '<span class="pending">✓ Authorized by YS · dispatch job created <span class="tag sim">simulated receipt WO-55120</span> · waiting for vendor to accept</span>'
+      : kind==='Take over' ? '<span class="pending">You took over · Station paused on this case</span>'
+      : '<span class="pending">Rejected by YS · Station is re-planning</span>';
+    $('#tl').insertAdjacentHTML('beforeend',`<li><time>now</time><span class="k ok"></span><div>${kind==='Approve'?'Action authorized: dispatch Kowalski Service':kind+' by YS'}<span class="who">YS · owner</span><div class="receipt">${kind==='Approve'?'action proposed → authorized → executing':'decision recorded'}</div></div></li>`);
+    $('#chat').insertAdjacentHTML('beforeend',`<div class="msg sys">${kind==='Approve'?'You approved · Station is dispatching':kind==='Take over'?"You're in control · Station paused":'You rejected · Station is re-planning'}</div>`);
+    if(kind==='Take over') $('.chips').insertAdjacentHTML('afterbegin','<button class="chip" style="background:var(--brand);color:#121212;border-color:transparent">Hand back to Station</button>');
+    $('#chat').scrollTop=1e9;
+  }, 1400);
+}
+const canned = {
+ 'Draft guest reply':'Draft, not sent:<div class="bubble" style="margin-top:6px">Ciao Lucia, a technician is checking your front-door lock this afternoon so everything is ready at 16:00. A cot is set up in the bedroom. Safe travels!</div><div style="margin-top:6px;display:flex;gap:6px"><button class="btn pri-btn">Send to guest</button><button class="btn">Edit</button></div>',
+ 'Compare options':'<b>Dispatch Kowalski</b>: €85, fixed by ~14:30, high confidence <cite data-e="E4">E4</cite>.<br><b>HausFix</b>: €70, 2 h ETA, close to arrival.<br><b>Cleaner swap at 13:00</b>: €0, but no spare batteries confirmed.<br>Recommend Kowalski.',
+};
+function ask(q){
+  if(!q) return; const chat=$('#chat');
+  chat.insertAdjacentHTML('beforeend',`<div class="msg me"></div><div class="msg" id="live"><ul class="steps"><li class="run">Searching history…</li></ul></div>`);
+  chat.querySelectorAll('.msg.me'); [...chat.querySelectorAll('.msg.me')].pop().textContent=q; chat.scrollTop=1e9;
+  setTimeout(()=>{ $('#live .steps').innerHTML='<li>Searched history</li><li class="run">Checking vendor and policy…</li>'; },700);
+  setTimeout(()=>{ const l=$('#live'); l.removeAttribute('id');
+    l.innerHTML='<ul class="steps"><li>Searched history</li><li>Checked vendor and policy</li></ul>'+(canned[q]||'Nothing new beyond <cite data-e="E1">E1</cite> and <cite data-e="E2">E2</cite>. The recommendation stands.'); chat.scrollTop=1e9; },1600);
+}
+
+function go(v){ $('#sheet').classList.toggle('hidden',v!=='sheet'); $('#ws').classList.toggle('hidden',v!=='ws');
+  document.querySelectorAll('.mk [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===v)); if(v==='sheet') document.querySelector('tr.sel')?.scrollIntoView({block:'nearest'}); }
+function tab(id){ document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('show',p.id===id)); document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.p===id)); }
+$('#tabs').onclick = e => { const b=e.target.closest('button'); if(b) tab(b.dataset.p); };
+document.querySelectorAll('.mk [data-m]').forEach(b=>b.onclick=()=>go(b.dataset.m));
+$('#bTab').onclick = function(){ this.classList.toggle('on'); $('#frame').classList.toggle('tablet'); tab('pC'); };
+$('#bDark').onclick = function(){ this.classList.toggle('on'); document.documentElement.dataset.theme = this.classList.contains('on')?'dark':'light'; };
+document.addEventListener('keydown', e => {
+  if(e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
+  if(!$('#ws').classList.contains('hidden')) { if(e.key==='Escape') go('sheet'); return; }
+  if(e.key==='/'){ e.preventDefault(); $('#q').focus(); }
+  if(e.key==='j'||e.key==='ArrowDown'){ e.preventDefault(); sel=Math.min(sel+1,ALL.length-1); rows(); document.querySelector('tr.sel').scrollIntoView({block:'nearest'}); }
+  if(e.key==='k'||e.key==='ArrowUp'){ e.preventDefault(); sel=Math.max(sel-1,0); rows(); document.querySelector('tr.sel').scrollIntoView({block:'nearest'}); }
+  if(e.key==='Enter') go('ws');
+});
+</script>
+</body>
+</html>
