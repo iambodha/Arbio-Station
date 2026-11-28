@@ -122,6 +122,81 @@ describe('docs/api/openapi.yaml', () => {
   });
 });
 
+/** Every schema node of the spec that satisfies `match`. */
+const schemaNodes = (node: unknown, match: (n: Json) => boolean, out: Json[] = []): Json[] => {
+  if (Array.isArray(node)) for (const v of node) schemaNodes(v, match, out);
+  else if (node && typeof node === 'object') {
+    if (match(node as Json)) out.push(node as Json);
+    for (const v of Object.values(node)) schemaNodes(v, match, out);
+  }
+  return out;
+};
+
+describe('value parity: Zod and the generated JSON Schema accept the same values', () => {
+  // No JSON Schema validator is a dependency of this package, so the generated `pattern` is
+  // evaluated as JSON Schema prescribes (ECMA-262, unicode) and compared with Zod value by value.
+  const ACCEPTED = [
+    '2026-11-28T09:00:00.000Z',
+    '2026-11-28T09:00:00Z',
+    '2026-11-28T23:59:59.123456789Z',
+    '2024-02-29T00:00:00Z',
+    '2000-02-29T12:00:00.5Z',
+  ];
+  const REJECTED = [
+    '2026-11-28T10:15:00+01:00',
+    '2026-11-28T09:00:00-00:00',
+    '2026-11-28T09:00:00',
+    '2026-11-28t09:00:00z',
+    '2026-11-28 09:00:00Z',
+    '2026-11-28T09:00Z',
+    '2026-11-28T24:00:00Z',
+    '2026-11-28T09:60:00Z',
+    '2026-11-28T09:00:00.Z',
+    '2026-02-30T09:00:00Z',
+    '2025-02-29T00:00:00Z',
+    '1900-02-29T00:00:00Z',
+    '2026-11-28',
+    '',
+  ];
+
+  it('UtcTimestamp keeps a UTC/Z-only pattern next to format: date-time', () => {
+    const utc = components.UtcTimestamp as Json;
+    expect(utc.format).toBe('date-time');
+    expect(typeof utc.pattern).toBe('string');
+    const re = new RegExp(String(utc.pattern), 'u');
+    for (const v of ACCEPTED) {
+      expect(contracts.UtcTimestampSchema.safeParse(v).success, `zod ${v}`).toBe(true);
+      expect(re.test(v), `pattern ${v}`).toBe(true);
+    }
+    for (const v of REJECTED) {
+      expect(contracts.UtcTimestampSchema.safeParse(v).success, `zod ${v}`).toBe(false);
+      expect(re.test(v), `pattern ${v}`).toBe(false);
+    }
+  });
+
+  it('no date-time in the spec goes without the UTC pattern (no offset-accepting timestamps)', () => {
+    const dateTimes = schemaNodes(spec, (n) => n.format === 'date-time');
+    expect(dateTimes.length).toBeGreaterThan(0);
+    for (const n of dateTimes) expect(n.pattern).toBe((components.UtcTimestamp as Json).pattern);
+  });
+
+  it('LocalDate is format: date (RFC 3339 full-date) and Zod rejects every non-full-date', () => {
+    expect(components.LocalDate).toMatchObject({ type: 'string', format: 'date' });
+    for (const v of ['2026-11-28', '2024-02-29']) {
+      expect(contracts.LocalDateSchema.safeParse(v).success, v).toBe(true);
+    }
+    for (const v of [
+      '2026-02-30',
+      '2025-02-29',
+      '2026-11-28T00:00:00Z',
+      '28.11.2026',
+      '2026-1-1',
+    ]) {
+      expect(contracts.LocalDateSchema.safeParse(v).success, v).toBe(false);
+    }
+  });
+});
+
 describe('operations', () => {
   it('has the same operations as the operation table', () => {
     expect(operations.map((o) => o.op.operationId).sort()).toEqual(

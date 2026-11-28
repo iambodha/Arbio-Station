@@ -30,10 +30,14 @@ const requireComponent = (schema: z.ZodType, where: string): string => {
   return name;
 };
 
-/** Keeps the YAML readable: formats replace their (huge) regex, no ±2^53 integer bounds. */
+/**
+ * Keeps the YAML readable: no ±2^53 integer bounds; `format: date` replaces its regex (RFC 3339
+ * full-date is exactly Zod's date). date-time KEEPS Zod's pattern: `format: date-time` alone
+ * allows offsets, while UtcTimestamp accepts only UTC with a `Z` suffix.
+ */
 const tidy = (ctx: { jsonSchema: JsonSchema }): void => {
   const s = ctx.jsonSchema;
-  if (s.format === 'date-time' || s.format === 'date') delete s.pattern;
+  if (s.format === 'date') delete s.pattern;
   if (s.type === 'integer') {
     if (s.minimum === Number.MIN_SAFE_INTEGER) delete s.minimum;
     if (s.maximum === Number.MAX_SAFE_INTEGER) delete s.maximum;
