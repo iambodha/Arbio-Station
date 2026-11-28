@@ -10,8 +10,6 @@
 	--font-abc-monument: "ABC Monument Grotesk Mono";
 	--ark-amber: #E0A030;
 	--ark-red: #E5484D;
-}
-:root {
 	--ark-brand: #ddf299;
 	--ark-dark-100: #121212;
 	--ark-dark-80: #161616;
@@ -81,11 +79,8 @@ html[data-theme="dark"] {
 	color-scheme: dark;
 }
 
-/* ---- Base ---- */
-*, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
 
-@theme {
+@theme inline {
 	--color-lime: var(--ark-brand);
 	--color-ink: var(--ark-text-default);
 	--color-muted: var(--ark-text-muted);
@@ -138,5 +133,6 @@ html[data-theme="dark"] .ark-btn-primary:hover:not(:disabled) { box-shadow: inse
 .ark-btn-full { width: 100%; }
 .ark-focusable:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ark-background), 0 0 0 4px var(--ark-text-default); }
 .ark-eyebrow { display: inline-flex; align-items: center; height: 1.5rem; padding-inline: 0.625rem; border-radius: var(--ark-radius-lg); background-color: var(--ark-background-highlight); color: var(--ark-dark-100); }
+.ark-divider { border-top: 1px solid var(--ark-divider); }
 
 @media (prefers-reduced-motion: reduce) { *{transition:none!important;animation:none!important} }
