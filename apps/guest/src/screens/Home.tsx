@@ -56,8 +56,8 @@ export default function Home() {
 
   const linkLabel = lifecycle === 'pre_arrival' ? t('home.link.howToGetIn') : t('home.link.codeWifi');
   const subtitle =
-    lifecycle === 'during_stay' && stay.night
-      ? t('home.sub.during', { n: stay.night.current, total: stay.night.total, unit: stay.unitName })
+    lifecycle === 'during_stay'
+      ? (stay.night ? t('home.sub.during', { n: stay.night.current, total: stay.night.total, unit: stay.unitName }) : stay.unitName)
       : lifecycle === 'pre_arrival'
         ? t('home.sub.pre', { date: formatDate(stay.arrival, { weekday: 'short', day: 'numeric', month: 'short' }, stay.timeZone) })
         : t('home.sub.post', { unit: stay.unitName });
