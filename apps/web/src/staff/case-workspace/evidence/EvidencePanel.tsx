@@ -30,12 +30,13 @@ export function EvidencePanel({ evidence }: { evidence: EvidenceSource[] }) {
       </div>
       {sorted.map((e) => (
         <article
-          key={e.id} id={`ev-${e.id}`} tabIndex={0} role="button" aria-label={`Open source ${e.id}: ${e.title}`}
-          onClick={() => setOpen(e)}
-          onKeyDown={(k) => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); setOpen(e); } }}
-          className={`mx-2.5 my-2 cursor-pointer rounded-[10px] border px-3 py-2.5 transition-[box-shadow,border-color] hover:border-[var(--ark-divider-strong)] focus-visible:outline-2 focus-visible:outline-[var(--ark-text-default)] motion-reduce:transition-none ${
+          key={e.id} id={`ev-${e.id}`} tabIndex={-1}
+          className={`relative mx-2.5 my-2 rounded-[10px] border px-3 py-2.5 transition-[box-shadow,border-color] hover:border-[var(--ark-divider-strong)] focus-within:outline-2 focus-within:outline-[var(--ark-text-default)] motion-reduce:transition-none ${
             flash === e.id ? 'border-[var(--ark-text-default)] shadow-[0_0_0_3px_var(--ark-brand)]' : 'border-[var(--ark-divider)]'}`}
         >
+          {/* Overlay button keeps the card text readable to screen readers (a role=button parent would hide it). */}
+          <button type="button" aria-label={`Open source ${e.id}: ${e.title}`} onClick={() => setOpen(e)}
+            className="absolute inset-0 cursor-pointer rounded-[10px] focus:outline-none" />
           <div className="mb-1 flex items-center justify-between">
             <span className="rounded border border-[var(--ark-divider-medium)] px-1.5 py-[2px] font-mono text-[10px] uppercase tracking-[0.03em] text-[var(--ark-text-subtle)]">{`${e.id} · ${label(e.type)}`}</span>
             <span className="font-mono text-[11px]">{e.score.toFixed(2)}</span>

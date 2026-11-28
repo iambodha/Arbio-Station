@@ -4,6 +4,8 @@ import { Loading } from '../../../ui/Loading';
 import { getClient } from '../../client';
 import type { SourceRecord } from '../../types';
 
+const fmt = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? iso : new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(d); };
+
 /** Modal source record. `relevance` is the card's "0.93 · reason" line, which the record itself doesn't carry. */
 export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: string; onClose: () => void; relevance?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -14,7 +16,7 @@ export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: strin
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
-    return () => d?.close();
+    // No close() in cleanup: StrictMode's remount would fire a stale `close` event and dismiss the viewer.
   }, []);
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: strin
           <>
             <dl className="m-0 grid grid-cols-[120px_1fr] gap-x-2.5 gap-y-1 bg-[var(--ark-background-tint)] px-[18px] py-3 text-[12px]">
               <dt className="text-[var(--ark-text-subtle)]">Source</dt><dd className="m-0">{rec.origin}</dd>
-              <dt className="text-[var(--ark-text-subtle)]">Recorded</dt><dd className="m-0">{rec.recordedAt}</dd>
+              <dt className="text-[var(--ark-text-subtle)]">Recorded</dt><dd className="m-0">{fmt(rec.recordedAt)}</dd>
               {relevance && <><dt className="text-[var(--ark-text-subtle)]">Relevance</dt><dd className="m-0">{relevance}</dd></>}
               <dt className="text-[var(--ark-text-subtle)]">Visibility</dt><dd className="m-0">{rec.visibility === 'staff' ? 'staff only' : 'internal'}</dd>
             </dl>
