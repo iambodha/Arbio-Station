@@ -99,7 +99,6 @@ export async function loadAllPages(list: (q: CaseQuery) => Promise<Page<Operatio
   return { data, meta: first.meta };
 }
 
-
 export default function OperationsSheet() {
   const [query, setQuery] = useSheetQuery();
   const navigate = useNavigate();
@@ -157,9 +156,7 @@ export default function OperationsSheet() {
 
   return (
     <section aria-label="Operations sheet" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-end justify-between">
-        <ViewTabs view={query.view} counts={page?.meta.viewCounts} onChange={view => setQuery({ view })} />
-      </div>
+      <ViewTabs view={query.view} counts={page?.meta.viewCounts} onChange={view => setQuery({ view })} />
       <SheetToolbar query={query} rows={rows} onChange={setQuery} searchRef={searchRef} />
       <div className="min-h-0 flex-1 overflow-auto">
         {error ? <ErrorState onRetry={() => setReload(n => n + 1)} />

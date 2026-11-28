@@ -112,7 +112,7 @@ function Frame({ onSignOut }: { onSignOut(): void }) {
         <nav aria-label="Staff"><NavLink end to="/staff" className={NAV_CLS}>Operations</NavLink></nav>
         {MOCK_MODE && <span className="ark-t-mono-11uc rounded border border-transparent bg-[var(--ark-amber)] px-1.5 py-0.5 text-[var(--ark-dark-100)]">Mock data</span>}
         <span className="flex-1" />
-        <LiveIndicator />
+        {MOCK_MODE && <LiveIndicator />}
         {!MOCK_MODE && (
           <details className="relative">
             <summary className="ark-focusable cursor-pointer list-none rounded-sm px-2 text-[var(--ark-text-subtle)]" aria-label="More tools">⋯</summary>
