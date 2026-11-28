@@ -11,8 +11,8 @@ this file, and add or adjust a test.
 | Rule | Where | Source |
 |---|---|---|
 | Guest Communication (`guest_comm_de_at`) is `guestOwnerTeam` of every guest-facing case; internal cases have `null`. | `decide.ts` (CaseOpened), `domain/enums.ts` `GUEST_OWNER_TEAM` | [HWW rules](../../arbio_data/HOW_WE_WORK.md#rules-that-hold-for-most-cases) "Hand over to a team, not a person … stays responsible for the guest" |
-| Work is handed to a **team**: every task has exactly one internal `team`; external parties are `externalParty` and an internal team chases them. | `TaskSchema` | same |
-| Fix first: guest cases open with `responsibleTeam = guest_comm_de_at`; double bookings open with `central_ops`. | `decide.ts` | HWW rules "Fix first, compensate second"; README "Central Ops handles calendars" |
+| Work is handed to a **team**: every subticket has exactly one internal `owningTeam`; external parties are `externalParty` and an internal team chases them. | `SubticketSchema` | same |
+| Fix first: guest cases open with `owningTeam = guest_comm_de_at`; double bookings open with `central_ops`. A lead-approved learned owner for the category (`config.defaultOwnerByCategory`) wins. | `decide.ts`, `agent/learning.ts` `applyPolicy` | HWW rules "Fix first, compensate second"; README "Central Ops handles calendars"; Arbio feedback spec (learning) |
 | The word "owner" means the apartment owner only (`propertyOwner`, `ownerConsents`). | naming | README "Who is who" |
 | Building incidents are handled by the city's Property Management team (Berlin → `_de`, Vienna → `_at`). | `incidents/candidates.ts`, `config/teams.ts` `REGIONS` | README, [properties.json](../../arbio_data/data/properties.json) |
 
@@ -27,7 +27,7 @@ this file, and add or adjust a test.
 
 Source: [HWW rules](../../arbio_data/HOW_WE_WORK.md#rules-that-hold-for-most-cases) "How fast".
 **Interpretation:** a case's `dueAt` is a first-response SLA (the case left `open` and, for
-guest reports, the guest got an answer). Tasks have their own `dueAt` = by when the task is
+guest reports, the guest got an answer). Subtickets have their own `dueAt` = by when the work is
 done. `SlaDueSoon` fires 2/30/60/120 min before (urgent/high/medium/low), `SlaBreached` at due.
 Clocks start at `reportedAt` (the guest's first message), not when we opened the case.
 
@@ -61,7 +61,7 @@ Source: [HWW §5.4](../../arbio_data/HOW_WE_WORK.md#5-a-guest-asks-for-a-baby-co
 
 | Rule | Where | Source |
 |---|---|---|
-| A case closes only when the fix is **confirmed** and every reporting (or already informed) guest got a `resolution` notice after the confirmation. No open tasks, no pending actions. | `domain/status.ts` `closeBlockers` | [HWW rules](../../arbio_data/HOW_WE_WORK.md#rules-that-hold-for-most-cases) "When a case is done" |
+| A case closes only when the fix is **confirmed** and every reporting (or already informed) guest got a `resolution` notice after the confirmation. No open subtickets or child cases, no pending actions. | `domain/status.ts` `closeBlockers` | [HWW rules](../../arbio_data/HOW_WE_WORK.md#rules-that-hold-for-most-cases) "When a case is done" |
 | A refund or compensation alone does not close a case. | same (no fix confirmation) | same |
 | Moves close only when the **guest** confirms; no answer is not a yes. `ConfirmFix` by staff is rejected. | `needsGuestConfirmation` | [HWW §10.7](../../arbio_data/HOW_WE_WORK.md#10-a-guest-has-to-move-to-another-flat-also-for-double-bookings) |
 | A finished job only **reports** a fix (`fix_reported`); a bot can never confirm one. Guest says still broken → reopen. | `decide.ts` `jobChange`, `ConfirmFix` staff-only | [HWW §7](../../arbio_data/HOW_WE_WORK.md#7-something-in-the-flat-is-broken) "the job is closed but the problem is still there" |
@@ -76,9 +76,9 @@ taken from the caller.
 - Compensation and refunds follow the ladder (`COMPENSATION_LADDER`, **placeholders**): Guest Communication ≤ 100 EUR, Guest Experience ≤ 500 EUR, above: FinOps **and** a senior, two different people. Approving with a higher amount re-checks the ladder and escalates (`ApprovalRerouted`). Source: [HWW rules](../../arbio_data/HOW_WE_WORK.md#rules-that-hold-for-most-cases) "Compensation".
 - A review threat never changes the amount: `suggestCompensation` does not read `reviewThreat` or `demandedCompensation` (share of nightly rate per affected night: minor 20%, major 50%, severe 100%; assumption). Same source.
 - Technician, equipment, field visits: approver = local Property Management. Source: [HWW §7.3](../../arbio_data/HOW_WE_WORK.md#7-something-in-the-flat-is-broken).
-- Hotel or move: Guest Experience when on duty, otherwise the Property Management lead (weekends, evenings). Always first a free Arbio unit (same building same type → same building equal or better → same property → city; guests and beds must fit), a hotel only if none is free. Source: [HWW §10.3](../../arbio_data/HOW_WE_WORK.md#10-a-guest-has-to-move-to-another-flat-also-for-double-bookings), decision D11.
+- Move to a free Arbio unit (`relocate_guest`): one tap for Guest Communication. Hotel (`book_hotel`): Guest Experience when on duty, otherwise the Property Management lead (weekends, evenings). Always first a free Arbio unit (same building same type → same building equal or better → same property → city; guests, beds and pets must fit), a hotel only if none is free. Source: [HWW §10.3](../../arbio_data/HOW_WE_WORK.md#10-a-guest-has-to-move-to-another-flat-also-for-double-bookings), Arbio feedback spec, decision D11.
 - Late check-out: one tap for Guest Communication, but **human_only** when the moved cleaning cannot finish before a same-day check-in; the core suggests the latest check-out that adds no delay. Early check-in: human_only when the flat is not ready. Source: [HWW §1](../../arbio_data/HOW_WE_WORK.md#1-a-guest-asks-to-check-out-late), [§2](../../arbio_data/HOW_WE_WORK.md#2-a-guest-asks-to-check-in-early).
-- Backup key codes and remote unlock are one tap for Guest Communication (security). Source: [HWW §6](../../arbio_data/HOW_WE_WORK.md#6-a-guest-cannot-get-into-the-flat).
+- Backup key codes and remote unlock are one tap for Guest Communication (security); a released code goes only to the verified guest (see "Access codes"). Source: [HWW §6](../../arbio_data/HOW_WE_WORK.md#6-a-guest-cannot-get-into-the-flat).
 - Cancelling a reservation is human_only for Central Ops (platform penalties).
 - Every policy decision, allowed or denied, is a `PolicyEvaluated` event.
 
@@ -134,6 +134,48 @@ hand-written from named knowledge entries (luggage Vienna `kne-ad1a1d43d3f8`, Li
 manual `kne-c8bca49063ac`, Hofgarten smoke detectors `kne-43feb2ed2cf0`, electric heater). Times
 are shown honestly ("Monday 30 November" when only the day is known).
 
+## Ownership and the ticket tree
+
+| Rule | Where | Source |
+|---|---|---|
+| Tree: incident (building) → case (one guest problem) → subticket (one team's work). A building incident keeps one **live child case** per affected guest (Guest Communication); its fix confirms each child; a child closes when its guest is told; the incident closes last. | `case-service.ts`, `decide-tree.ts`, `domain/status.ts` | HWW §11.3–4 "updates the guest"; HWW rules "When a case is done" |
+| A parent cannot close while a subticket or child case is open; `blockingChild` = the open child with the earliest due time. | `core/tree.ts`, `closeBlockers` | Arbio feedback spec "rollup" |
+| Every ticket and subticket has **exactly one** `nextActor` (person, team, guest or external party) with a plain reason (precedence: `docs/specs/STATUS-lane-A.md`). | `core/tree.ts` | Arbio feedback spec "obvious ownership" |
+| Only the owning team claims; a lead takes over from a colleague; only the assignee or a lead releases. | `decide-tree.ts` | Arbio feedback spec "Ownership model" |
+| A handover is pending until the receiving team (or the named person, or a lead) accepts; escalated once to the team lead after 15 min. | `decide-tree.ts`, `tick.ts`, `config.handover` | Arbio feedback spec; HWW rules "Hand over to a team, not a person" |
+| Shift end: assignees are asked to hand over 30 min before they go off duty (people.json hours). | `tick.ts`, `core/shift.ts`, `config.staff`, `config.shift` | HWW §11.6; people.json |
+| Building emergency: escalations (15/60 min) on the incident, guest updates (5/30 min) on each child. | `tick.ts` `buildingEmergency` | HWW §11.3–5 |
+| An agent or the system executing an approved action records the approving human (`approvedBy`). | `draft.ts`, `decide-actions.ts` | Arbio feedback spec "who did what (humans and AI)" |
+
+## Building-aware priority and the agent loop
+
+| Rule | Where | Source |
+|---|---|---|
+| A repair (unit scope, major/severe flat problem) drops to low when a suitable free unit exists in the same building, then the same property; no free unit → urgent with a guest in the flat, high with an arrival within 24 h; empty flat → after the stay. Every assessment has reasons with sources. | `priority/assess.ts` | Arbio feedback spec; HWW §7.2, §10.3 |
+| A replacement must fit guests, beds **and pets**, become empty within 24 h and stay free until check-out; the move happens after the departure cleaning. | `relocation/window.ts`, `relocation/replacement.ts`, `config.priority` | HWW §10.3 |
+| Hold before telling, one option, say any downgrade (guest template `moveOffer`). | `agent/repair-proposals.ts`, `guest-view/templates.ts` | HWW §10.4–10.5 |
+| Every occupancy change (new booking, cancellation) re-runs `assessPriority` for repairs in that building/property. | `priority/occupancy.ts`; API `Station` | Arbio feedback spec |
+| Bots send intents, never actions; the guest's text is never copied into proposals. | `agent/intents.ts` | HWW §6; SECURITY.md |
+| Proposals are recorded, never executed: a person decides on a card. Only `safe_auto` actions run without a person (as the system). | API `Station.#autoExecute`, `config/actions.ts` | Arbio feedback spec "human in charge" |
+| Cards only for what the person may approve, most urgent first; a decision may only be made on a card in the person's own inbox, and the core re-checks authority. | `agent/cards.ts`; API `Station.decide` | Arbio feedback spec |
+| Same correction 3× → rule suggestion; ≥ 90 % unchanged over ≥ 20 decisions → autonomy suggestion; only a lead approves or promotes; backup codes, remote unlock, refunds, cancellations, flat changes and owner contact never become automatic. | `agent/learning.ts`, `config.learning` | Arbio feedback spec |
+
+## Access codes (Phase 4)
+
+| Rule | Where | Source |
+|---|---|---|
+| A backup code is released only by `ReleaseBackupCode`: approved by a person (one tap, Guest Communication), to the verified guest of exactly that reservation (guest token), inside the booking window (arrival day 00:00 until check-out), when a code is valid now. `ExecuteAction` cannot release it. | `core/decide-access.ts`, `core/booking-window.ts` | Arbio feedback spec Phase 4; HWW §6.1 |
+| When unit notes and knowledge disagree on the backup code (Studio 11, D1), nothing is released: a person checks on site. | `decide-access.ts` `findBackupCodeConflict` | D1 |
+| Events record resource ids only (`AccessCodeReleased.resourceRef` = `slc-…`); the code is read from the data pack at response time and returned only to the guest. | `decide-access.ts`; API `Station.releaseBackupCode` | Arbio feedback spec "Never store access codes … in events"; SECURITY.md |
+
+## API (integration)
+
+| Rule | Where | Source |
+|---|---|---|
+| Intake is idempotent per `extractionId` / `intentId` / `eventId`; a second extraction of an open conversation updates the facts. | API `intake_log`, `Station` | CONTRACT.md |
+| Read tables and `/stream` notices: a notice is published only after the projection is committed. | API `station/projector.ts` | Arbio feedback spec "live updates" |
+| Demo controls only with `DEMO_MODE=true`, only for leads; the demo runs on its own database and never touches production events. | API `station/demo-routes.ts`, `runtime.ts` | Arbio feedback spec Phase 3 |
+
 ## Where the pack's sources disagree, and what we chose
 
 | # | Disagreement | Our choice |
@@ -148,7 +190,7 @@ are shown honestly ("Monday 30 November" when only the day is known).
 | D8 | **Kanalblick building door code:** knowledge `kne-703be3faee5d` and Carlos's check-in message say `4471#`; emails.json (27.11) announces `8124#` from 01.12. | Not modelled (S05 note). Candidate detector: code change email vs. stays across the 1st. |
 | D9 | **Kanalblick Loft washing machine:** units.json `out_of_order`; the automatic reply told Carlos there is a working one. | Out-of-order detector raises priority and adds an `update_guest_info` task. |
 | D10 | **Early check-in** free or paid (HWW §2). | Not modelled: the action has no amount. Open question. |
-| D11 | **Who agrees to a move** (HWW §10: may GC start before GX agrees?). | GX when on duty, otherwise the PM lead. |
+| D11 | **Who agrees to a move** (HWW §10: may GC start before GX agrees?). | A move to a free Arbio unit (`relocate_guest`) is one tap for Guest Communication (Arbio feedback spec). A hotel (`book_hotel`): Guest Experience on weekdays, otherwise the PM lead. |
 | D12 | **Front building hot water:** FAQ "let the water run for one minute" (used by the auto-reply); the owner forwarded HV Brandl's notice of central heating work Sat 08–16 (emails.json 27.11, not linked by id). | The incident records the email as the building management's plan (ETA 16:00). |
 | D13 | **Repair "urgent" means the next day** (HWW §7.2) vs. SLA "urgent: at once". | Different clocks: SLA is the case response; a repair task/job has its own due date. |
 | D14 | **Lindenhof pets:** unit notes "No pets in the whole Lindenhof"; the guest says Booking.com shows "pets on request" (S13). | Not modelled. |

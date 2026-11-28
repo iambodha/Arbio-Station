@@ -574,7 +574,7 @@ export class Station {
           });
           if (!observed.ok) {
             this.#deps.logger.warn('learning could not observe a decision', {
-              code: observed.error.code,
+              errorCode: observed.error.code,
             });
           }
         }
@@ -724,7 +724,7 @@ export class Station {
       assessment,
     });
     if (!applied.ok) {
-      this.#deps.logger.warn('priority assessment not applied', { code: applied.error.code });
+      this.#deps.logger.warn('priority assessment not applied', { errorCode: applied.error.code });
     }
   }
 
@@ -783,7 +783,7 @@ export class Station {
         if (await findIntake(this.#deps.db, key)) continue;
         const opened = await svc.openOrAttach(opens, SYSTEM_ACTOR);
         if (!opened.ok) {
-          this.#deps.logger.warn('proposed ticket not opened', { code: opened.error.code });
+          this.#deps.logger.warn('proposed ticket not opened', { errorCode: opened.error.code });
           continue;
         }
         target = opened.value.case.id;
@@ -801,7 +801,7 @@ export class Station {
         proposal: toRecord,
       });
       if (r.ok) recorded.push(toRecord.id);
-      else this.#deps.logger.warn('proposal not recorded', { code: r.error.code });
+      else this.#deps.logger.warn('proposal not recorded', { errorCode: r.error.code });
     }
     return recorded;
   }
@@ -818,7 +818,8 @@ export class Station {
           actor: SYSTEM_ACTOR,
           actionId: a.id,
         });
-        if (!r.ok) this.#deps.logger.warn('safe_auto action not executed', { code: r.error.code });
+        if (!r.ok)
+          this.#deps.logger.warn('safe_auto action not executed', { errorCode: r.error.code });
       }
     }
   }
@@ -865,7 +866,7 @@ export class Station {
     });
     for (const command of commands) {
       const r = await fresh.execute(command);
-      if (!r.ok) this.#deps.logger.warn('reassessment not applied', { code: r.error.code });
+      if (!r.ok) this.#deps.logger.warn('reassessment not applied', { errorCode: r.error.code });
     }
     const proposals = await this.#planner.plan(
       await this.#input(fresh, config, { kind: 'occupancy_change', change }),

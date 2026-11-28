@@ -176,7 +176,7 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     logger.info('guest link issued', {
       reservationId: issued.reservationId,
       issuedBy: staffActorOf(c).staffId,
-      tokenId: issued.jti,
+      linkId: issued.jti,
     });
     return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
   });
