@@ -237,7 +237,13 @@ export const applyPolicy = (base: CoreConfig, versions: readonly PolicyVersion[]
           break;
         }
         case 'default_owner':
-          // CoreConfig has no default-owner key (docs/specs/NEEDS-lane-B.md): see defaultOwnerFor.
+          config = {
+            ...config,
+            defaultOwnerByCategory: {
+              ...config.defaultOwnerByCategory,
+              [change.category]: change.team,
+            },
+          };
           break;
       }
     }

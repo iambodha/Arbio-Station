@@ -366,7 +366,7 @@ describe('decisions: RecordDecision first, then the core commands', () => {
     });
     expect(repair.guestNotices.at(-1)).toMatchObject({
       kind: 'offer',
-      templateKey: 'bookingChange',
+      templateKey: 'moveOffer',
     });
     expect(subjectIds(await cardsFor(s, LENA))).not.toContain(
       card.subject.kind === 'proposal' ? card.subject.proposalId : '',

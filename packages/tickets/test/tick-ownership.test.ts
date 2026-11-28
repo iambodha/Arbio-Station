@@ -50,6 +50,11 @@ describe('tick: a handover not accepted within config.handover.acceptWithinMinut
     });
     const state = (await world.service.get(c.id)) as Case;
     expect(state.pendingHandover?.escalatedAt).toBe('2026-11-28T09:15:00.000Z');
+    // The escalation target is a proper field on the pending handover (NEEDS-lane-A §2).
+    expect(state.pendingHandover?.escalatedTo).toMatchObject({
+      kind: 'person',
+      id: 'jonas.albrecht',
+    });
     world.clock.advanceMinutes(30);
     expect(ofType(await world.service.tickAll(), 'HandoverEscalated')).toEqual([]);
   });
@@ -200,7 +205,9 @@ describe('tick: shift end prompts (config.staff from people.json, config.shift.p
       ticketId: c.id,
       reason: 'Shift ends',
     });
-    expect(released.case.escalations.filter((x) => x.step.startsWith('shift_end:'))).toEqual([]);
+    expect(released.case.shiftEndPrompt).toBeNull();
+    // The prompt stays in the escalation history; only the open prompt is cleared.
+    expect(released.case.escalations.some((x) => x.step.startsWith('shift_end:'))).toBe(true);
     // Lena takes it back later the same day: no stale "hand over" for the old shift end.
     const back = await run(world, {
       type: 'ClaimTicket',

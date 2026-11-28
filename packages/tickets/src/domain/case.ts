@@ -59,6 +59,10 @@ export const FactsRevisionSchema = z.object({
   changed: z.array(z.string()),
 });
 
+/** tick prompted the assignee to hand over before going off duty; cleared when it changes hands. */
+export const ShiftEndPromptSchema = z.object({ assignee: z.string(), offDutyAt: IsoSchema });
+export type ShiftEndPrompt = z.infer<typeof ShiftEndPromptSchema>;
+
 export const SubticketBlockerSchema = z.object({
   kind: z.enum(['subticket', 'action', 'owner_consent', 'external_party']),
   ref: z.string(),
@@ -78,6 +82,8 @@ export const SubticketSchema = z.object({
   /** Optional person in owningTeam who claimed it. */
   assignee: z.string().nullable(),
   pendingHandover: PendingHandoverSchema.nullable(),
+  /** Open shift-end prompt: the assignee goes off duty and should hand over. */
+  shiftEndPrompt: ShiftEndPromptSchema.nullable(),
   description: z.string(),
   status: SubticketStatusSchema,
   priority: PrioritySchema,
@@ -290,6 +296,8 @@ export const CaseSchema = z.object({
   /** Optional person in owningTeam who claimed it. */
   assignee: z.string().nullable(),
   pendingHandover: PendingHandoverSchema.nullable(),
+  /** Open shift-end prompt: the assignee goes off duty and should hand over. */
+  shiftEndPrompt: ShiftEndPromptSchema.nullable(),
   /** Always Guest Communication for guest-facing cases; null for internal-only cases. */
   guestOwnerTeam: TeamIdSchema.nullable(),
   /** 'after_notice': guests see nothing until Guest Communication has told them (HOW_WE_WORK §10.4). */

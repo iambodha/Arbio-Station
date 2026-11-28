@@ -91,7 +91,7 @@ export const relocationProposal = (input: RepairProposalInput): Proposal | null 
           : ''
       } (HOW_WE_WORK §10.4–10.5).`,
     },
-    guestMessage(ticket.id, reservationId, 'bookingChange', data),
+    guestMessage(ticket.id, reservationId, 'moveOffer', data),
   );
   return buildProposal(
     {

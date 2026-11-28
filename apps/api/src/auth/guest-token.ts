@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { ArbioDataSource, Clock } from '@arbio-station/tickets';
+import { type ArbioDataSource, type Clock, ReservationIdSchema } from '@arbio-station/tickets';
 import type { MiddlewareHandler } from 'hono';
 import { errors, jwtVerify, SignJWT } from 'jose';
 import { z } from 'zod';
 import type { AppContext, AppEnv, GuestActor } from '../context.js';
 import { ApiError } from '../errors.js';
 
-/** Same shape as the core's reservation ids (rsv- + 12 hex). */
-export const ReservationIdSchema = z.string().regex(/^rsv-[0-9a-f]{12}$/);
+/** The core's reservation id schema (rsv- + 12 hex), re-exported for API callers. */
+export { ReservationIdSchema };
 
 /**
  * Guest access: an HS256 JWT (jose) for exactly one reservation, valid until check-out + 24 h,

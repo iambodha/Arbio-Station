@@ -8,7 +8,6 @@ import {
   deriveNextActor,
   deriveSubticketNextActor,
   handoverEscalationStep,
-  isShiftEndStep,
   shiftEndStep,
 } from './tree.js';
 
@@ -45,10 +44,15 @@ const mergeReservations = (
  * Shift-end prompts are open prompts, not history (the events are the history): once the
  * ticket changes hands they no longer apply.
  */
-const dropShiftPrompts = (c: Case, ticketId: string): Case => ({
-  ...c,
-  escalations: c.escalations.filter((x) => !(x.ref === ticketId && isShiftEndStep(x.step))),
-});
+const dropShiftPrompts = (c: Case, ticketId: string): Case =>
+  ticketId === c.id
+    ? { ...c, shiftEndPrompt: null }
+    : {
+        ...c,
+        subtickets: c.subtickets.map((t) =>
+          t.id === ticketId ? { ...t, shiftEndPrompt: null } : t,
+        ),
+      };
 
 /** Applies a change to the root ticket or to one of its subtickets, by id. */
 const onTicket = (
@@ -94,6 +98,7 @@ const opened = (e: Extract<CaseEvent, { type: 'CaseOpened' }>): Case => {
     owningTeam: p.owningTeam,
     assignee: null,
     pendingHandover: null,
+    shiftEndPrompt: null,
     guestOwnerTeam: p.guestOwnerTeam,
     guestVisibility: p.guestVisibility,
     linkedConversationIds: p.linkedConversationIds,
@@ -178,7 +183,11 @@ const apply = (c: Case, e: CaseEvent): Case => {
       };
     case 'SubticketStatusChanged': {
       const to = e.payload.to;
-      const decoded = to === 'blocked' ? decodeBlockReason(e.payload.reason) : null;
+      // Old streams encoded the blocker in the reason; new events carry it as a field.
+      const blocker =
+        to === 'blocked'
+          ? (e.payload.blockedBy ?? decodeBlockReason(e.payload.reason)?.blocker ?? null)
+          : null;
       return {
         ...c,
         subtickets: c.subtickets.map((t) =>
@@ -187,7 +196,7 @@ const apply = (c: Case, e: CaseEvent): Case => {
                 ...t,
                 status: to,
                 // Leaving "blocked" (start, unblock) clears the blocker.
-                blockedBy: to === 'blocked' ? (decoded?.blocker ?? t.blockedBy) : null,
+                blockedBy: to === 'blocked' ? (blocker ?? t.blockedBy) : null,
               }
             : t,
         ),
@@ -253,11 +262,25 @@ const apply = (c: Case, e: CaseEvent): Case => {
         e.payload.ticketId,
         (r) =>
           r.pendingHandover
-            ? { ...r, pendingHandover: { ...r.pendingHandover, escalatedAt: e.occurredAt } }
+            ? {
+                ...r,
+                pendingHandover: {
+                  ...r.pendingHandover,
+                  escalatedAt: e.occurredAt,
+                  escalatedTo: e.payload.escalatedTo,
+                },
+              }
             : r,
         (t) =>
           t.pendingHandover
-            ? { ...t, pendingHandover: { ...t.pendingHandover, escalatedAt: e.occurredAt } }
+            ? {
+                ...t,
+                pendingHandover: {
+                  ...t.pendingHandover,
+                  escalatedAt: e.occurredAt,
+                  escalatedTo: e.payload.escalatedTo,
+                },
+              }
             : t,
       );
       return {
@@ -273,9 +296,16 @@ const apply = (c: Case, e: CaseEvent): Case => {
         ],
       };
     }
-    case 'ShiftEndPrompted':
+    case 'ShiftEndPrompted': {
+      const prompt = { assignee: e.payload.assignee, offDutyAt: e.payload.offDutyAt };
+      const withPrompt = onTicket(
+        c,
+        e.payload.ticketId,
+        (r) => ({ ...r, shiftEndPrompt: prompt }),
+        (t) => ({ ...t, shiftEndPrompt: prompt }),
+      );
       return {
-        ...c,
+        ...withPrompt,
         escalations: [
           ...c.escalations,
           {
@@ -286,6 +316,7 @@ const apply = (c: Case, e: CaseEvent): Case => {
           },
         ],
       };
+    }
     case 'AccessCodeReleased':
       return c;
     case 'AttachedToIncident':
@@ -307,28 +338,6 @@ const apply = (c: Case, e: CaseEvent): Case => {
       return { ...c, proposals: [...c.proposals, e.payload.proposal] };
     case 'DecisionRecorded':
       return { ...c, decisions: [...c.decisions, e.payload.decision] };
-    case 'TaskHandedOver':
-      return {
-        ...c,
-        subtickets: c.subtickets.map((t) =>
-          t.id === e.payload.subticketId
-            ? {
-                ...t,
-                owningTeam: e.payload.toTeam,
-                dueAt: e.payload.dueAt,
-                handovers: [
-                  ...t.handovers,
-                  {
-                    from: e.payload.fromTeam,
-                    to: e.payload.toTeam,
-                    at: e.occurredAt,
-                    reason: e.payload.reason,
-                  },
-                ],
-              }
-            : t,
-        ),
-      };
     case 'SubticketCompleted':
       return {
         ...c,

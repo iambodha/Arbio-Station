@@ -248,3 +248,24 @@ describe('cleaning rules (HOW_WE_WORK §1 and §3)', () => {
     expect((await world.plan.history()).map((e) => e.type)).toEqual(['JobRescheduled']);
   });
 });
+
+describe('replacement search fits pets (NEEDS-lane-B §3)', () => {
+  it('never offers a no-pets flat to a guest with a dog', async () => {
+    const { findReplacementUnits } = await import('../src/relocation/replacement.js');
+    const data = await packData();
+    // Berger (rsv-a461f8854adb) travels with a dog; only Top 7 in the pack allows pets.
+    const found = findReplacementUnits(data, {
+      reservationId: 'rsv-a461f8854adb',
+      from: at('2026-12-02T15:00:00'),
+      to: at('2026-12-03T10:00:00'),
+    });
+    expect(found).toEqual([]);
+    // Same night, a guest without pets (Hoffmann family, 4 people, no dog) does get candidates.
+    const withoutPets = findReplacementUnits(data, {
+      reservationId: 'rsv-20f03ee86992',
+      from: at('2026-12-02T15:00:00'),
+      to: at('2026-12-03T10:00:00'),
+    });
+    expect(withoutPets.length).toBeGreaterThan(0);
+  });
+});

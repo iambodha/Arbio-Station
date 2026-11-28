@@ -15,6 +15,7 @@ import {
   OwnerConsentSchema,
   OwnerReplySchema,
   ReservationChangeSchema,
+  SubticketBlockerSchema,
   SubticketSchema,
   WarningSchema,
 } from './case.js';
@@ -74,6 +75,8 @@ export const PolicySubjectSchema = z.enum([
   'record_owner_reply',
   'override_owner_consent',
   'complete_subticket',
+  'start_subticket',
+  'block_subticket',
   'change_priority',
   'apply_priority',
   'claim_ticket',
@@ -132,17 +135,6 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   ev('SubticketOpened', z.object({ subticket: SubticketSchema })),
-  /** @deprecated Immediate handover from the pre-ownership model. Lane A replaces it with HandoverRequested/Accepted. */
-  ev(
-    'TaskHandedOver',
-    z.object({
-      subticketId: z.string(),
-      fromTeam: TeamIdSchema,
-      toTeam: TeamIdSchema,
-      reason: z.string(),
-      dueAt: IsoSchema.nullable(),
-    }),
-  ),
   ev('SubticketCompleted', z.object({ subticketId: z.string(), outcome: z.string().nullable() })),
   ev('SubticketCancelled', z.object({ subticketId: z.string(), reason: z.string() })),
   ev(
@@ -152,6 +144,8 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
       from: SubticketStatusSchema,
       to: SubticketStatusSchema,
       reason: z.string(),
+      /** Set when `to` is 'blocked'. */
+      blockedBy: SubticketBlockerSchema.nullable().optional(),
     }),
   ),
   /** Ownership: ticketId is this stream's root ticket or one of its subtickets. */

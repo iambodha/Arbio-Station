@@ -435,30 +435,6 @@ describe('HandOverTicket → pending → AcceptHandover / DeclineHandover', () =
     expect(accepted.case.assignee).toBe('tomas.ribeiro');
   });
 
-  it('the deprecated HandOverTask starts the same pending handover (TaskHandedOver is no longer written)', async () => {
-    const world = await makeWorld();
-    const c = await openAnna(world);
-    const added = await run(world, {
-      type: 'OpenSubticket',
-      caseId: c.id,
-      actor: lena,
-      subticket: { kind: 'organise_technician', owningTeam: 'guest_comm_de_at', description: 'x' },
-    });
-    const taskId = added.case.subtickets[0]?.id ?? '';
-    const handed = await run(world, {
-      type: 'HandOverTask',
-      caseId: c.id,
-      actor: lena,
-      subticketId: taskId,
-      toTeam: 'property_management_de',
-      reason: 'Technicians are PM',
-    });
-    expect(types(handed.events)).toEqual(['PolicyEvaluated', 'HandoverRequested']);
-    expect(sub(handed.case, taskId)?.owningTeam).toBe('guest_comm_de_at');
-    const history = await world.service.history(c.id);
-    expect(types(history)).not.toContain('TaskHandedOver');
-  });
-
   it('every ownership decision, allowed or denied, is in the audit log', async () => {
     const world = await makeWorld();
     const c = await openAnna(world);

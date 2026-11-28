@@ -90,6 +90,8 @@ export interface CoreConfig {
   };
   /** People and their hours (people.json), for nextActor and shift-end prompts. */
   readonly staff: readonly StaffMember[];
+  /** Learned owner per category (approved rule suggestions, applyPolicy). Empty by default. */
+  readonly defaultOwnerByCategory: Readonly<Partial<Record<Category, TeamId>>>;
   readonly handover: {
     /** A handover not accepted within this many minutes is escalated by tick. */
     readonly acceptWithinMinutes: number;
@@ -200,6 +202,7 @@ export const defaultConfig: CoreConfig = {
     roundToMinutes: 15,
   },
   staff: STAFF_DIRECTORY,
+  defaultOwnerByCategory: {},
   handover: { acceptWithinMinutes: 15 },
   shift: { promptMinutesBefore: 30 },
   learning: {

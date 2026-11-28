@@ -27,6 +27,10 @@ export interface GuestTemplates {
   readonly readyNext: string;
   readonly bookingChange: string;
   readonly bookingChangeNext: string;
+  /** HOW_WE_WORK §10.5: one option, an honest apology, the question whether they are happy to move. */
+  readonly moveOffer: string;
+  /** Said clearly when the other flat is smaller (downgrade). */
+  readonly moveOfferDowngrade: string;
   readonly needAnswer: string;
   readonly needAnswerNext: string;
   readonly fixedConfirm: string;
@@ -79,6 +83,9 @@ const EN: GuestTemplates = {
   readyNext: 'We will message you as soon as it is ready.',
   bookingChange: 'There is a change to your booking that we need to discuss with you.',
   bookingChangeNext: 'Please read our message and tell us if the proposal works for you.',
+  moveOffer:
+    'We are sorry. We can offer you another apartment from {when}. Would you like to move? Please answer us; we only move you when you say yes.',
+  moveOfferDowngrade: 'The other apartment is smaller than yours; we want to be clear about that.',
   needAnswer: 'We need a short answer from you about the {topic}.',
   needAnswerNext: 'Please reply to our last message.',
   fixedConfirm: 'The {topic} should work again.',
@@ -146,6 +153,9 @@ const DE: GuestTemplates = {
   bookingChange: 'Es gibt eine Änderung bei Ihrer Buchung, die wir mit Ihnen besprechen möchten.',
   bookingChangeNext:
     'Bitte lesen Sie unsere Nachricht und sagen Sie uns, ob der Vorschlag für Sie passt.',
+  moveOffer:
+    'Es tut uns leid. Wir können Ihnen ab {when} eine andere Wohnung anbieten. Möchten Sie umziehen? Bitte antworten Sie uns; wir ziehen Sie nur um, wenn Sie zustimmen.',
+  moveOfferDowngrade: 'Die andere Wohnung ist kleiner als Ihre; das möchten wir offen sagen.',
   needAnswer: 'Wir brauchen eine kurze Antwort von Ihnen ({topic}).',
   needAnswerNext: 'Bitte antworten Sie auf unsere letzte Nachricht.',
   fixedConfirm: '{topic}: sollte wieder funktionieren.',

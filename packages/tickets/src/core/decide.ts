@@ -40,7 +40,6 @@ import {
   claimTicket,
   completeSubticket,
   declineHandover,
-  handOverTask,
   handOverTicket,
   releaseBlocked,
   releaseTicket,
@@ -77,7 +76,6 @@ const ALLOWED_SOURCES: Readonly<Record<CommandType, readonly EventSource[]>> = {
   // Building-aware priority (assessPriority) is computed by the system, never by a bot.
   ApplyPriorityAssessment: ['system', 'staff', 'arbio_data'],
   OpenSubticket: ['staff', 'system', 'bot'],
-  HandOverTask: ['staff', 'system'],
   StartSubticket: ['staff', 'system'],
   BlockSubticket: ['staff', 'system'],
   CompleteSubticket: ['staff', 'system'],
@@ -182,8 +180,6 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       return applyPriorityAssessment(command, draft, ctx);
     case 'OpenSubticket':
       return active(draft) ?? addSubticket(command.subticket, draft, ctx);
-    case 'HandOverTask':
-      return handOverTask(command, draft, ctx);
     case 'StartSubticket':
       return startSubticket(command, draft);
     case 'BlockSubticket':
@@ -340,7 +336,9 @@ const openFromGuestCase = (
     g.vulnerableGuests,
     ctx.config,
   );
-  const owningTeam = g.category === 'double_booking' ? 'central_ops' : GUEST_OWNER_TEAM;
+  const owningTeam =
+    ctx.config.defaultOwnerByCategory[g.category] ??
+    (g.category === 'double_booking' ? 'central_ops' : GUEST_OWNER_TEAM);
   const dueAt = computeDueAt(priority, new Date(g.reportedAt), owningTeam, ctx.config);
   draft.emit('CaseOpened', {
     ticketKind: 'case',
@@ -605,6 +603,7 @@ export const buildSubticket = (t: SubticketDraft, c: Case, ctx: HandlerContext):
     owningTeam: t.owningTeam,
     assignee: t.assignee ?? null,
     pendingHandover: null,
+    shiftEndPrompt: null,
     description: t.description,
     // Work that cannot start yet (e.g. waits for owner consent) is born blocked.
     status: t.blockedBy ? 'blocked' : 'open',

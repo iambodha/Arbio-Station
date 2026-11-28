@@ -63,7 +63,7 @@ export const replacementTierOf = (
 /**
  * HOW_WE_WORK §10.3: same building and same type, same building and equal or better, nearby
  * (we read: same property) and the same category, anywhere in the city. It must fit the same
- * number of guests and beds and be free for the whole window.
+ * number of guests, beds and pets and be free for the whole window.
  */
 export const findReplacementUnits = (
   data: ArbioDataSource,
@@ -79,13 +79,17 @@ export const findReplacementUnits = (
   const origin = reservation ? data.resolveUnit(reservation.unitResourceId) : undefined;
   if (!reservation || !origin) return [];
   const guests = reservation.guest.composition.numberOfGuests;
+  const pets = reservation.guest.composition.pets;
   const avoid = new Set(input.avoidBuildingIds ?? []);
   const out: ReplacementCandidate[] = [];
   for (const unit of data.unitsInCity(origin.cityName)) {
     if (unit.resourceId === origin.unit.resourceId) continue;
     const resolved = data.resolveUnit(unit.resourceId);
     if (!resolved || avoid.has(resolved.building.resourceId)) continue;
-    if (unit.maxOccupancy < guests || sleepingPlaces(unit) < guests) continue;
+    // Guests, beds and pets must fit (NEEDS-lane-B §3: S06 Berger travels with a dog).
+    if (unit.maxOccupancy < guests || sleepingPlaces(unit) < guests || unit.maxPetsAllowed < pets) {
+      continue;
+    }
     const busy = data
       .reservationsOverlapping(unit.resourceId, input.from, input.to)
       .some((r) => r.resourceId !== reservation.resourceId);

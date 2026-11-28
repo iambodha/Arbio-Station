@@ -56,8 +56,6 @@ export const CommandSchema = z.discriminatedUnion('type', [
   /** Building-aware priority from assessPriority. The system may lower priority this way. */
   cmd('ApplyPriorityAssessment', { assessment: PriorityAssessmentSchema }),
   cmd('OpenSubticket', { subticket: SubticketDraftSchema }),
-  /** @deprecated Immediate handover (pre-ownership). Lane A replaces it with HandOverTicket. */
-  cmd('HandOverTask', { subticketId: z.string(), toTeam: TeamIdSchema, reason: z.string().min(1) }),
   cmd('StartSubticket', { subticketId: z.string() }),
   cmd('BlockSubticket', {
     subticketId: z.string(),

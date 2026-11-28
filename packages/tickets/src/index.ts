@@ -117,8 +117,10 @@ export {
   type ExternalParty,
   ExternalPartySchema,
   IsoSchema,
+  ReservationIdSchema,
   type StaffActor,
   SYSTEM_ACTOR,
+  UnitIdSchema,
 } from './domain/common.js';
 export { type DomainEvent, DomainEventSchema, streamIdOf } from './domain/domain-event.js';
 export * from './domain/drafts.js';

@@ -47,6 +47,8 @@ export const PendingHandoverSchema = z.object({
   requestedBy: ActorRefSchema,
   /** Set when tick escalated the unaccepted handover. */
   escalatedAt: IsoSchema.nullable(),
+  /** Whom the unaccepted handover was escalated to (set together with escalatedAt). */
+  escalatedTo: NextActorSchema.nullable(),
 });
 export type PendingHandover = z.infer<typeof PendingHandoverSchema>;
 

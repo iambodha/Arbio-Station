@@ -109,6 +109,19 @@ export const isShiftEndStep = (step: string): boolean => step.startsWith(SHIFT_E
 export const handoverEscalationStep = (to: Pick<NextActor, 'kind' | 'id'>): string =>
   `${HANDOVER_ESCALATED_STEP}${to.kind}:${to.id}`;
 
+/** Old streams: the escalation target was only written into Case.escalations. */
+const escalationTargetFromLog = (
+  h: PendingHandover,
+  c: Case | null,
+): { readonly kind: NextActor['kind']; readonly id: string } | null => {
+  const entry = c
+    ? [...c.escalations]
+        .reverse()
+        .find((e) => e.ref === h.id && e.step.startsWith(HANDOVER_ESCALATED_STEP))
+    : undefined;
+  return entry ? parseEscalationTarget(entry.step) : null;
+};
+
 const parseEscalationTarget = (
   step: string,
 ): { readonly kind: NextActor['kind']; readonly id: string } | null => {
@@ -116,16 +129,14 @@ const parseEscalationTarget = (
   return m?.[1] && m[2] ? { kind: m[1] as NextActor['kind'], id: m[2] } : null;
 };
 
-/** The latest shift-end prompt for this ticket and assignee, if any. */
+/** The open shift-end prompt of a ticket (root or subticket) for its current assignee. */
 export const shiftPromptFor = (
-  c: Pick<Case, 'escalations'>,
-  ticketId: string,
+  ticket: Pick<Case, 'shiftEndPrompt'> | Pick<Subticket, 'shiftEndPrompt'>,
   assignee: string,
-): { readonly offDutyAt: string } | null => {
-  const step = shiftEndStep(assignee);
-  const entry = [...c.escalations].reverse().find((e) => e.step === step && e.ref === ticketId);
-  return entry ? { offDutyAt: entry.at } : null;
-};
+): { readonly offDutyAt: string } | null =>
+  ticket.shiftEndPrompt && ticket.shiftEndPrompt.assignee === assignee
+    ? { offDutyAt: ticket.shiftEndPrompt.offDutyAt }
+    : null;
 
 // ---------------------------------------------------------------------------------------------
 
@@ -181,11 +192,8 @@ const actingTeam = (
     : team(t, reason, dueAt, ticketId);
 
 const handoverActor = (h: PendingHandover, c: Case | null, ticketId: string): NextActor => {
-  if (h.escalatedAt && c) {
-    const entry = [...c.escalations]
-      .reverse()
-      .find((e) => e.ref === h.id && e.step.startsWith(HANDOVER_ESCALATED_STEP));
-    const target = entry ? parseEscalationTarget(entry.step) : null;
+  if (h.escalatedAt) {
+    const target = h.escalatedTo ?? escalationTargetFromLog(h, c);
     if (target) {
       return {
         kind: target.kind,
@@ -361,7 +369,7 @@ export const deriveSubticketNextActor = (t: Subticket, c?: Case | null): NextAct
   if (t.status === 'done') return team(t.owningTeam, 'Done', null, t.id);
   if (t.status === 'cancelled') return team(t.owningTeam, 'Cancelled', null, t.id);
   if (t.pendingHandover) return handoverActor(t.pendingHandover, parent, t.id);
-  const prompt = t.assignee && parent ? shiftPromptFor(parent, t.id, t.assignee) : null;
+  const prompt = t.assignee ? shiftPromptFor(t, t.assignee) : null;
   if (prompt && t.assignee) return shiftEndActor(t.assignee, t.owningTeam, prompt.offDutyAt, t.id);
   if (t.status === 'blocked' && t.blockedBy) {
     const b = t.blockedBy;
@@ -432,7 +440,7 @@ export const deriveNextActor = (c: Case): NextActor => {
     return team(c.owningTeam, terminalReason(c), null, c.id);
   }
   if (c.pendingHandover) return handoverActor(c.pendingHandover, c, c.id);
-  const prompt = c.assignee ? shiftPromptFor(c, c.id, c.assignee) : null;
+  const prompt = c.assignee ? shiftPromptFor(c, c.assignee) : null;
   if (prompt && c.assignee) return shiftEndActor(c.assignee, c.owningTeam, prompt.offDutyAt, c.id);
 
   const approval = pendingApprovals(c)[0];

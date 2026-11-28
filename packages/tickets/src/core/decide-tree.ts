@@ -8,7 +8,7 @@ import { closeBlockers, isTerminal, needsGuestConfirmation } from '../domain/sta
 import type { PendingHandover } from '../domain/tree.js';
 import { err, ok, type Result } from '../shared/result.js';
 import { iso } from '../shared/time.js';
-import { encodeBlockReason, type SubticketBlocker, sameBlocker } from './blockers.js';
+import { type SubticketBlocker, sameBlocker } from './blockers.js';
 import type { HandlerContext } from './context.js';
 import type { Draft } from './draft.js';
 import { isStaff } from './policy.js';
@@ -130,7 +130,7 @@ export const startSubticket = (
   if (!mayWorkOn(actor, sub)) {
     return policy(
       draft,
-      'command',
+      'start_subticket',
       false,
       'only_owning_team_starts',
       `Only ${sub.owningTeam} may start this subticket`,
@@ -184,7 +184,7 @@ export const blockSubticket = (
   if (!mayWorkOn(cmd.actor, sub)) {
     return policy(
       draft,
-      'command',
+      'block_subticket',
       false,
       'only_owning_team_blocks',
       `Only ${sub.owningTeam} may block this subticket`,
@@ -195,7 +195,8 @@ export const blockSubticket = (
     subticketId: sub.id,
     from: sub.status,
     to: 'blocked',
-    reason: encodeBlockReason(cmd.blockedBy, cmd.reason),
+    reason: cmd.reason,
+    blockedBy: cmd.blockedBy,
   });
   return null;
 };
@@ -386,6 +387,7 @@ export const requestHandover = (
     requestedAt: iso(ctx.now),
     requestedBy: actorRefOf(actor),
     escalatedAt: null,
+    escalatedTo: null,
   };
   policy(
     draft,
@@ -414,24 +416,6 @@ export const handOverTicket = (
     reason: cmd.reason,
     actor: cmd.actor,
   });
-
-/** @deprecated HandOverTask now starts the same pending handover as HandOverTicket. */
-export const handOverTask = (
-  cmd: CommandOf<'HandOverTask'>,
-  draft: Draft,
-  ctx: HandlerContext,
-): DomainError | null => {
-  const found = findOpenSubticket(draft.state, cmd.subticketId);
-  if (!found.ok) return found.error;
-  if (found.value.owningTeam === cmd.toTeam) return null;
-  return requestHandover(draft, ctx, {
-    ticketId: cmd.subticketId,
-    toTeam: cmd.toTeam,
-    toAssignee: null,
-    reason: cmd.reason,
-    actor: cmd.actor,
-  });
-};
 
 const pendingOf = (draft: Draft, ticketId: string): Result<PendingHandover, DomainError> => {
   const found = resolveTicket(draft.state, ticketId);

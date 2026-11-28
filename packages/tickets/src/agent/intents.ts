@@ -211,7 +211,7 @@ const moveRequest = (ctx: Ctx): StepPlan => {
           },
           `${tonight.reason} Hold it before telling the guest (HOW_WE_WORK §10.4).`,
         ),
-        message(ctx, 'bookingChange'),
+        message(ctx, 'moveOffer'),
       ],
       alternatives: [{ id: 'book_hotel', label: 'Book a hotel instead', steps: [hotel] }],
       reasons: [
