@@ -17,3 +17,4 @@ test-results/
 
 # macOS
 .DS_Store
+.superpowers/
