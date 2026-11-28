@@ -5,16 +5,26 @@
  */
 import { type FetchLike, joinUrl } from './http.js';
 
+/**
+ * `event: event` payload (FROZEN CONTRACT, docs/product/CONTRACTS.md). Clients refetch only what
+ * changed: the row of `ticketId` (and its detail if open), the conversation, or the inbox.
+ * `id: streamId:seq`; reconnecting with `Last-Event-ID` replays what was missed within a bounded
+ * window, otherwise the server sends `event: reset` and the client refetches everything once.
+ */
 export interface StreamNotice {
   readonly streamId: string;
   readonly seq: number;
   readonly type: string;
   readonly occurredAt: string;
+  readonly resource: 'ticket' | 'conversation' | 'station' | 'policy';
+  readonly ticketId: string | null;
+  readonly conversationId: string | null;
 }
 
 export type StreamMessage =
   | { readonly event: 'ready'; readonly data: { readonly at: string } }
   | { readonly event: 'heartbeat'; readonly data: { readonly at: string } }
+  | { readonly event: 'reset'; readonly data: { readonly at: string } }
   | { readonly event: 'event'; readonly id: string; readonly data: StreamNotice };
 
 export interface StreamOptions {

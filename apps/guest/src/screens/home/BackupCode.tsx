@@ -38,8 +38,8 @@ export function BackupCode({ reservationId }: { reservationId: string }) {
       {codes ? (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {codes.map(c => (
-            <li key={`${c.resourceId}:${c.lockId}`} className="ark-t-display-24 tracking-widest" aria-label="Backup code">
-              {c.code} <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">valid until {new Date(c.validUntil).toLocaleString()}</span>
+            <li key={`${c.kind}:${c.resourceId}`} className="ark-t-display-24 tracking-widest" aria-label="Backup code">
+              {c.code}{c.validUntil && <> <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">valid until {new Date(c.validUntil).toLocaleString()}</span></>}
             </li>
           ))}
           {codes.length === 0 && <li className="ark-t-display-14 text-[var(--ark-text-subtle)]">No code is valid right now. Please call us.</li>}

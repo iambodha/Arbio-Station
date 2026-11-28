@@ -22,6 +22,38 @@ import {
   type TicketKind,
 } from '@arbio-station/tickets';
 import type { z } from 'zod';
+import type {
+  AddNoteRequest,
+  Attachment,
+  ChangeStatusRequest,
+  Conversation,
+  ConversationSummary,
+  ConversationUpsert,
+  ConversationUpsertResult,
+  CreateTicketRequest,
+  EnrollmentInfo,
+  EnrollmentTotp,
+  GuestAccess,
+  GuestGuide,
+  GuestLink,
+  GuestLinkInfo,
+  GuestNotification,
+  GuestReportRequest,
+  GuestReportResult,
+  GuestRequest,
+  GuestStay,
+  GuestTicketDetail,
+  GuestTickets,
+  JoinGrant,
+  Paged,
+  ReservationQuery,
+  ReservationSummary,
+  StaffDirectory,
+  TicketCommandResult,
+  TicketDetail,
+  TicketList,
+  TicketQuery,
+} from './contracts.js';
 import { signIntake } from './hmac.js';
 import { createHttp, type HttpOptions } from './http.js';
 
@@ -116,10 +148,13 @@ export interface GuestStatus {
 
 export interface BackupCodes {
   readonly codes: readonly {
-    resourceId: string;
-    lockId: string;
-    code: string;
-    validUntil: string;
+    readonly kind: 'key_box' | 'smart_lock_code';
+    readonly resourceId: string;
+    /** null for key boxes. */
+    readonly lockId: string | null;
+    readonly code: string;
+    /** null when the code has no end (key boxes). */
+    readonly validUntil: string | null;
   }[];
 }
 
@@ -129,9 +164,22 @@ export interface IntakeResult {
   readonly proposalIds: readonly string[];
 }
 
+/** @deprecated Demo routes are removed from the product (docs/product/ARCHITECTURE.md). */
 export interface DemoAdvanceReport {
   readonly [k: string]: unknown;
 }
+
+/** Query string for GET lists: arrays become repeated keys, undefined is dropped. */
+export const toQuery = (q: object): string => {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v === undefined || v === null) continue;
+    if (Array.isArray(v)) for (const item of v) sp.append(k, String(item));
+    else sp.set(k, String(v));
+  }
+  const str = sp.toString();
+  return str ? `?${str}` : '';
+};
 
 // ---------- staff ----------
 
@@ -181,8 +229,55 @@ export const createStaffClient = (opts: HttpOptions) => {
     escalate: (id: string) => post<Record<string, unknown>>(`/tickets/${enc(id)}/escalate`),
     buildings: () => get<{ buildings: BuildingView[] }>('/buildings'),
     building: (id: string) => get<BuildingView>(`/buildings/${enc(id)}`),
-    guestLink: (reservationId: string) =>
-      post<{ token: string; expiresAt: string }>('/guest-links', { reservationId }),
+    guestLink: (reservationId: string) => post<GuestLink>('/guest-links', { reservationId }),
+    guestLinks: (reservationId: string) =>
+      get<{ links: GuestLinkInfo[] }>(`/guest-links${toQuery({ reservationId })}`),
+    revokeGuestLink: (linkId: string) => post<GuestLinkInfo>(`/guest-links/${enc(linkId)}/revoke`),
+
+    // ---- v1 product surface (docs/product/CONTRACTS.md) ----
+    directory: () => get<StaffDirectory>('/staff/directory'),
+    reservations: (q: ReservationQuery = {}) =>
+      get<Paged<ReservationSummary>>(`/reservations${toQuery(q)}`),
+    tickets: (q: TicketQuery = {}) => get<TicketList>(`/tickets${toQuery(q)}`),
+    ticketDetail: (id: string) => get<TicketDetail>(`/tickets/${enc(id)}/detail`),
+    createTicket: (body: CreateTicketRequest) => post<{ ticketId: string }>('/tickets', body),
+    addNote: (id: string, body: AddNoteRequest) =>
+      post<TicketCommandResult>(`/tickets/${enc(id)}/notes`, body),
+    changeStatus: (id: string, body: ChangeStatusRequest) =>
+      post<TicketCommandResult>(`/tickets/${enc(id)}/status`, body),
+    executeAction: (id: string, actionId: string, result?: string) =>
+      post<TicketCommandResult>(
+        `/tickets/${enc(id)}/actions/${enc(actionId)}/execute`,
+        result === undefined ? {} : { result },
+      ),
+    uploadAttachment: async (
+      ticketId: string,
+      file: Blob,
+      contentType: string,
+      fileName?: string,
+    ) =>
+      (
+        await http<Attachment>({
+          method: 'POST',
+          path: `/tickets/${enc(ticketId)}/attachments`,
+          binary: { data: file, contentType },
+          ...(fileName ? { headers: { 'x-file-name': encodeURIComponent(fileName) } } : {}),
+        })
+      ).data,
+    conversations: (q: { active?: boolean; ticketId?: string; cursor?: string } = {}) =>
+      get<Paged<ConversationSummary>>(`/conversations${toQuery(q)}`),
+    conversation: (id: string) => get<Conversation>(`/conversations/${enc(id)}`),
+    joinConversation: (id: string) => post<JoinGrant>(`/conversations/${enc(id)}/join`),
+    linkConversation: (ticketId: string, conversationId: string) =>
+      post<TicketCommandResult>(`/tickets/${enc(ticketId)}/conversations`, { conversationId }),
+    enrollment: {
+      info: (token: string) => get<EnrollmentInfo>(`/enrollment/${enc(token)}`),
+      setPassword: (token: string, password: string) =>
+        post<EnrollmentTotp>(`/enrollment/${enc(token)}/password`, { password }),
+      verify: (token: string, code: string) =>
+        post<{ ok: true }>(`/enrollment/${enc(token)}/verify`, { code }),
+    },
+    /** @deprecated Removed from the product; kept only until apps/ops drops the demo bar. */
     demo: {
       reset: () => post<{ now: string; tickets: number }>('/demo/reset'),
       advance: (until: string) => post<DemoAdvanceReport>('/demo/advance', { until }),
@@ -215,6 +310,46 @@ export const createGuestClient = (opts: HttpOptions & { readonly token: string }
   );
   return {
     status: async () => (await http<GuestStatus>({ method: 'GET', path: '/guest/status' })).data,
+    stay: async () => (await http<GuestStay>({ method: 'GET', path: '/guest/stay' })).data,
+    access: async () => (await http<GuestAccess>({ method: 'GET', path: '/guest/access' })).data,
+    guide: async () => (await http<GuestGuide>({ method: 'GET', path: '/guest/guide' })).data,
+    tickets: async () => (await http<GuestTickets>({ method: 'GET', path: '/guest/tickets' })).data,
+    ticket: async (id: string) =>
+      (
+        await http<GuestTicketDetail>({
+          method: 'GET',
+          path: `/guest/tickets/${encodeURIComponent(id)}`,
+        })
+      ).data,
+    report: async (body: GuestReportRequest) =>
+      (await http<GuestReportResult>({ method: 'POST', path: '/guest/reports', body })).data,
+    requests: async () =>
+      (await http<{ requests: GuestRequest[] }>({ method: 'GET', path: '/guest/requests' })).data,
+    notifications: async () =>
+      (
+        await http<{ notifications: GuestNotification[] }>({
+          method: 'GET',
+          path: '/guest/notifications',
+        })
+      ).data,
+    markNotificationsRead: async (ids: readonly string[]) =>
+      (
+        await http<{ ok: true }>({
+          method: 'POST',
+          path: '/guest/notifications/read',
+          body: { ids },
+        })
+      ).data,
+    /** Upload a photo before reporting (attach its id to the report). */
+    upload: async (file: Blob, contentType: string, fileName?: string) =>
+      (
+        await http<Attachment>({
+          method: 'POST',
+          path: '/guest/attachments',
+          binary: { data: file, contentType },
+          ...(fileName ? { headers: { 'x-file-name': encodeURIComponent(fileName) } } : {}),
+        })
+      ).data,
     intent: async (body: GuestIntentInput) =>
       (await http<GuestIntentResult>({ method: 'POST', path: '/guest/intents', body })).data,
     /**
@@ -250,6 +385,19 @@ export const createIntakeClient = (
       send('/intake/guest-case', GuestCaseSchema.parse(input)),
     externalEvent: async (input: ExternalEventInput) =>
       send('/intake/external-event', ExternalEventSchema.parse(input)),
+    /** Upsert a conversation transcript and summary, linked to its tickets (CONTRACTS.md §4). */
+    conversation: async (input: ConversationUpsert) => {
+      const rawBody = JSON.stringify(input);
+      const headers = { ...(await signIntake(opts.secret, rawBody, opts.now?.() ?? Date.now())) };
+      return (
+        await http<ConversationUpsertResult>({
+          method: 'POST',
+          path: '/intake/conversations',
+          rawBody,
+          headers,
+        })
+      ).data;
+    },
     /**
      * A guest token for a conversation the voice server verified (INTEGRATION.md §4).
      * Keep it in memory for that session only: never log it, return it or put it in a prompt.
