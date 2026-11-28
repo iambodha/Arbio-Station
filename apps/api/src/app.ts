@@ -41,6 +41,7 @@ import type { StationHolder } from './station/holder.js';
 import { intakeRoutes, staffRoutes } from './station/routes.js';
 import type { EventBus } from './stream/bus.js';
 import { streamRoutes } from './stream/routes.js';
+import { createV1Router } from './v1/router.js';
 
 export interface AppDeps {
   readonly env: Env;
@@ -179,6 +180,10 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   app.use('/auth/*', limit('auth'));
   app.use('/guest/*', limit('guest'));
   app.use('/intake/guest-token', limit('guestToken'));
+  app.use('/v1/auth/sign-in/*', limit('signIn'));
+  app.use('/v1/auth/two-factor/*', limit('twoFactor'));
+  app.use('/v1/auth/*', limit('auth'));
+  app.use('/v1/guest/*', limit('guest'));
 
   if (deps.zen) {
     app.use('*', identifyForZen(deps, deps.zen));
@@ -295,6 +300,10 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     app.use('/demo/*', kit.requireStaff, requireStaffRole('lead'));
     app.route('/demo', demoRoutes(station, deps.pack, bus));
   }
+
+  // The one API (docs/api/openapi.yaml). Every operation is registered; unimplemented ones answer
+  // 501 problem+json. Legacy routes above stay until their clients move to /v1.
+  app.route('/v1', createV1Router(deps));
 
   deps.extend?.(app, kit);
   return app;

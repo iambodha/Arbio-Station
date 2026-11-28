@@ -16,10 +16,11 @@ FROM base AS build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --parents apps/*/package.json packages/*/package.json ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY packages/contracts packages/contracts
 COPY packages/tickets packages/tickets
 COPY packages/api-client packages/api-client
 COPY apps/api apps/api
-RUN pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api build
+RUN pnpm -r --filter @arbio-station/contracts --filter @arbio-station/tickets --filter @arbio-station/api build
 
 # ---- runtime: production dependencies of the api only ----
 FROM base AS runtime
@@ -28,6 +29,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --parents apps/*/package.json packages/*/package.json ./
 RUN pnpm install --prod --frozen-lockfile --ignore-scripts --filter @arbio-station/api... \
   && pnpm store prune
+COPY --from=build /app/packages/contracts/dist packages/contracts/dist
 COPY --from=build /app/packages/tickets/dist packages/tickets/dist
 COPY --from=build /app/apps/api/dist apps/api/dist
 COPY apps/api/drizzle apps/api/drizzle
