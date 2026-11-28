@@ -43,7 +43,12 @@ export function buildSnapshot(record: SessionRecord, role: Role, providers: Prov
     createdAt: record.createdAt, status: record.status,
     mode: record.mode, modeEpoch: record.modeEpoch, version: record.version,
     language: record.language, humanLanguage: record.humanLanguage, transport: record.transport,
-    participants, transcript, cards: record.cards.map(card => ({ ...card, sourceIds: [...card.sourceIds] })),
+    participants, transcript,
+    cards: record.cards.map(card => ({
+      ...card,
+      sourceIds: [...card.sourceIds],
+      ...(card.items ? { items: [...card.items] } : {})
+    })),
     gaps: record.gaps.map(gap => viewGap(gap, role)), providers: providers.map(p => viewProvider(p, role)), demo
   };
 }
