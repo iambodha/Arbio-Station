@@ -4,6 +4,7 @@ import { decide } from '../core/decide.js';
 import { replay } from '../core/evolve.js';
 import { tick } from '../core/tick.js';
 import type { ArbioDataSource } from '../data/source.js';
+import { detectCleaningConflicts } from '../detectors/cleaning-conflict.js';
 import type { Case } from '../domain/case.js';
 import {
   type Command,
@@ -18,6 +19,7 @@ import { GuestCaseInputSchema } from '../domain/guest-case.js';
 import { isTerminal } from '../domain/status.js';
 import { assessBuildingScope, proposeBuildingIncident } from '../incidents/candidates.js';
 import { planCleaningForReservationChange } from '../jobs/cleaning-rules.js';
+import { StandardJobTypeSchema } from '../jobs/job.js';
 import type { InMemoryJobPlan, JobChange } from '../jobs/job-plan.js';
 import type { IdGenerator } from '../shared/ids.js';
 import { err, ok, type Result } from '../shared/result.js';
@@ -122,8 +124,15 @@ export class CaseService {
     events: readonly CaseEvent[],
   ): Promise<Result<Case | null, DomainError>> {
     let latest: Case | null = null;
+    let reservationChanged = false;
     for (const e of events) {
+      if (e.type === 'ActionExecuted') {
+        const created = await this.#createJobFromAction(caseId, e.payload.actionId);
+        if (!created.ok) return created;
+        latest = created.value ?? latest;
+      }
       if (e.type !== 'ReservationChangeRecorded') continue;
+      reservationChanged = true;
       const steps = planCleaningForReservationChange(
         e.payload.change,
         this.#deps.data,
@@ -137,7 +146,51 @@ export class CaseService {
         latest = recorded.value;
       }
     }
+    if (reservationChanged) {
+      const conflicts = await this.runCleaningConflicts();
+      if (!conflicts.ok) return conflicts;
+      latest = (await this.get(caseId)) ?? latest;
+    }
     return ok(latest);
+  }
+
+  /** create_job actions put a job into the cleaning and repair plan and link it to the case. */
+  async #createJobFromAction(
+    caseId: string,
+    actionId: string,
+  ): Promise<Result<Case | null, DomainError>> {
+    const c = await this.get(caseId);
+    const action = c?.actions.find((a) => a.id === actionId);
+    if (!c || action?.type !== 'create_job') return ok(null);
+    const p = action.params;
+    const parsed = StandardJobTypeSchema.safeParse(p.jobType);
+    const unitId = typeof p.unitId === 'string' ? p.unitId : c.refs.unitIds[0];
+    if (!parsed.success || !unitId) {
+      return err(domainError('VALIDATION_FAILED', 'create_job needs params.jobType and a unit'));
+    }
+    const created = await this.#deps.jobPlan.create({
+      unitId,
+      reservationId: typeof p.reservationId === 'string' ? p.reservationId : null,
+      type: parsed.data,
+      name: typeof p.name === 'string' ? p.name : action.reason,
+      description: action.reason,
+      priority: c.priority,
+      dueDate:
+        typeof p.dueDate === 'string'
+          ? p.dueDate
+          : this.#deps.clock.now().toISOString().slice(0, 10),
+      ...(typeof p.scheduledDate === 'string' ? { scheduledDate: p.scheduledDate } : {}),
+      ...(typeof p.scheduledTime === 'string' ? { scheduledTime: p.scheduledTime } : {}),
+    });
+    if (!created.ok) return created;
+    const linked = await this.#apply({
+      type: 'LinkJob',
+      caseId,
+      actor: SYSTEM_ACTOR,
+      jobId: created.value.job.jobId,
+    });
+    if (!linked.ok) return linked;
+    return this.#recordJobChange(caseId, created.value, `Created from action ${actionId}`);
   }
 
   async #applyCleaningStep(
@@ -323,8 +376,9 @@ export class CaseService {
   }
 
   /**
-   * Opens a proposed case, or attaches its tasks and warnings to an open case of the same
-   * category for the same reservation (e.g. a cleaning conflict on an early check-in case).
+   * Opens a proposed case, or attaches its tasks, warnings and ETA to an open case for the
+   * same reservation (same category first). A cleaning conflict for an arriving guest lands
+   * on that guest's early check-in case instead of opening a second case.
    */
   async openOrAttach(
     proposal: ProposedCase,
@@ -332,12 +386,18 @@ export class CaseService {
   ): Promise<Result<CaseResult, DomainError>> {
     if (this.#byDedupeKey.has(proposal.dedupeKey)) return this.openProactive(proposal, actor);
     const reservationIds = new Set(proposal.affectedReservations.map((r) => r.reservationId));
-    const target = (await this.list()).find(
+    const open = (await this.list()).filter(
       (c) =>
         !isTerminal(c.status) &&
-        c.category === proposal.category &&
+        c.scope !== 'building' &&
         c.refs.reservationIds.some((r) => reservationIds.has(r)),
     );
+    const ownCase = (c: Case) =>
+      c.affectedReservations.some(
+        (r) => r.relation === 'reporter' && reservationIds.has(r.reservationId),
+      );
+    const target =
+      open.find((c) => c.category === proposal.category) ?? open.find(ownCase) ?? open[0];
     if (!target) return this.openProactive(proposal, actor);
     this.#byDedupeKey.set(proposal.dedupeKey, target.id);
     let last: Result<CaseResult, DomainError> = ok({ case: target, events: [] });
@@ -353,7 +413,97 @@ export class CaseService {
       last = await this.#apply({ type: 'AddInternalNote', caseId: target.id, actor, text });
       if (!last.ok) return last;
     }
+    if (proposal.expectedResolutionAt) {
+      last = await this.#apply({
+        type: 'SetExpectedResolution',
+        caseId: target.id,
+        actor,
+        at: proposal.expectedResolutionAt,
+        precision: 'time',
+        waitingReason: proposal.waitingReason,
+        reason: proposal.title,
+      });
+    }
     return last;
+  }
+
+  /** Re-checks the cleaning plan against stays and opens or attaches conflict tasks. */
+  async runCleaningConflicts(
+    actor: Actor = SYSTEM_ACTOR,
+  ): Promise<Result<readonly Case[], DomainError>> {
+    const cases = await this.list();
+    const proposals = detectCleaningConflicts({
+      data: this.#deps.data,
+      jobs: this.#deps.jobPlan.snapshot(),
+      changes: cases.flatMap((c) => c.reservationChanges),
+      now: this.#deps.clock.now(),
+      config: this.#config,
+    });
+    const touched: Case[] = [];
+    for (const p of proposals) {
+      if (this.#byDedupeKey.has(p.dedupeKey)) continue;
+      const r = await this.openOrAttach(p, actor);
+      if (!r.ok) return r;
+      touched.push(r.value.case);
+    }
+    return ok(touched);
+  }
+
+  /** Cases that must hear about a change to this job: linked to it or to its reservation. */
+  async #casesForJob(jobId: number, reservationId: string | null): Promise<readonly Case[]> {
+    return (await this.list()).filter(
+      (c) =>
+        !isTerminal(c.status) &&
+        (c.linkedJobIds.includes(jobId) ||
+          c.tasks.some((t) => t.jobId === jobId) ||
+          (reservationId !== null && c.refs.reservationIds.includes(reservationId))),
+    );
+  }
+
+  /** A partner moves a job (e.g. "Dario can start only at 12:00"). Recorded on every related case. */
+  async rescheduleJob(
+    jobId: number,
+    to: { readonly scheduledDate: string; readonly scheduledTime: string },
+    reason: string,
+  ): Promise<Result<readonly Case[], DomainError>> {
+    const before = await this.#deps.jobPlan.get(jobId);
+    const change = await this.#deps.jobPlan.reschedule(jobId, to, reason);
+    if (!change.ok) return change;
+    const later =
+      before?.scheduledDate !== null &&
+      before !== undefined &&
+      `${to.scheduledDate}T${to.scheduledTime}` >
+        `${before.scheduledDate}T${before.scheduledTime ?? ''}`;
+    for (const c of await this.#casesForJob(jobId, change.value.job.reservationId)) {
+      const r = await this.#apply({
+        type: 'RecordJobChange',
+        caseId: c.id,
+        actor: SYSTEM_ACTOR,
+        jobId,
+        change: later ? 'delayed' : 'rescheduled',
+        scheduledDate: to.scheduledDate,
+        scheduledTime: to.scheduledTime,
+        note: reason,
+      });
+      if (!r.ok) return r;
+    }
+    return this.runCleaningConflicts();
+  }
+
+  /** The cleaner or technician sets a job to finished. A finished job reports a fix; it never confirms one. */
+  async markJobFinished(
+    jobId: number,
+    notes?: string,
+  ): Promise<Result<readonly Case[], DomainError>> {
+    const change = await this.#deps.jobPlan.markFinished(jobId, notes);
+    if (!change.ok) return change;
+    const touched: Case[] = [];
+    for (const c of await this.#casesForJob(jobId, null)) {
+      const r = await this.#recordJobChange(c.id, change.value, notes ?? 'Job finished');
+      if (!r.ok) return r;
+      touched.push(r.value);
+    }
+    return ok(touched);
   }
 
   /** Runs time-based rules on every case that is not closed, cancelled or merged. */

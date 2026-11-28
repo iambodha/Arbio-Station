@@ -797,11 +797,11 @@ const jobChange = (cmd: CommandOf<'RecordJobChange'>, draft: Draft): DomainError
     scheduledTime: cmd.scheduledTime ?? null,
     note: cmd.note ?? null,
   });
-  // A finished repair job is reported, not confirmed: "the job is closed but the problem is still there".
-  const repairTask = c.tasks.find((t) => t.jobId === cmd.jobId && t.kind === 'repair');
+  // A finished job is reported, not confirmed: "the job is closed but the problem is still there".
+  const linkedTask = c.tasks.find((t) => t.jobId === cmd.jobId && t.status === 'open');
   if (
     cmd.change === 'finished' &&
-    repairTask &&
+    linkedTask &&
     !isTerminal(c.status) &&
     c.fix.reportedAt === null
   ) {

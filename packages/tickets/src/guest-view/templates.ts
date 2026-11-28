@@ -71,11 +71,11 @@ const EN: GuestTemplates = {
   partExpected: 'The part is expected on {when}. Until then there is no safe quick fix.',
   partNoDate: 'There is no delivery date for the part yet.',
   technicianBooked: 'A technician is booked for the {topic}.',
-  technicianAt: 'The technician comes {when}.',
+  technicianAt: 'The technician comes on {when}.',
   arrivingBuilding:
     'Before you arrive: the {topic} in the building is being repaired by the building management.',
   arrivingNext: 'We will tell you before your arrival whether it works again.',
-  readyAt: 'Your apartment will be ready at about {when}.',
+  readyAt: 'Your apartment will be ready on {when}.',
   readyNext: 'We will message you as soon as it is ready.',
   bookingChange: 'There is a change to your booking that we need to discuss with you.',
   bookingChangeNext: 'Please read our message and tell us if the proposal works for you.',
@@ -137,11 +137,11 @@ const DE: GuestTemplates = {
     'Das Teil kommt voraussichtlich am {when}. Bis dahin gibt es keine sichere schnelle Lösung.',
   partNoDate: 'Für das Ersatzteil gibt es noch keinen Liefertermin.',
   technicianBooked: 'Ein Techniker ist gebucht ({topic}).',
-  technicianAt: 'Der Techniker kommt {when}.',
+  technicianAt: 'Der Techniker kommt am {when}.',
   arrivingBuilding:
     'Vor Ihrer Anreise: {topic} im Haus wird gerade von der Hausverwaltung repariert.',
   arrivingNext: 'Wir sagen Ihnen vor Ihrer Anreise, ob alles wieder funktioniert.',
-  readyAt: 'Ihre Wohnung ist voraussichtlich um {when} fertig.',
+  readyAt: 'Ihre Wohnung ist voraussichtlich am {when} fertig.',
   readyNext: 'Wir schreiben Ihnen, sobald sie fertig ist.',
   bookingChange: 'Es gibt eine Änderung bei Ihrer Buchung, die wir mit Ihnen besprechen möchten.',
   bookingChangeNext:

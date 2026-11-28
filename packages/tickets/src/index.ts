@@ -18,7 +18,11 @@ export { type TickOptions, tick } from './core/tick.js';
 export { createArbioDataSource } from './data/in-memory.js';
 export { DataPackError, loadArbioDataSource, loadArbioPack } from './data/load.js';
 export type { ArbioDataSource, ResolvedUnit, StayInWindow } from './data/source.js';
+export { detectCleanerDayOff } from './detectors/cleaner-day-off.js';
+export { detectCleaningConflicts } from './detectors/cleaning-conflict.js';
+export { detectDoubleBookings } from './detectors/double-booking.js';
 export { detectLowLockBatteries, findBackupCodeConflict } from './detectors/lock-battery.js';
+export { detectOutOfOrderEquipment } from './detectors/out-of-order.js';
 export {
   type Action,
   ActionSchema,
