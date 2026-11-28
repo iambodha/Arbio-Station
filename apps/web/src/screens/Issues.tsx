@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { clients } from '../clients';
 import type { GuestCaseView, Notice } from '../clients/types';
+import { getGuestToken } from '../clients/api/guestToken';
 import { useCaseStream } from '../clients/useCaseStream';
+import { DemoTag } from '../ui/DemoTag';
 import { formatDate, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { EmptyState } from '../ui/EmptyState';
@@ -39,7 +41,7 @@ export default function Issues() {
 
   return (
     <div className="flex flex-col">
-      <h1 className="ark-t-display-40">{t('issues.title')}</h1>
+      <h1 className="ark-t-display-40">{t('issues.title')} {!getGuestToken(reservationId) && <DemoTag />}</h1>
 
       {notices.length > 0 && (
         <ul aria-label={t('issues.notices')} className="mt-8 flex flex-col gap-5">

@@ -10,6 +10,7 @@ import { AnswerBlock } from '../ui/AnswerBlock';
 import { ChatLine } from '../ui/ChatLine';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
+import { BackupCode } from './home/BackupCode';
 import { CodeChangeAlert } from './home/CodeChangeAlert';
 import { dayPart } from './home/dayPart';
 import { homeSlot } from './home/homeSlot';
@@ -92,6 +93,7 @@ export default function Home() {
         </p>
       )}
 
+      <BackupCode reservationId={reservationId} />
       <CodeChangeAlert className="sm:items-center" />
 
       <ChatLine

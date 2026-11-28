@@ -147,6 +147,12 @@ importers:
 
   apps/web:
     dependencies:
+      '@arbio-station/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@arbio-station/tickets':
+        specifier: workspace:*
+        version: link:../../packages/tickets
       lucide-react:
         specifier: ^1.82.0
         version: 1.83.0(@types/react@19.3.3)(react@19.3.1)
