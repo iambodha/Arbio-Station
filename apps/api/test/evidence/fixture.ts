@@ -25,6 +25,42 @@ export const importedDatabase = async (): Promise<ImportedDb> => {
   return { database, report };
 };
 
+/** A second tenant with ids that exist ONLY there (cross-tenant negative tests). */
+export const FOREIGN = {
+  tenantId: 'ten_0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f',
+  buildingId: 'bld-f0reign00001',
+  unitId: 'unt-f0reign00001',
+  reservationId: 'rsv-f0reign00001',
+} as const;
+
+/** Copies one building, unit and reservation of TENANT into FOREIGN.tenantId under new ids. */
+export const addForeignTenant = async (database: Database): Promise<typeof FOREIGN> => {
+  const t = FOREIGN.tenantId;
+  await database.exec(`
+    insert into tenants (id, slug, name, default_timezone, default_language, source_lineage)
+      values ('${t}', 'foreign', 'Foreign', 'Europe/Berlin', 'de', '{}'::jsonb);
+    insert into properties (tenant_id, source_lineage, id, layer, parent_id, pms_id, id_reference, name, time_zone)
+      select '${t}', source_lineage, id, layer, null, pms_id, id_reference, name, time_zone
+      from properties where tenant_id = '${TENANT}' and layer <> 'building';
+    insert into properties (tenant_id, source_lineage, id, layer, parent_id, pms_id, id_reference, name, time_zone)
+      select '${t}', source_lineage, '${FOREIGN.buildingId}', layer, null, 'pms-foreign-bld', id_reference, 'Foreign building', time_zone
+      from properties where tenant_id = '${TENANT}' and layer = 'building' limit 1;
+    insert into units (tenant_id, source_lineage, id, building_id, property_id, city_id, pms_id, id_reference,
+        name, unit_type, max_occupancy, bedrooms, max_pets_allowed, time_zone)
+      select '${t}', source_lineage, '${FOREIGN.unitId}', '${FOREIGN.buildingId}', property_id, city_id,
+        'pms-foreign-unt', id_reference, 'Foreign flat', unit_type, max_occupancy, bedrooms, max_pets_allowed, time_zone
+      from units where tenant_id = '${TENANT}' limit 1;
+    insert into reservations (tenant_id, source_lineage, id, unit_id, channel_name, lifecycle_state, payment_state,
+        arrival_date, departure_date, check_in_time, check_out_time, check_in_at, check_out_at, time_zone,
+        adults, children, infants, pets)
+      select '${t}', source_lineage, '${FOREIGN.reservationId}', '${FOREIGN.unitId}', channel_name, lifecycle_state,
+        payment_state, arrival_date, departure_date, check_in_time, check_out_time, check_in_at, check_out_at,
+        time_zone, adults, children, infants, pets
+      from reservations where tenant_id = '${TENANT}' limit 1;
+  `);
+  return FOREIGN;
+};
+
 export const rawPackFile = <T>(name: string): T =>
   JSON.parse(readFileSync(join(DEFAULT_DATA_DIR, name), 'utf8')) as T;
 

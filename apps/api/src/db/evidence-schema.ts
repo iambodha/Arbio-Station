@@ -23,7 +23,13 @@ import {
  *
  * Rules every table here follows:
  * - Multi-tenant (SEC-001): `tenant_id` on every row, primary keys are `(tenant_id, id)` and
- *   foreign keys are composite, so a row can never point into another tenant.
+ *   every concrete single-id reference has a composite `(tenant_id, <ref>)` foreign key (0004,
+ *   0006), so such a column can never point into another tenant. Polymorphic node references
+ *   (`access_secrets.node_id`, `property_contacts.node_id`) are checked by a trigger and the
+ *   `units.wifi_secret_id` cycle by a deferred foreign key (0007). Id ARRAYS (`unit_ids`,
+ *   `anchor_ids`, `node_ids`) and polymorphic `knowledge_links.resource_id` /
+ *   `evidence_links.target_id` are not database-enforced; their writers derive them from
+ *   tenant-scoped reads.
  * - `created_at` and `source_lineage` (where the row came from, D-001/D-016) on every row.
  * - No plaintext access secret anywhere (SEC-005). Door/keybox/locker codes, smart-lock PINs and
  *   wifi passwords live only in `access_secrets.value_ciphertext` (AES-256-GCM, key from env);
@@ -304,7 +310,11 @@ export const units = pgTable(
     maxPetsAllowed: integer('max_pets_allowed').notNull(),
     timeZone: text('time_zone').notNull(),
     wifiSsid: text('wifi_ssid'),
-    /** access_secrets id of the wifi password (the value itself is only in the vault). */
+    /**
+     * access_secrets id of the wifi password (the value itself is only in the vault). Composite
+     * deferred foreign key `units_wifi_secret_fk` in migration 0007 (drizzle cannot declare
+     * DEFERRABLE; the vault row references the unit back).
+     */
     wifiSecretId: text('wifi_secret_id'),
     operationalNotes: text('operational_notes'),
     technical: jsonb('technical').$type<unknown>(),
@@ -331,6 +341,16 @@ export const units = pgTable(
     foreignKey({
       name: 'units_building_fk',
       columns: [t.tenantId, t.buildingId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'units_property_fk',
+      columns: [t.tenantId, t.propertyId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'units_city_fk',
+      columns: [t.tenantId, t.cityId],
       foreignColumns: [properties.tenantId, properties.id],
     }),
     index('units_building_idx').on(t.tenantId, t.buildingId),
@@ -489,6 +509,16 @@ export const conversations = pgTable(
       name: 'conversations_reservation_fk',
       columns: [t.tenantId, t.reservationId],
       foreignColumns: [reservations.tenantId, reservations.id],
+    }),
+    foreignKey({
+      name: 'conversations_unit_fk',
+      columns: [t.tenantId, t.unitId],
+      foreignColumns: [units.tenantId, units.id],
+    }),
+    foreignKey({
+      name: 'conversations_guest_fk',
+      columns: [t.tenantId, t.guestId],
+      foreignColumns: [guests.tenantId, guests.id],
     }),
     check(
       'conversations_channel_check',
@@ -677,6 +707,16 @@ export const workOrders = pgTable(
       columns: [t.tenantId, t.reservationId],
       foreignColumns: [reservations.tenantId, reservations.id],
     }),
+    foreignKey({
+      name: 'work_orders_building_fk',
+      columns: [t.tenantId, t.buildingId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'work_orders_property_fk',
+      columns: [t.tenantId, t.propertyId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
     check('work_orders_kind_check', sql`${t.kind} in ('cleaning', 'repair')`),
     check('work_orders_state_check', sql`${t.workState} in ('done', 'scheduled', 'unscheduled')`),
     index('work_orders_unit_idx').on(t.tenantId, t.unitId),
@@ -844,6 +884,21 @@ export const emails = pgTable(
   },
   (t) => [
     primaryKey({ name: 'emails_pk', columns: [t.tenantId, t.id] }),
+    foreignKey({
+      name: 'emails_resolved_property_fk',
+      columns: [t.tenantId, t.resolvedPropertyId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'emails_resolved_building_fk',
+      columns: [t.tenantId, t.resolvedBuildingId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'emails_resolved_unit_fk',
+      columns: [t.tenantId, t.resolvedUnitId],
+      foreignColumns: [units.tenantId, units.id],
+    }),
     index('emails_property_idx').on(t.tenantId, t.resolvedPropertyId),
     index('emails_search_gin_idx').using('gin', t.searchVector),
   ],
@@ -924,6 +979,11 @@ export const sources = pgTable(
   (t) => [
     primaryKey({ name: 'sources_pk', columns: [t.tenantId, t.id] }),
     unique('sources_record_unique').on(t.tenantId, t.recordTable, t.recordId),
+    foreignKey({
+      name: 'sources_reservation_fk',
+      columns: [t.tenantId, t.reservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
+    }),
     check('sources_visibility_check', inList('visibility', VISIBILITIES)),
     check('sources_freshness_check', inList('freshness_state', FRESHNESS_STATES)),
     check('sources_content_hash_format', sql`${t.contentHash} ~ '^sha256:[0-9a-f]{64}$'`),
@@ -964,6 +1024,11 @@ export const evidence = pgTable(
       name: 'evidence_source_fk',
       columns: [t.tenantId, t.sourceId],
       foreignColumns: [sources.tenantId, sources.id],
+    }),
+    foreignKey({
+      name: 'evidence_reservation_fk',
+      columns: [t.tenantId, t.reservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
     }),
     check('evidence_visibility_check', inList('visibility', VISIBILITIES)),
     check('evidence_freshness_check', inList('freshness_state', FRESHNESS_STATES)),
@@ -1066,6 +1131,41 @@ export const historicalResolutions = pgTable(
   (t) => [
     primaryKey({ name: 'historical_resolutions_pk', columns: [t.tenantId, t.id] }),
     unique('historical_resolutions_resolution_unique').on(t.tenantId, t.resolutionId),
+    foreignKey({
+      name: 'historical_resolutions_source_fk',
+      columns: [t.tenantId, t.sourceId],
+      foreignColumns: [sources.tenantId, sources.id],
+    }),
+    foreignKey({
+      name: 'historical_resolutions_reservation_fk',
+      columns: [t.tenantId, t.reservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
+    }),
+    foreignKey({
+      name: 'historical_resolutions_unit_fk',
+      columns: [t.tenantId, t.unitId],
+      foreignColumns: [units.tenantId, units.id],
+    }),
+    foreignKey({
+      name: 'historical_resolutions_building_fk',
+      columns: [t.tenantId, t.buildingId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'historical_resolutions_property_fk',
+      columns: [t.tenantId, t.propertyId],
+      foreignColumns: [properties.tenantId, properties.id],
+    }),
+    foreignKey({
+      name: 'historical_resolutions_device_fk',
+      columns: [t.tenantId, t.deviceId],
+      foreignColumns: [devices.tenantId, devices.id],
+    }),
+    foreignKey({
+      name: 'historical_resolutions_work_order_fk',
+      columns: [t.tenantId, t.workOrderId],
+      foreignColumns: [workOrders.tenantId, workOrders.id],
+    }),
     check(
       'historical_resolutions_outcome_check',
       sql`${t.outcome} in ('resolved', 'not_resolved', 'unknown')`,
@@ -1099,6 +1199,11 @@ export const feedback = pgTable(
   },
   (t) => [
     primaryKey({ name: 'feedback_pk', columns: [t.tenantId, t.id] }),
+    foreignKey({
+      name: 'feedback_source_fk',
+      columns: [t.tenantId, t.sourceId],
+      foreignColumns: [sources.tenantId, sources.id],
+    }),
     index('feedback_case_idx').on(t.tenantId, t.caseId),
     index('feedback_run_idx').on(t.tenantId, t.runId),
     index('feedback_search_gin_idx').using('gin', t.searchVector),
@@ -1147,6 +1252,24 @@ export const accessSecrets = pgTable(
   },
   (t) => [
     primaryKey({ name: 'access_secrets_pk', columns: [t.tenantId, t.id] }),
+    // Scope columns are authorization-bearing (guest reveal checks reservation_id): each one
+    // must point at a row of the same tenant. node_id is polymorphic (property node or unit) and
+    // is checked by a trigger (migration 0007).
+    foreignKey({
+      name: 'access_secrets_reservation_fk',
+      columns: [t.tenantId, t.reservationId],
+      foreignColumns: [reservations.tenantId, reservations.id],
+    }),
+    foreignKey({
+      name: 'access_secrets_unit_fk',
+      columns: [t.tenantId, t.unitId],
+      foreignColumns: [units.tenantId, units.id],
+    }),
+    foreignKey({
+      name: 'access_secrets_device_fk',
+      columns: [t.tenantId, t.deviceId],
+      foreignColumns: [devices.tenantId, devices.id],
+    }),
     check('access_secrets_kind_check', inList('kind', ACCESS_SECRET_KINDS)),
     check('access_secrets_origin_check', sql`${t.origin} in ('structured', 'detected')`),
     check('access_secrets_id_format', sql`${t.id} ~ '^sec_[0-9a-f]{32}$'`),
