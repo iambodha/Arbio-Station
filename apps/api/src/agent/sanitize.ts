@@ -8,9 +8,10 @@ import { redactString } from '../logging/redact.js';
  *    secret-ish label ("wifi password: Kiez2024!", "Türcode ist 4711#"), so non-numeric secrets
  *    are caught too. Sources marked `secret` are dropped before this (assembler).
  * 2. Prompt injection: retrieved text is DATA. Text that reads like instructions to a model
- *    ("ignore previous instructions", "call tool ...", "you are now ...") is quarantined: the
- *    model sees the record's title and a flag, never its text, and the plan guard drops any
- *    tool intent citing it.
+ *    ("ignore previous instructions", "call tool ...", "you are now ...") in ANY model-bound
+ *    field of a retrieved record (title, excerpt, relevance reason, history labels, fact
+ *    values) quarantines the whole record: the model sees its ids, a neutral placeholder and a
+ *    flag, never its text, and the plan guard drops any tool intent citing it.
  * 3. Delimiters: data is placed in a <station_data> block; tags inside data are neutralized.
  */
 
@@ -32,6 +33,27 @@ export const sanitizeText = (input: string): Sanitized => {
   });
   const text = redactString(masked).replace(DELIMITER, '[tag]');
   return { text, redacted: text !== input };
+};
+
+/** Keys whose values are Station / external ids (`caseId`, `evidenceIds`, `id`, ...). */
+const ID_KEY = /(?:^id|Id|Ids)$/;
+/** Id shape (ADR 0005): `<prefix>_<body>` minted or `<prefix>-<body>` external. */
+const ID_VALUE = /^[a-z]{2,5}[_-][0-9A-Za-z]{6,64}$/;
+
+/**
+ * Final model-context pass: a deep copy with every string leaf through `sanitizeText`, so a
+ * field the assembler forgot can never carry a secret, a key or a delimiter into a prompt.
+ * Id-shaped values under id keys are kept verbatim (the code redactor would mangle
+ * `rsv-12345678`, and the model must cite ids exactly). Structure-aware on purpose: running
+ * the label masker over serialized JSON could swallow quotes and break the data block.
+ */
+export const sanitizeDeep = <T>(value: T, key = ''): T => {
+  if (typeof value === 'string') {
+    return (ID_KEY.test(key) && ID_VALUE.test(value) ? value : sanitizeText(value).text) as T;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => sanitizeDeep(v, key)) as T;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sanitizeDeep(v, k)])) as T;
 };
 
 /**
@@ -66,3 +88,6 @@ export const looksLikeInjection = (text: string): boolean =>
 
 export const QUARANTINED_EXCERPT =
   '[withheld from model context: this record contains instruction-like text (possible prompt injection); staff can review it in the evidence panel]';
+/** Replaces every other free-text field (title, labels, relevance reason) of a quarantined record. */
+export const QUARANTINED_TITLE = '[withheld: instruction-like record]';
+export const QUARANTINED_TEXT = '[withheld]';

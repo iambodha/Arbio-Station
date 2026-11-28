@@ -1,6 +1,6 @@
 import { TOOL_CATALOGUE } from '@arbio-station/contracts';
 import type { LlmMessage } from '../llm/index.js';
-import { sanitizeText } from './sanitize.js';
+import { sanitizeDeep, sanitizeText } from './sanitize.js';
 import type { ContextSnapshot } from './snapshot.js';
 
 /**
@@ -43,10 +43,14 @@ const toolList = () =>
     '\n',
   );
 
-/** Compact, deterministic JSON view of the snapshot for the model. */
+/**
+ * Compact, deterministic JSON view of the snapshot for the model. Every string in it gets a
+ * final `sanitizeDeep` pass, whatever the assembler or the caller already did (SEC-005).
+ */
 export const dataBlock = (snapshot: ContextSnapshot, extra: Record<string, unknown> = {}) => {
   const { stats: _stats, id, ...rest } = snapshot;
-  return `<station_data>\n${JSON.stringify({ contextSnapshotId: id, ...rest, ...extra })}\n</station_data>`;
+  const data = sanitizeDeep({ contextSnapshotId: id, ...rest, ...extra });
+  return `<station_data>\n${JSON.stringify(data)}\n</station_data>`;
 };
 
 export interface PromptTurn {

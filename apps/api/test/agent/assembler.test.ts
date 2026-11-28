@@ -149,8 +149,9 @@ describe('assembleContext (A-004)', () => {
       role: 'agent',
       purpose: 'plan',
     });
-    const evil = snap.evidence.find((e) => e.title === 'Record kb-evil');
+    const evil = snap.evidence.find((e) => e.evidenceId === idOf('evd', 'kb-evil'));
     expect(evil?.quarantined).toBe(true);
+    expect(evil?.title).not.toContain('kb-evil');
     expect(JSON.stringify(snap)).not.toContain('payments.refund');
     expect(snap.stats.quarantined).toBe(1);
   });

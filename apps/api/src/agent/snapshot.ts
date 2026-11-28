@@ -210,14 +210,19 @@ export const ContextSnapshotSchema = z.object({
 });
 export type ContextSnapshot = z.infer<typeof ContextSnapshotSchema>;
 
-/** Every id a claim may cite: evidence ids, history source ids and turn ids. */
-export const citableIds = (s: ContextSnapshot): ReadonlySet<string> =>
-  new Set<string>([
-    ...s.evidence.map((e) => e.evidenceId),
-    ...s.evidence.map((e) => e.sourceId),
-    ...s.history.map((h) => h.sourceId),
+/**
+ * Every id a claim may cite: evidence ids, history source ids and turn ids. Quarantined records
+ * are not citable: their text was withheld, so nothing the model says can rest on them.
+ */
+export const citableIds = (s: ContextSnapshot): ReadonlySet<string> => {
+  const evidence = s.evidence.filter((e) => !e.quarantined);
+  return new Set<string>([
+    ...evidence.map((e) => e.evidenceId),
+    ...evidence.map((e) => e.sourceId),
+    ...s.history.filter((h) => !h.quarantined).map((h) => h.sourceId),
     ...s.turns.map((t) => t.turnId),
   ]);
+};
 
 export const evidenceIdsOf = (s: ContextSnapshot): ReadonlySet<string> =>
   new Set(s.evidence.map((e) => e.evidenceId));

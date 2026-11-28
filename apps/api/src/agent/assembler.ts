@@ -19,7 +19,13 @@ import type {
   StayRecord,
   StructuredFact,
 } from './ports.js';
-import { looksLikeInjection, QUARANTINED_EXCERPT, sanitizeText } from './sanitize.js';
+import {
+  looksLikeInjection,
+  QUARANTINED_EXCERPT,
+  QUARANTINED_TEXT,
+  QUARANTINED_TITLE,
+  sanitizeText,
+} from './sanitize.js';
 import {
   type ContextSnapshot,
   ContextSnapshotSchema,
@@ -134,10 +140,19 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
       let redactions = 0;
       let quarantined = 0;
       let droppedByVisibility = 0;
+      /** THE model-context boundary: every free-text string in the snapshot goes through here. */
       const clean = (s: string, max: number) => {
         const r = sanitizeText(s);
         if (r.redacted) redactions++;
         return clip(r.text, max);
+      };
+      const cleanN = (s: string | null | undefined, max: number) =>
+        s === null || s === undefined ? null : clean(s, max);
+      /** Instruction-like text in ANY model-bound field quarantines the whole record. */
+      const injected = (...texts: readonly (string | null | undefined)[]) => {
+        const bad = texts.some((t) => typeof t === 'string' && looksLikeInjection(t));
+        if (bad) quarantined++;
+        return bad;
       };
 
       const subject = req.subject;
@@ -208,8 +223,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
           continue;
         }
         if (evidence.length >= limits.evidence) break;
-        const bad = looksLikeInjection(item.excerpt) || looksLikeInjection(item.title);
-        if (bad) quarantined++;
+        const bad = injected(item.title, item.excerpt, item.relevanceReason);
         evidence.push(toSnapshotEvidence(item, bad, clean));
       }
 
@@ -228,21 +242,26 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
           () => deps.history.searchResolutions(ctx, historyQuery),
         );
         for (const h of resolutions.slice(0, limits.resolutions)) {
-          const bad = looksLikeInjection(h.summary);
-          if (bad) quarantined++;
+          const bad = injected(
+            h.summary,
+            h.signature.objectLabel,
+            h.signature.symptom,
+            h.relevanceReason,
+            ...h.attemptedActions,
+          );
           history.push({
             kind: 'resolution',
             sourceId: h.sourceId,
-            resolutionId: h.resolutionId,
+            resolutionId: cleanN(h.resolutionId, 100),
             category: h.signature.category,
-            objectLabel: h.signature.objectLabel,
-            symptom: clean(h.signature.symptom, 200),
+            objectLabel: bad ? null : cleanN(h.signature.objectLabel, 200),
+            symptom: bad ? null : clean(h.signature.symptom, 200),
             summary: bad ? QUARANTINED_EXCERPT : clean(h.summary, 2000),
             attemptedActions: bad ? [] : h.attemptedActions.map((a) => clean(a, 200)),
             outcome: h.outcome,
             verified: h.verified,
             occurredAt: h.occurredAt,
-            relevanceReason: clean(h.relevanceReason, 500),
+            relevanceReason: bad ? QUARANTINED_TEXT : clean(h.relevanceReason, 500),
             quarantined: bad,
           });
         }
@@ -253,8 +272,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
             deps.history.searchConversations(ctx, { ...historyQuery, limit: limits.conversations }),
         );
         for (const h of conversations.slice(0, limits.conversations)) {
-          const bad = looksLikeInjection(h.excerpt) || looksLikeInjection(h.summary);
-          if (bad) quarantined++;
+          const bad = injected(h.excerpt, h.summary, h.relevanceReason);
           history.push({
             kind: 'conversation',
             sourceId: h.sourceId,
@@ -267,7 +285,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
             outcome: null,
             verified: null,
             occurredAt: h.startedAt,
-            relevanceReason: clean(h.relevanceReason, 500),
+            relevanceReason: bad ? QUARANTINED_TEXT : clean(h.relevanceReason, 500),
             quarantined: bad,
           });
         }
@@ -307,7 +325,14 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
               },
             ]
           : []),
-        ...portFacts.map((f) => ({ ...f, value: clean(f.value, 200) })),
+        ...portFacts.map((f) => {
+          const bad = injected(f.key, f.value);
+          return {
+            ...f,
+            key: bad ? QUARANTINED_TEXT : clean(f.key, 64),
+            value: bad ? QUARANTINED_TEXT : clean(f.value, 200),
+          };
+        }),
       ];
 
       const content = {
@@ -337,9 +362,9 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
           title: clean(p.title, 200),
           status: p.status,
           category: p.fingerprint.category,
-          objectLabel: p.fingerprint.object.label,
+          objectLabel: cleanN(p.fingerprint.object.label, 200),
           symptom: clean(p.fingerprint.symptom, 200),
-          room: p.fingerprint.location.room,
+          room: cleanN(p.fingerprint.location.room, 100),
           summary: clean(p.facts.summary, 2000),
           symptoms: p.facts.symptoms.map((s) => clean(s, 200)),
           selfHelpTried: p.facts.selfHelpTried.map((s) => clean(s, 200)),
@@ -367,7 +392,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
               id: record.incident.id,
               title: clean(record.incident.title, 200),
               status: record.incident.status,
-              system: record.incident.scope.system,
+              system: cleanN(record.incident.scope.system, 32),
               rootCause:
                 role === 'guest' || record.incident.rootCause === null
                   ? null
@@ -392,7 +417,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
                   ? `${reservation.checkOut.date} ${reservation.checkOut.time}`
                   : null,
                 timeZone: reservation?.timeZone ?? stay.unit?.timeZone ?? null,
-                channel: reservation?.channel ?? null,
+                channel: cleanN(reservation?.channel, 64),
                 party: reservation?.party ?? null,
                 language: reservation?.language ?? null,
                 unitName: stay.unit ? clean(stay.unit.name, 200) : null,
@@ -438,11 +463,11 @@ const toSnapshotEvidence = (
   sourceId: item.sourceId,
   sourceType: item.sourceType,
   kind: item.kind,
-  title: clean(item.title, 300),
+  title: quarantined ? QUARANTINED_TITLE : clean(item.title, 300),
   excerpt: quarantined ? QUARANTINED_EXCERPT : clean(item.excerpt, 2000),
   visibility: item.visibility,
   sourceTimestamp: item.sourceTimestamp,
-  relevanceReason: clean(item.relevanceReason, 500),
+  relevanceReason: quarantined ? QUARANTINED_TEXT : clean(item.relevanceReason, 500),
   rank: item.rank,
   verifiedOutcome: item.verifiedOutcome,
   quarantined,
