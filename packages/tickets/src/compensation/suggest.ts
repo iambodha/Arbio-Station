@@ -28,3 +28,32 @@ export const suggestCompensation = (
     )}% (${impact.severity})`,
   };
 };
+
+export interface CompensationDetail extends CompensationSuggestion {
+  readonly nights: number;
+  readonly nightlyRate: number;
+  readonly severity: 'minor' | 'major' | 'severe';
+  readonly share: number;
+}
+
+/**
+ * suggestCompensation plus the inputs it used, so a proposal can carry them as action params
+ * (nights, nightlyRate, severity) and a human edit of the amount can be read as a new share.
+ * Same rule: reviewThreat and demandedCompensation are never read.
+ */
+export const compensationSuggestion = (
+  facts: Pick<GuestFacts, 'impact'> | null,
+  reservation: Pick<ReservationRecord, 'pricing'>,
+  config: CoreConfig,
+): CompensationDetail | null => {
+  const base = suggestCompensation(facts, reservation, config);
+  const impact = facts?.impact;
+  if (!base || !impact) return null;
+  return {
+    ...base,
+    nights: impact.nightsAffected,
+    nightlyRate: reservation.pricing.nightlyRate,
+    severity: impact.severity,
+    share: config.compensationShare[impact.severity],
+  };
+};
