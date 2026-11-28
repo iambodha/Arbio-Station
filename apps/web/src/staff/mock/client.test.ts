@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import type { CaseWorkspace, CopilotStreamEvent, Problem, WorkspaceEvent } from '../types';
+import { ROWS, FIXTURE_NOW, SOURCES, WORKSPACES } from './fixtures';
+import { createMockClient } from './client';
+
+const mk = () => createMockClient({ latencyMs: 0, now: () => FIXTURE_NOW });
+const openCard = (w: CaseWorkspace) => w.approvals.find(a => a.status === 'open')!;
+const LOCK = 'cas-lock-battery';
+
+describe('mock client', () => {
+  it('rejects unknown cases with 404', async () => {
+    await expect(mk().getWorkspace('does-not-exist')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('approve updates the card and emits case.updated before resolving', async () => {
+    const c = mk();
+    const events: WorkspaceEvent[] = [];
+    c.subscribe(e => events.push(e));
+    const card = openCard(await c.getWorkspace(LOCK));
+    let resolved = false;
+    const p = c.decide(card.id, 'approve', {}, 'k1').then(() => { resolved = true; });
+    const seenBeforeResolve = new Promise<boolean>(r => c.subscribe(e => { if (e.type === 'case.updated') r(!resolved); }));
+    await p;
+    expect(await seenBeforeResolve).toBe(true);
+    expect(events.some(e => e.type === 'case.updated' && e.caseId === LOCK)).toBe(true);
+    const after = (await c.getWorkspace(LOCK)).approvals.find(a => a.id === card.id)!;
+    expect(after.status).toBe('approved');
+    expect(after.lifecycle).toBe('executing');
+    expect(after.outcome).toMatch(/^Authorized by YS · simulated receipt WO-\d+$/);
+  });
+
+  it('same idempotency key twice creates one approval event', async () => {
+    const c = mk();
+    const w0 = await c.getWorkspace(LOCK);
+    const n = (w: CaseWorkspace) => w.timeline.filter(e => e.kind === 'approval').length;
+    const id = openCard(w0).id;
+    await c.decide(id, 'approve', {}, 'dup');
+    await c.decide(id, 'approve', {}, 'dup');
+    expect(n(await c.getWorkspace(LOCK)) - n(w0)).toBe(1);
+  });
+
+  it('failNext rejects with 503 and leaves the card open; retry with same key works', async () => {
+    const c = mk();
+    const id = openCard(await c.getWorkspace(LOCK)).id;
+    c.failNext();
+    await expect(c.decide(id, 'approve', {}, 'f1')).rejects.toMatchObject({ status: 503 } satisfies Partial<Problem>);
+    expect((await c.getWorkspace(LOCK)).approvals.find(a => a.id === id)!.status).toBe('open');
+    await c.decide(id, 'approve', {}, 'f1');
+    expect((await c.getWorkspace(LOCK)).approvals.find(a => a.id === id)!.status).toBe('approved');
+  });
+
+  it('modify merges values into editable fields', async () => {
+    const c = mk();
+    const card = openCard(await c.getWorkspace(LOCK));
+    const key = card.editableFields[0]!.key;
+    await c.decide(card.id, 'modify', { values: { [key]: 'HausFix Berlin (€70, 2 h)' }, note: 'cheaper' }, 'm1');
+    const after = (await c.getWorkspace(LOCK)).approvals.find(a => a.id === card.id)!;
+    expect(after.editableFields.find(f => f.key === key)!.value).toBe('HausFix Berlin (€70, 2 h)');
+    expect(after.status).toBe('approved');
+  });
+
+  it('reject re-plans', async () => {
+    const c = mk();
+    const id = openCard(await c.getWorkspace(LOCK)).id;
+    await c.decide(id, 'reject', {}, 'r1');
+    const w = await c.getWorkspace(LOCK);
+    expect(w.approvals.find(a => a.id === id)!.status).toBe('rejected');
+    expect(w.row.aiState).toBe('investigating');
+  });
+
+  it('takeOver pauses, supersedes cards and offers handBack; handBack reverses', async () => {
+    const c = mk();
+    await c.command(LOCK, 'takeOver', 't1');
+    const w = await c.getWorkspace(LOCK);
+    expect(w.row.aiState).toBe('paused');
+    expect(w.approvals.every(a => a.status !== 'open')).toBe(true);
+    expect(w.approvals.some(a => a.status === 'superseded')).toBe(true);
+    expect(w.allowedCommands).toContain('handBack');
+    expect(w.allowedCommands).not.toContain('takeOver');
+    await c.command(LOCK, 'handBack', 't2');
+    expect((await c.getWorkspace(LOCK)).row.aiState).toBe('investigating');
+  });
+
+  it('claim/release/escalate update the row', async () => {
+    const c = mk();
+    await c.command(LOCK, 'claim', 'c1');
+    expect((await c.getWorkspace(LOCK)).row.assignee?.id).toBe('stf-ys');
+    await c.command(LOCK, 'release', 'c2');
+    expect((await c.getWorkspace(LOCK)).row.assignee).toBeNull();
+    await c.command('cas-cleaning-conflict', 'escalate', 'c3');
+    expect((await c.getWorkspace('cas-cleaning-conflict')).row.priority).toBe('P1');
+  });
+
+  it('listCases applies the query and reports view counts', async () => {
+    const page = await mk().listCases({ view: 'needs_me', search: '', sort: 'priority', dir: 'asc', cursor: null, filters: { property: [], priority: [], aiState: [], assignee: [] } });
+    expect(page.data.length).toBeGreaterThanOrEqual(7);
+    expect(page.meta.viewCounts.needs_me).toBe(page.data.length);
+    expect(page.meta.viewCounts.sla_risk).toBeGreaterThanOrEqual(3);
+  });
+
+  it('askCopilot streams steps, a draft, then done and stores the messages', async () => {
+    const c = mk();
+    const before = (await c.getWorkspace(LOCK)).copilot.length;
+    const events: CopilotStreamEvent[] = [];
+    for await (const e of c.askCopilot(LOCK, { command: 'draft_guest_reply' })) events.push(e);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(events.filter(e => e.type === 'draft')).toHaveLength(1);
+    expect(events.some(e => e.type === 'step')).toBe(true);
+    expect((await c.getWorkspace(LOCK)).copilot.length).toBe(before + 2);
+  });
+
+  it('every evidence source has a source record', () => {
+    for (const w of Object.values(WORKSPACES)) for (const e of w.evidence) expect(SOURCES[e.sourceId], e.sourceId).toBeDefined();
+  });
+});
+
+describe('fixtures', () => {
+  it('contain no door/access codes', () => {
+    expect(JSON.stringify([ROWS, WORKSPACES, SOURCES])).not.toMatch(/\b(code|pin)\b[^.]{0,20}\d{4,}/i);
+  });
+  it('have 40 rows and 3 full workspaces sharing row identity', () => {
+    expect(ROWS).toHaveLength(40);
+    expect(Object.keys(WORKSPACES).sort()).toEqual(['cas-cleaning-conflict', 'cas-heating', 'cas-lock-battery']);
+    for (const w of Object.values(WORKSPACES)) expect(ROWS).toContain(w.row);
+  });
+});
