@@ -7,6 +7,7 @@ import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
 import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLead, staff } from './api';
 import { MOCK_MODE, getClient } from './client';
+import type { LiveState } from './types';
 
 type Session = { name: string; initials: string; lead: boolean; demoMode: boolean };
 const SessionCtx = createContext<Session | null>(null);
@@ -89,20 +90,33 @@ function Totp({ onDone, onBack }: { onDone(): void; onBack(): void }) {
 
 const NAV_CLS = ({ isActive }: { isActive: boolean }) => `ark-focusable rounded-sm px-2 py-1 hover:text-[var(--ark-text-default)] ${isActive ? 'font-medium text-[var(--ark-text-default)]' : 'text-[var(--ark-text-subtle)]'}`;
 
+const LIVE_TEXT: Record<LiveState, string> = { live: 'Live', reconnecting: 'Reconnecting…', stale: 'Stale' };
+const LIVE_DOT: Record<LiveState, string> = { live: 'bg-[#3fa66b]', reconnecting: 'bg-[var(--ark-amber)]', stale: 'bg-[var(--ark-red)]' };
+function LiveIndicator() {
+  const [live, setLive] = useState<LiveState | null>(null);
+  useEffect(() => getClient().subscribe(() => {}, setLive), []);
+  if (!live) return null;
+  return (
+    <span role="status" className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ark-text-subtle)]">
+      <i aria-hidden className={`inline-block h-[7px] w-[7px] rounded-full ${LIVE_DOT[live]} ${live === 'live' ? 'motion-safe:animate-pulse' : ''}`} />{LIVE_TEXT[live]}
+    </span>
+  );
+}
+
 function Frame({ onSignOut }: { onSignOut(): void }) {
   const { name, initials, lead, demoMode } = useSession();
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--ark-background-default)] text-[var(--ark-text-default)]">
+    <div className="flex min-h-dvh flex-col bg-[var(--ark-background)] text-[var(--ark-text-default)]">
       <header className="ark-t-display-14 flex h-12 shrink-0 items-center gap-4 border-b border-[var(--ark-divider-medium)] px-4">
-        <Link to="/staff" className="ark-focusable rounded-sm font-medium tracking-[-0.01em]">arbio <b className="ml-1.5 rounded bg-[var(--ark-brand)] px-1.5 py-px font-medium text-[#121212]">station</b></Link>
+        <Link to="/staff" className="ark-focusable rounded-sm font-medium tracking-[-0.01em]">arbio <b className="ml-1.5 rounded bg-[var(--ark-brand)] px-1.5 py-px font-medium text-[var(--ark-dark-100)]">station</b></Link>
         <nav aria-label="Staff"><NavLink end to="/staff" className={NAV_CLS}>Operations</NavLink></nav>
-        {MOCK_MODE && <span className="ark-t-mono-11uc rounded border border-transparent bg-[var(--ark-amber)] px-1.5 py-0.5 text-[#121212]">Mock data</span>}
+        {MOCK_MODE && <span className="ark-t-mono-11uc rounded border border-transparent bg-[var(--ark-amber)] px-1.5 py-0.5 text-[var(--ark-dark-100)]">Mock data</span>}
         <span className="flex-1" />
-        <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ark-text-subtle)]"><i aria-hidden className="inline-block h-[7px] w-[7px] rounded-full bg-[#3fa66b]" />Live</span>
+        <LiveIndicator />
         {!MOCK_MODE && (
           <details className="relative">
             <summary className="ark-focusable cursor-pointer list-none rounded-sm px-2 text-[var(--ark-text-subtle)]" aria-label="More tools">⋯</summary>
-            <div className="absolute right-0 top-8 z-10 w-[min(560px,90vw)] rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background-default)] p-4 shadow-lg">
+            <div className="absolute right-0 top-8 z-10 w-[min(560px,90vw)] rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] p-4 shadow-lg">
               {demoMode && lead && <DemoBar />}
               <GuestLinkTool />
             </div>

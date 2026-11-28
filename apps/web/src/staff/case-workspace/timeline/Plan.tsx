@@ -9,7 +9,7 @@ export function Plan({ steps }: { steps: PlanStep[] }) {
         {steps.map(s => (
           <li key={s.id} aria-current={s.status === 'current' ? 'step' : undefined} className={`flex items-center gap-2.5 py-[5px] ${s.status === 'current' ? 'font-medium' : ''}`}>
             <span aria-hidden className={`grid h-4 w-4 flex-none place-items-center rounded-full border-[1.5px] text-[10px] ${
-              s.status === 'done' ? 'border-transparent bg-[var(--ark-text-default)] text-[var(--ark-background-default)]'
+              s.status === 'done' ? 'border-transparent bg-[var(--ark-text-default)] text-[var(--ark-background)]'
               : s.status === 'current' ? 'border-[var(--ark-red)]' : 'border-[var(--ark-divider-strong)]'}`}>{s.status === 'done' ? '✓' : ''}</span>
             <span className="sr-only">{s.status}: </span>{s.label}
             <span className="ml-auto text-xs text-[var(--ark-text-subtle)]">{s.note ?? (s.at && <span className="font-mono">{hhmm(s.at)}</span>)}</span>

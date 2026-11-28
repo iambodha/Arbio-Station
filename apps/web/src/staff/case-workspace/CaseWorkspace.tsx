@@ -40,7 +40,7 @@ export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, s
   // Below 1100px only the active panel shows; at >= 1100px all three sit in the grid.
   const panel = (t: Tab, flex = false) => (tab === t ? (flex ? 'flex' : 'block') : 'hidden') + (flex ? ' min-[1100px]:flex' : ' min-[1100px]:block');
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--ark-background-default)] text-[var(--ark-text-default)]">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--ark-background)] text-[var(--ark-text-default)]">
       <WorkspaceHeader ws={ws} pending={pending} onCommand={onCommand} />
       <div role="tablist" aria-label="Panels" className="flex border-b border-[var(--ark-divider-medium)] min-[1100px]:hidden">
         {tabs.map(([id, label]) => (

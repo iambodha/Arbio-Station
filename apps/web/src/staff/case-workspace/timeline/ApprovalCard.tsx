@@ -11,7 +11,7 @@ export interface CardProps {
 }
 const LABEL: Record<Decision, string> = { approve: 'Approve', modify: 'Send changes', reject: 'Reject' };
 const btn = 'h-[30px] cursor-pointer rounded-lg border border-[var(--ark-divider-strong)] px-3 text-[13px] disabled:cursor-progress disabled:opacity-60';
-const field = 'h-[30px] rounded-md border border-[var(--ark-divider-strong)] bg-[var(--ark-background-default)] px-2 text-[13px] text-[var(--ark-text-default)]';
+const field = 'h-[30px] rounded-md border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-2 text-[13px] text-[var(--ark-text-default)]';
 
 function Field({ f, value, onChange }: { f: EditableField; value: string; onChange(v: string): void }) {
   const common = { 'aria-label': f.label, value, onChange: (e: { target: { value: string } }) => onChange(e.target.value), className: field };
@@ -86,7 +86,7 @@ export function ApprovalCard({ card, known, pending, error, canTakeOver, onDecid
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ark-divider-medium)] px-3.5 py-2.5">
-        {can('approve') && <button type="button" disabled={pending} onClick={() => onDecide('approve')} className={`${btn} border-transparent bg-[var(--ark-text-default)] text-[var(--ark-background-default)]`}>Approve</button>}
+        {can('approve') && <button type="button" disabled={pending} onClick={() => onDecide('approve')} className={`${btn} border-transparent bg-[var(--ark-text-default)] text-[var(--ark-background)]`}>Approve</button>}
         {can('modify') && (editing
           ? <><button type="button" disabled={pending} onClick={() => onDecide('modify', { values })} className={btn}>{LABEL.modify}</button>
               <button type="button" disabled={pending} onClick={() => setEditing(false)} className={`${btn} border-transparent text-[var(--ark-text-subtle)]`}>Cancel</button></>

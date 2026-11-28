@@ -4,7 +4,7 @@ import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
 import { getClient } from '../client';
-import type { CaseQuery, LiveState, OperationsRow, Page, SortKey } from '../types';
+import type { CaseQuery, OperationsRow, Page, SortKey } from '../types';
 import { AiStateChip, ConfidenceBar, PriorityChip, SimBadge, SlaCell } from '../ui/chips';
 import { SheetToolbar, ViewTabs } from './SheetToolbar';
 import { serializeQuery } from './query';
@@ -99,8 +99,6 @@ export async function loadAllPages(list: (q: CaseQuery) => Promise<Page<Operatio
   return { data, meta: first.meta };
 }
 
-const LIVE: Record<LiveState, string> = { live: 'Live', reconnecting: 'Reconnecting…', stale: 'Stale' };
-const LIVE_DOT: Record<LiveState, string> = { live: 'bg-[#3fa66b]', reconnecting: 'bg-[var(--ark-amber)]', stale: 'bg-[var(--ark-red)]' };
 
 export default function OperationsSheet() {
   const [query, setQuery] = useSheetQuery();
@@ -109,7 +107,6 @@ export default function OperationsSheet() {
   const [page, setPage] = useState<Page<OperationsRow> | null>(null);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
-  const [live, setLive] = useState<LiveState>('live');
   const [selectedId, setSelectedId] = useState<string | null>((location.state as { selected?: string } | null)?.selected ?? null);
   const centre = useRef(selectedId !== null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -126,7 +123,7 @@ export default function OperationsSheet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the serialised query
   }, [key, reload]);
 
-  useEffect(() => getClient().subscribe(e => { if (e.type === 'rows.changed') setReload(n => n + 1); }, setLive), []);
+  useEffect(() => getClient().subscribe(e => { if (e.type === 'rows.changed') setReload(n => n + 1); }), []);
 
   const rows = useMemo(() => page?.data ?? [], [page]);
   const now = useMemo(() => new Date(), [page]);
@@ -162,10 +159,6 @@ export default function OperationsSheet() {
     <section aria-label="Operations sheet" className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-end justify-between">
         <ViewTabs view={query.view} counts={page?.meta.viewCounts} onChange={view => setQuery({ view })} />
-        <span className={`inline-flex items-center gap-1.5 px-4 pb-2 text-xs ${muted}`} role="status">
-          <i aria-hidden className={`inline-block h-[7px] w-[7px] rounded-full ${LIVE_DOT[live]} ${live === 'live' ? 'motion-safe:animate-pulse' : ''}`} />
-          {LIVE[live]}
-        </span>
       </div>
       <SheetToolbar query={query} rows={rows} onChange={setQuery} searchRef={searchRef} />
       <div className="min-h-0 flex-1 overflow-auto">
