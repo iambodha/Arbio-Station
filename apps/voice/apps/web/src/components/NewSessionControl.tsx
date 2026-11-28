@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Role } from '@arbio-station/contracts';
+import type { Role } from '@arbio-station/voice-contracts';
 import { createSession } from '../lib/api';
 import { buildSessionPath, rememberToken, type AccessReady } from '../lib/auth';
 import { SessionCreationForm, type SessionCreationInput } from './SessionCreationForm';

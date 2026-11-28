@@ -1,4 +1,4 @@
-import type { Ticket } from '@arbio-station/contracts';
+import type { Ticket } from '@arbio-station/voice-contracts';
 
 export type GuestStage = 'reported' | 'understood' | 'in_progress' | 'scheduled' | 'on_the_way' | 'fixed_pending_confirmation' | 'resolved' | 'waiting_on_you';
 export const STAGE_ORDER: Exclude<GuestStage, 'waiting_on_you'>[] = ['reported', 'understood', 'in_progress', 'scheduled', 'on_the_way', 'fixed_pending_confirmation', 'resolved'];

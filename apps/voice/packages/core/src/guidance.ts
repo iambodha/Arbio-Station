@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Guidance, ScreenCard, SourceReference, SupervisorResult } from '@arbio-station/contracts';
+import type { Guidance, ScreenCard, SourceReference, SupervisorResult } from '@arbio-station/voice-contracts';
 import { randomId } from './capabilities';
 import { LIMITS } from './limits';
 import type { SessionRecord } from './records';

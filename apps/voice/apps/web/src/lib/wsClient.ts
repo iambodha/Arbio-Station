@@ -1,7 +1,7 @@
-import type { ClientCommand } from '@arbio-station/contracts';
+import type { ClientCommand } from '@arbio-station/voice-contracts';
 import { decodeServerEventFrame, encodeClientCommand } from './protocol';
 import type { ConnectionState } from './sessionReducer';
-import type { ServerEvent } from '@arbio-station/contracts';
+import type { ServerEvent } from '@arbio-station/voice-contracts';
 
 export interface SocketClientCallbacks {
   onEvent: (event: ServerEvent) => void;

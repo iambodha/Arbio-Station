@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileCheck, FileUp, RefreshCw } from 'lucide-react';
-import type { DocumentDisclosure, KnowledgeDocument } from '@arbio-station/contracts';
+import type { DocumentDisclosure, KnowledgeDocument } from '@arbio-station/voice-contracts';
 import { approveDocument, fetchDocuments, uploadDocument } from '../lib/api';
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;

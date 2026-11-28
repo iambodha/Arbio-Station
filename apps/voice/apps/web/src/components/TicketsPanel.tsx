@@ -25,7 +25,7 @@ import type {
   SubTicketStatus,
   TriageProvenance,
   UrgencyLevel
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   approveKbDraft,
   approveTicketAction,

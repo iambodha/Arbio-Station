@@ -12,7 +12,7 @@ import type {
   SessionSnapshot,
   SourceReference,
   TranscriptItem,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   AudioStreamTracker,
   BoundedQueue,

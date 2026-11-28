@@ -1,4 +1,4 @@
-import type { CoverageGap, Guidance, ProviderHealth, Role, ScreenCard, TranscriptItem } from '@arbio-station/contracts';
+import type { CoverageGap, Guidance, ProviderHealth, Role, ScreenCard, TranscriptItem } from '@arbio-station/voice-contracts';
 import type { ProviderPort } from './ports';
 import type { SessionEvent, SessionRecord } from './records';
 import { toPublicItem, transcriptVisibleTo } from './views';

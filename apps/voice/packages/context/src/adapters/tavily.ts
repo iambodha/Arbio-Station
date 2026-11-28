@@ -1,5 +1,5 @@
 import { tavily, TavilyRequestError } from '@tavily/core';
-import type { SourceReference } from '@arbio-station/contracts';
+import type { SourceReference } from '@arbio-station/voice-contracts';
 import { z } from 'zod';
 import { ContextRepositoryError } from '../errors.js';
 import { boundedExcerpt, sha256Hex } from '../text-utils.js';

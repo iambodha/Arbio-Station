@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ProviderConfig } from '@arbio-station/contracts';
+import type { ProviderConfig } from '@arbio-station/voice-contracts';
 import type { ProviderPort } from '@arbio-station/core';
 
 export interface ServerConfig {

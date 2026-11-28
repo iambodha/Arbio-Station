@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { SessionSnapshot } from '@arbio-station/contracts';
+import type { SessionSnapshot } from '@arbio-station/voice-contracts';
 import { OperatorDiagnostics } from './OperatorDiagnostics';
 
 const snapshot: SessionSnapshot = {

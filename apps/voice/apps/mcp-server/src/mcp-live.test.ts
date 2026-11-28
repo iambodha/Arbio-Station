@@ -18,7 +18,7 @@ import {
   type KbUpdateDraft,
   type ParentTicket,
   type ProactiveSignal
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   createArbioMcpServer,
   type ArbioMcpHandlers,

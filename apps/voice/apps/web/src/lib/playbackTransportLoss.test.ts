@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type { SessionSnapshot, TranscriptItem } from '@arbio-station/voice-contracts';
 import { PlaybackController } from '../media/playback';
 import { markPlaybackTransportLoss } from './playbackTransportLoss';
 

@@ -1,6 +1,6 @@
 // TODO(connect): Myron
-import { ticketSchema } from '@arbio-station/contracts';
-import type { CaseCategory, Team, Ticket } from '@arbio-station/contracts';
+import { ticketSchema } from '@arbio-station/voice-contracts';
+import type { CaseCategory, Team, Ticket } from '@arbio-station/voice-contracts';
 import { now } from '../../domain/clock';
 import { findReservation } from '../../domain/data';
 import { resolveUnit } from '../../domain/resolveUnit';

@@ -28,7 +28,7 @@ import {
   type SessionCreated,
   type SessionSnapshot,
   type SubTicket
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 
 export type CaseFact = z.infer<typeof caseFactSchema>;
 export type CasePhoto = z.infer<typeof casePhotoSchema>;

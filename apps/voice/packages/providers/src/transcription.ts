@@ -5,7 +5,7 @@ import type {
   ProviderConfig,
   ProviderHealth,
   TranscriptionConnection,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   AudioStreamTracker,
   BoundedQueue,

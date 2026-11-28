@@ -1,4 +1,4 @@
-import type { SessionSnapshot, SourceReference, TranscriptItem } from '@arbio-station/contracts';
+import type { SessionSnapshot, SourceReference, TranscriptItem } from '@arbio-station/voice-contracts';
 import { describe, expect, it } from 'vitest';
 import { buildLocalGuidance } from './index.js';
 

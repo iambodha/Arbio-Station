@@ -1,5 +1,5 @@
 import { RefreshCw, Shield } from 'lucide-react';
-import type { Guidance, SessionSnapshot } from '@arbio-station/contracts';
+import type { Guidance, SessionSnapshot } from '@arbio-station/voice-contracts';
 import { guidanceStalenessReason } from '../lib/sessionReducer';
 
 export function GuidancePanel({

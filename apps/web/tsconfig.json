@@ -7,7 +7,8 @@
     "types": ["node", "vite/client"],
     "customConditions": ["source"],
     "paths": {
-      "@arbio-station/contracts": ["../voice/packages/contracts/src/index.ts"]
+      "@arbio-station/contracts": ["../../packages/contracts/src/index.ts"],
+      "@arbio-station/voice-contracts": ["../voice/packages/contracts/src/index.ts"]
     }
   },
   "include": ["src", "scripts", "vite.config.ts", "vitest.config.ts"]

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { languageSchema, modeSchema, roleSchema } from '@arbio-station/contracts';
-import type { CoverageGap, Guidance, Participant, ScreenCard, TranscriptItem } from '@arbio-station/contracts';
+import { languageSchema, modeSchema, roleSchema } from '@arbio-station/voice-contracts';
+import type { CoverageGap, Guidance, Participant, ScreenCard, TranscriptItem } from '@arbio-station/voice-contracts';
 
 /** Internal persisted records. Raw capability tokens are never part of these. */
 export interface ParticipantRecord extends Participant { connected: boolean; leftAt?: string; }

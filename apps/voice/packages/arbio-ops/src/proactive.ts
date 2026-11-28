@@ -1,4 +1,4 @@
-import { proactiveSignalSchema, type ProactiveSignal, type UrgencyLevel } from '@arbio-station/contracts';
+import { proactiveSignalSchema, type ProactiveSignal, type UrgencyLevel } from '@arbio-station/voice-contracts';
 import {
   addDaysToDate,
   doesEmailMatchUnit,

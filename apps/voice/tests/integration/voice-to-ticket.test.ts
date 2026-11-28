@@ -23,7 +23,7 @@ import {
   type SessionCreated,
   type VoiceConnection,
   type VoiceToolResult
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT } from '../../packages/core/src/testing/fakes';
 import { connectVoice } from '../../packages/providers/src/voice';

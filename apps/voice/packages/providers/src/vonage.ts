@@ -1,5 +1,5 @@
 import { Vonage } from '@vonage/server-sdk';
-import type { ProviderConfig, Role } from '@arbio-station/contracts';
+import type { ProviderConfig, Role } from '@arbio-station/voice-contracts';
 import {
   ProviderError,
   nonEmpty,

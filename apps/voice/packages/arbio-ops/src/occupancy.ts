@@ -1,4 +1,4 @@
-import { buildingOccupancySchema, type BuildingOccupancy } from '@arbio-station/contracts';
+import { buildingOccupancySchema, type BuildingOccupancy } from '@arbio-station/voice-contracts';
 import {
   addDaysToDate,
   extractBerlinDate,

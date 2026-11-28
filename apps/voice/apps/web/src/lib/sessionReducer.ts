@@ -6,7 +6,7 @@ import type {
   ServerEvent,
   SessionSnapshot,
   TranscriptItem
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import { participantLabel } from './routing';
 
 export type ConnectionState = 'idle' | 'connecting' | 'authenticating' | 'connected' | 'reconnecting' | 'disconnected' | 'closed';
