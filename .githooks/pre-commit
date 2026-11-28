@@ -8,8 +8,8 @@ if [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
   . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" >/dev/null 2>&1
   nvm use --silent >/dev/null 2>&1 || true
 fi
-if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
-  echo "pre-commit: need Node >=22 (found $(node --version)); Node 24 is the CI target." >&2
+if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 7) ? 0 : 1)'; then
+  echo "pre-commit: need Node >=22.7 (found $(node --version)); Node 24 is the CI target." >&2
   exit 1
 fi
 echo "pre-commit: pnpm check (typecheck + biome + tests)"

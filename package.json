@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.30.3",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.7"
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
@@ -20,7 +20,8 @@
     "e2e:local": "pnpm --dir apps/api exec tsx ../../scripts/e2e-local.ts",
     "start": "pnpm --filter @arbio-station/api start",
     "demo:login": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/demo-login.ts",
-    "verify": "pnpm build && pnpm typecheck && pnpm lint && pnpm test",
+    "verify": "pnpm verify:scripts && pnpm build && pnpm typecheck && pnpm lint && pnpm test",
+    "verify:scripts": "node --check scripts/dev.mjs && node --experimental-transform-types --check scripts/check-env.ts && node --experimental-transform-types --check scripts/e2e-local.ts",
     "dev": "node scripts/dev.mjs",
     "check:env": "node --experimental-transform-types scripts/check-env.ts"
   }

@@ -7,20 +7,43 @@ const pnpmCli = process.env.npm_execpath;
 if (!pnpmCli) throw new Error('Start the workspace with pnpm dev.');
 const children = [];
 let stopping = false;
-function stop(code) {
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  const stopped = new Promise(resolve => child.once('exit', resolve));
+  const signal = force => {
+    if (process.platform === 'win32') {
+      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', ...(force ? ['/F'] : [])], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => child.kill(force ? 'SIGKILL' : 'SIGTERM'));
+      killer.on('exit', code => { if (code !== 0) child.kill(force ? 'SIGKILL' : 'SIGTERM'); });
+    } else {
+      try { process.kill(-child.pid, force ? 'SIGKILL' : 'SIGTERM'); } catch { /* Already stopped. */ }
+    }
+  };
+  const waitForExit = async () => {
+    let timer;
+    try {
+      return await Promise.race([
+        stopped.then(() => true),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), 5_000); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  signal(false);
+  if (!await waitForExit()) {
+    signal(true);
+    if (!await waitForExit()) {
+      console.error('Child did not exit after forced shutdown.');
+      process.exitCode = 1;
+    }
+  }
+}
+async function stop(code) {
   if (stopping) return;
   stopping = true;
   process.exitCode = code;
-  for (const child of children) {
-    if (child.exitCode !== null || !child.pid) continue;
-    if (process.platform === 'win32') {
-      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-      killer.on('error', () => child.kill());
-      killer.on('exit', code => { if (code !== 0) child.kill(); });
-    } else {
-      try { process.kill(-child.pid, 'SIGTERM'); } catch { /* Already stopped. */ }
-    }
-  }
+  await Promise.all(children.map(stopChild));
 }
 for (const [name, script] of [['api', 'dev'], ['web', 'dev'], ['voice', 'dev:server']]) {
   const child = spawn(process.execPath, [pnpmCli, '--filter', `@arbio-station/${name}`, script], {

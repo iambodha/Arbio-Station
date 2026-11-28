@@ -1,6 +1,6 @@
 # Local development and verification
 
-Use Node 24 (the version pinned in `.nvmrc`) and pnpm 10.30.3. Node >=22 is also
+Use Node 24 (the version pinned in `.nvmrc`) and pnpm 10.30.3. Node >=22.7 is also
 supported locally; the Windows verification was run with Node 22.23.2.
 
 ```sh
@@ -9,8 +9,9 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-`verify` runs every workspace package's build, typecheck, lint and test scripts in
-dependency order, including the web production build. New workspace packages such
+`verify` first runs `verify:scripts` to syntax-check the dev, environment checker
+and local e2e scripts, then runs every workspace package's build, typecheck, lint
+and test scripts in dependency order, including the web production build. New workspace packages such
 as `@arbio-station/contracts` are included automatically. Each package should
 provide these four scripts. Voice and web currently have placeholder lint scripts;
 their TypeScript checks and tests run, but they do not yet have lint rules.
@@ -32,14 +33,17 @@ pnpm dev
 ```
 
 `check:env` rejects undocumented variable names and runs the selected app's
-configuration validation without logging values. It validates the file alone,
+configuration validation without logging values. Voice validation covers documented
+key names and server/provider configuration; it does not validate the API intake
+integration or MCP role settings. It validates the file alone,
 without inheriting shell credentials. Blank optional entries can differ from
 absent entries: omit optional values when unused. Provider credentials may be
 absent in local voice simulation; this check does not verify provider access or
 implement a production runtime-mode policy.
 
 `dev` starts API, web and voice server together with prefixed output; Ctrl+C stops
-their process trees. API and voice load their own env files. The integrated web UI
+their process trees, forcing termination after a five-second grace period if
+needed. API and voice load their own env files. The integrated web UI
 is on port 5174; the separate voice console remains available via `pnpm --filter
 @arbio-station/voice dev:web` on port 5173.
 
