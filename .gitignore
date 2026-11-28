@@ -13,3 +13,4 @@ dist/
 coverage/
 .pglite/
 *.log
+.claude/worktrees/
