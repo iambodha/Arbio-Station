@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { LanguagePicker } from '../ui/Sidebar';
+import { setThemePref, useThemePref, type ThemePref } from '../ui/theme';
 import { DemoTag } from '../ui/DemoTag';
 import { Divider } from '../ui/Divider';
 import { Button } from '../ui/Button';
@@ -50,10 +51,11 @@ export default function Settings() {
   const [contact, setContact] = useState<{ email: string; phone: string }>(() => {
     try { return { email: '', phone: '', ...JSON.parse(localStorage.getItem(storeKey) ?? '{}') }; } catch { return { email: '', phone: '' }; }
   });
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<'ok' | 'failed' | null>(null);
+  const theme = useThemePref();
 
   const save = () => {
-    try { localStorage.setItem(storeKey, JSON.stringify(contact)); setSaved(true); } catch { setSaved(false); }
+    try { localStorage.setItem(storeKey, JSON.stringify(contact)); setSaved('ok'); } catch { setSaved('failed'); }
   };
 
   return (
@@ -61,6 +63,17 @@ export default function Settings() {
       <h1 className="ark-t-display-40">{t('settings.title')}</h1>
 
       <Group title={t('settings.language')}><LanguagePicker /></Group>
+
+      <Group title={t('shell.theme.label')}>
+        <div role="radiogroup" aria-label={t('shell.theme.label')} className="flex flex-wrap gap-6">
+          {(['light', 'dark', 'system'] as ThemePref[]).map((p) => (
+            <label key={p} className="ark-t-display-16 flex cursor-pointer items-center gap-2">
+              <input type="radio" name="theme" className="ark-focusable accent-[var(--ark-text-default)]" checked={theme === p} onChange={() => setThemePref(p)} />
+              {t(`shell.theme.${p}`)}
+            </label>
+          ))}
+        </div>
+      </Group>
 
       <Group title={t('settings.notifications')}>
         <Row label={t('settings.notif.inapp')}><Switch checked disabled label={t('settings.notif.inapp')} /></Row>
@@ -74,15 +87,16 @@ export default function Settings() {
       <Group title={t('settings.contact')}>
         <label className="flex flex-col gap-1">
           <span className="text-[var(--ark-text-subtle)]">{t('settings.contact.email')}</span>
-          <input type="email" autoComplete="email" value={contact.email} onChange={(e) => { setSaved(false); setContact({ ...contact, email: e.target.value }); }} className={field} />
+          <input type="email" autoComplete="email" value={contact.email} onChange={(e) => { setSaved(null); setContact({ ...contact, email: e.target.value }); }} className={field} />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-[var(--ark-text-subtle)]">{t('settings.contact.phone')}</span>
-          <input type="tel" autoComplete="tel" value={contact.phone} onChange={(e) => { setSaved(false); setContact({ ...contact, phone: e.target.value }); }} className={field} />
+          <input type="tel" autoComplete="tel" value={contact.phone} onChange={(e) => { setSaved(null); setContact({ ...contact, phone: e.target.value }); }} className={field} />
         </label>
         <div className="flex items-center gap-4">
           <Button onClick={save}>{t('settings.contact.save')}</Button>
-          {saved && <span role="status" className="text-[var(--ark-text-subtle)]">{t('settings.contact.saved')}</span>}
+          {saved === 'ok' && <span role="status" className="text-[var(--ark-text-subtle)]">{t('settings.contact.saved')}</span>}
+          {saved === 'failed' && <span role="alert">{t('settings.contact.saveFailed')}</span>}
         </div>
       </Group>
 
