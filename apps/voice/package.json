@@ -7,10 +7,10 @@
   },
   "scripts": {
     "dev": "concurrently -k -n api,web \"pnpm dev:server\" \"pnpm dev:web\"",
-    "dev:server": "node --watch --import tsx --env-file-if-exists=.env.local apps/server/src/index.ts",
+    "dev:server": "node --watch --conditions=source --import tsx --env-file-if-exists=.env.local apps/server/src/index.ts",
     "dev:web": "vite --config apps/web/vite.config.ts",
-    "dev:mcp": "node --import tsx --env-file-if-exists=.env.local apps/mcp-server/src/cli.ts",
-    "start:mcp": "node --import tsx --env-file-if-exists=.env.local apps/mcp-server/src/cli.ts",
+    "dev:mcp": "node --conditions=source --import tsx --env-file-if-exists=.env.local apps/mcp-server/src/cli.ts",
+    "start:mcp": "node --conditions=source --import tsx --env-file-if-exists=.env.local apps/mcp-server/src/cli.ts",
     "preview:build": "pnpm typecheck && vite build --config apps/web/vite.config.ts --outDir ../../.data/preview/web && esbuild apps/server/src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=.data/preview/server.mjs",
     "preview:server": "DATA_DIR=.data/preview/runtime node --env-file-if-exists=.env.local .data/preview/server.mjs",
     "preview:web": "vite preview --config apps/web/vite.config.ts --host 127.0.0.1 --port 5173 --outDir ../../.data/preview/web",
@@ -22,12 +22,13 @@
     "build": "pnpm typecheck && vite build --config apps/web/vite.config.ts && esbuild apps/server/src/index.ts --bundle --platform=node --format=esm --packages=external --outdir=dist/server",
     "start": "node --env-file-if-exists=.env.local dist/server/index.js",
     "access:check": "node --env-file-if-exists=.env.local scripts/check-access.ts",
-    "test:providers:live": "node --import tsx --env-file-if-exists=.env.local scripts/provider-smoke.ts",
-    "test:vonage:live": "node --import tsx --env-file-if-exists=.env.local scripts/vonage-smoke.ts",
+    "test:providers:live": "node --conditions=source --import tsx --env-file-if-exists=.env.local scripts/provider-smoke.ts",
+    "test:vonage:live": "node --conditions=source --import tsx --env-file-if-exists=.env.local scripts/vonage-smoke.ts",
     "lint": "echo \"voice: no linter configured\"",
     "check": "pnpm typecheck && pnpm test"
   },
   "dependencies": {
+    "@arbio-station/api-client": "workspace:*",
     "@google/genai": "^3.6.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentok/client": "^2.36.0",
@@ -43,6 +44,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@arbio-station/tickets": "workspace:*",
     "@playwright/test": "^1.65.1",
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",

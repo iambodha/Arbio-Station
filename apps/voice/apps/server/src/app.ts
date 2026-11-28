@@ -357,7 +357,12 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   app.post('/api/sessions', rateLimit(creation, 'create'), async (req, res) => {
     // Session creation is the only unauthenticated mutation: require an exact browser origin.
     if (req.headers.origin !== undefined && !originAllowed(req, policy, true)) { res.status(403).json({ error: 'origin_not_allowed' }); return; }
-    const parsed = createSessionSchema.safeParse(req.body ?? {});
+    // `guestToken` (from the guest app, INTEGRATION.md §4.1) is taken out before the strict schema;
+    // it is verified against the Arbio API and kept in memory for this session only.
+    const { guestToken: rawGuestToken, ...sessionBody } = (req.body ?? {}) as Record<string, unknown>;
+    const guestToken = typeof rawGuestToken === 'string' && rawGuestToken.length >= 16 && rawGuestToken.length <= 4096 ? rawGuestToken : undefined;
+    if (rawGuestToken !== undefined && !guestToken) { res.status(400).json({ error: 'invalid_request' }); return; }
+    const parsed = createSessionSchema.safeParse(sessionBody);
     if (!parsed.success) { res.status(400).json({ error: 'invalid_request' }); return; }
     if (parsed.data.reservationId !== undefined) {
       const stay = v2t.arbioOps.getStayStatus({ reservationId: parsed.data.reservationId }, 'staff');
@@ -368,6 +373,21 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
           return;
         }
       }
+    }
+    if (guestToken) {
+      const bridge = v2t.arbioBridge;
+      if (!bridge) { res.status(503).json({ error: 'arbio_api_not_configured' }); return; }
+      const created = await controller.createSession(parsed.data);
+      const linked = await bridge.attachGuestToken(created.session.id, guestToken);
+      if (!linked) { await controller.end(created.session.id, 'system', 'invalid_guest_token').catch(() => undefined); res.status(401).json({ error: 'invalid_guest_token' }); return; }
+      // Guest/operator split: the guest app gets only its own token and link, never human/operator ones.
+      res.status(201).json({
+        session: created.session,
+        tokens: { guest: created.tokens.guest },
+        links: { guest: created.links.guest },
+        verification: 'verified'
+      });
+      return;
     }
     const created = await controller.createSession(parsed.data);
     res.status(201).json(created);
@@ -685,6 +705,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   app.post('/api/tickets/:ticketId/actions/:actionId/approve', authorizeStaff('human'), requireActive, (req, res) => {
+    if (v2t.arbioBridge) { res.status(409).json({ error: 'decided_in_staff_inbox', message: 'The Arbio API is the system of record: staff decide in the staff inbox (apps/web /staff). This console is read-only.' }); return; }
     const { ticketId, actionId } = req.params;
     if (!isSafeTicketParam(ticketId) || !isSafeTicketParam(actionId)) {
       res.status(400).json({ error: 'invalid_request' });
@@ -730,6 +751,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   app.post('/api/tickets/:ticketId/actions/:actionId/reject', authorizeStaff('human'), requireActive, (req, res) => {
+    if (v2t.arbioBridge) { res.status(409).json({ error: 'decided_in_staff_inbox', message: 'The Arbio API is the system of record: staff decide in the staff inbox (apps/web /staff). This console is read-only.' }); return; }
     const { ticketId, actionId } = req.params;
     if (!isSafeTicketParam(ticketId) || !isSafeTicketParam(actionId)) {
       res.status(400).json({ error: 'invalid_request' });
@@ -768,6 +790,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   app.post('/api/tickets/:ticketId/subtickets/:subTicketId/status', authorizeStaff('human'), requireActive, (req, res) => {
+    if (v2t.arbioBridge) { res.status(409).json({ error: 'decided_in_staff_inbox', message: 'The Arbio API is the system of record: staff decide in the staff inbox (apps/web /staff). This console is read-only.' }); return; }
     const { ticketId, subTicketId } = req.params;
     if (!isSafeTicketParam(ticketId) || !isSafeTicketParam(subTicketId)) {
       res.status(400).json({ error: 'invalid_request' });
@@ -819,6 +842,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   app.post('/api/tickets/:ticketId/resolve', authorizeStaff('human'), requireActive, async (req, res) => {
+    if (v2t.arbioBridge) { res.status(409).json({ error: 'decided_in_staff_inbox', message: 'The Arbio API is the system of record: staff decide in the staff inbox (apps/web /staff). This console is read-only.' }); return; }
     const ticketId = req.params.ticketId;
     if (!isSafeTicketParam(ticketId)) { res.status(400).json({ error: 'invalid_request' }); return; }
     const parsed = resolveTicketBodySchema.safeParse(req.body ?? {});
@@ -869,6 +893,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   app.post('/api/tickets/:ticketId/replay', authorizeStaff('human'), requireActive, (req, res) => {
+    if (v2t.arbioBridge) { res.status(409).json({ error: 'decided_in_staff_inbox', message: 'The Arbio API is the system of record: staff decide in the staff inbox (apps/web /staff). This console is read-only.' }); return; }
     const ticketId = req.params.ticketId;
     if (!isSafeTicketParam(ticketId)) { res.status(400).json({ error: 'invalid_request' }); return; }
     const parsed = replayTicketBodySchema.safeParse(req.body ?? {});
