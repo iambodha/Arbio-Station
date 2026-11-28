@@ -20,6 +20,8 @@ import {
   type ParentTicket,
   type PlaybookEntry,
   type ProviderConfig,
+  type ScreenCard,
+  type ScreenCardCategory,
   type SourceReference,
   type Team,
   type VoiceToolRequest,
@@ -34,7 +36,13 @@ import {
   type SituationRecord,
   type UnitSummary
 } from '@arbio-station/arbio-ops';
-import { searchPublicWeb } from '@arbio-station/context';
+import {
+  extractPublicPage,
+  safePublicHttpUrl,
+  searchPublicWeb,
+  type PublicPageExtractOptions,
+  type PublicWebSearchOptions
+} from '@arbio-station/context';
 import {
   createTriagePipeline,
   type CaseFact,
@@ -347,6 +355,16 @@ export interface V2TOrchestratorOptions {
   onTraceStep?: (sessionId: string, step: ExecutionTraceStep) => void;
   warn?: (message: string) => void;
   fetchImpl?: typeof fetch;
+  tavilySearchImpl?: (
+    config: { apiKey: string },
+    query: string,
+    options?: PublicWebSearchOptions
+  ) => Promise<SourceReference[]>;
+  tavilyExtractImpl?: (
+    config: { apiKey: string },
+    rawUrl: string,
+    options?: PublicPageExtractOptions
+  ) => Promise<SourceReference[]>;
 }
 
 export interface UpdateDraftInput {
@@ -480,6 +498,8 @@ export interface V2TOrchestrator {
 export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2TOrchestrator {
   const warn = options.warn ?? (() => undefined);
   const fetchImpl = options.fetchImpl ?? fetch;
+  const tavilySearch = options.tavilySearchImpl ?? searchPublicWeb;
+  const tavilyExtract = options.tavilyExtractImpl ?? extractPublicPage;
 
   const arbioOps = options.arbioDataDir
     ? createArbioOpsStore({ dataDir: options.arbioDataDir })
@@ -1650,6 +1670,7 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
         ? args['attemptedSteps'].filter((s): s is string => typeof s === 'string')
         : undefined;
       const readyToSubmit = typeof args['readyToSubmit'] === 'boolean' ? args['readyToSubmit'] : undefined;
+      const submitNow = args['submitNow'] === true;
 
       const updated = updateDraft({
         sessionId: input.sessionId,
@@ -1661,6 +1682,30 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
         ...(attemptedSteps && attemptedSteps.length > 0 ? { attemptedSteps } : {}),
         ...(readyToSubmit !== undefined ? { readyToSubmit } : {})
       });
+
+      if (submitNow) {
+        const stay = getUnitScopedStay(input.unitId, input.reservationId);
+        const prefLang = normalizeCaseLanguage(stay?.reservation?.preferredLanguage);
+        const lang: Language = prefLang === 'de' || prefLang === 'fr' ? prefLang : 'en';
+        const submitted = await submitDraft({
+          sessionId: input.sessionId,
+          unitId: input.unitId,
+          ...(input.reservationId ? { reservationId: input.reservationId } : {}),
+          language: lang,
+          summary: updated.summary || summary || 'Guest support request',
+          ...(updated.category ? { category: updated.category } : {})
+        });
+        return {
+          status: 'ok',
+          retryable: false,
+          message: 'Submitted the guest support ticket for Arbio team action.',
+          data: {
+            status: submitted.draft.status,
+            ticketId: submitted.guestTicket.ticketId,
+            guestStatus: submitted.guestTicket.guestStatus
+          }
+        };
+      }
 
       return {
         status: 'ok',
@@ -1676,14 +1721,125 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     }
 
     if (name === 'search_public_web') {
-      const query = typeof args['query'] === 'string' ? args['query'].trim() : '';
-      if (!query) {
+      const rawQuery = typeof args['query'] === 'string' ? args['query'].trim() : '';
+      if (!rawQuery) {
         return {
           status: 'error',
           retryable: false,
           message: 'Public web search query cannot be empty.'
         };
       }
+
+      type ConciergeCategory = 'weather' | 'places' | 'events' | 'transit' | 'practical' | 'general';
+      const rawCat = typeof args['category'] === 'string' ? args['category'].trim() : undefined;
+      const validCats = new Set<ConciergeCategory>(['weather', 'places', 'events', 'transit', 'practical', 'general']);
+      const inferCategory = (q: string): ConciergeCategory => {
+        const l = q.toLowerCase();
+        if (/\b(weather|wetter|météo|meteo|temperature|temperatur|température|rain|regen|pluie|snow|schnee|sunny|forecast|vorhersage|umbrella|coat|degrees|grad)\b/i.test(l)) {
+          return 'weather';
+        }
+        if (/\b(event|events|christmas\s*market|weihnachtsmarkt|concert|konzert|exhibition|ausstellung|festival|flea\s*market|flohmarkt|tonight|weekend|heute\s*abend|wochenende)\b/i.test(l)) {
+          return 'events';
+        }
+        if (/\b(train|tram|u-?bahn|s-?bahn|bus|subway|metro|airport|flughafen|aéroport|station|bahnhof|hbf|hauptbahnhof|westbahnhof|bvg|wiener\s*linien|fex|cat|strike|streik|transit|transport)\b/i.test(l)) {
+          return 'transit';
+        }
+        if (/\b(pharmacy|apotheke|pharmacie|notdienst|supermarket|supermarkt|grocery|groceries|späti|spaeti|doctor|arzt|hospital|luggage|gepäck|locker|schließfach|atm|laundromat)\b/i.test(l)) {
+          return 'practical';
+        }
+        if (/\b(cafe|café|coffee|kaffee|bakery|bäckerei|restaurant|food|eat|dinner|lunch|breakfast|frühstück|brunch|bar|park|playground|spielplatz|museum|gallery|walk|things\s*to\s*do|activities|nearby|recommend)\b/i.test(l)) {
+          return 'places';
+        }
+        return 'general';
+      };
+      const category: ConciergeCategory =
+        rawCat && validCats.has(rawCat as ConciergeCategory) ? (rawCat as ConciergeCategory) : inferCategory(rawQuery);
+
+      // Resolve strictly public neighborhood & non-PII stay context from 4-layer arbio_data
+      const lookupUnitId = input.unitId === 'kastanienhof-3b' ? 'unt-a80ad179fd0b' : input.unitId;
+      const hierarchy = arbioOps.resolveUnitHierarchy(lookupUnitId);
+      const guestCtx = arbioOps.getUnitContext(lookupUnitId, 'guest', rawQuery);
+      const guestStay = getUnitScopedStay(lookupUnitId, input.reservationId);
+      const staffStay = arbioOps.getStayStatus(
+        {
+          unitId: lookupUnitId,
+          ...(input.reservationId ? { reservationId: input.reservationId } : {})
+        },
+        'staff'
+      );
+
+      const city = hierarchy?.city.city ?? guestCtx?.city ?? 'Berlin';
+      const countryCode = hierarchy?.city.country ?? guestCtx?.country ?? 'DE';
+      const tavilyCountry = countryCode === 'AT' ? 'austria' : 'germany';
+      const zipCode = hierarchy?.property.profile.address.zipCode ?? (city === 'Wien' ? '1050' : '10437');
+      const headline = hierarchy?.property.profile.headline ?? '';
+      let neighborhood = '';
+      if (/prenzlauer\s*berg/i.test(headline) || zipCode === '10437') neighborhood = 'Prenzlauer Berg';
+      else if (/neukölln|neukoelln/i.test(headline) || zipCode === '12047') neighborhood = 'Neukölln';
+      else if (/margareten/i.test(headline) || zipCode === '1050') neighborhood = 'Margareten';
+      else if (/westbahnhof|15th/i.test(headline) || zipCode === '1150') neighborhood = 'Westbahnhof';
+      else if (hierarchy?.property.profile.address.street) neighborhood = hierarchy.property.profile.address.street;
+
+      const comp = staffStay?.reservation?.guest.composition;
+      const hasChildren = Boolean(comp && (comp.children > 0 || comp.infants > 0));
+      const hasPets = Boolean((comp?.pets ?? guestStay?.reservation?.pets ?? 0) > 0);
+      const purposeOfTravel = staffStay?.reservation?.guest.trip?.purposeOfTravel ?? null;
+
+      // Scrub any accidental private tokens from rawQuery before building the public web query
+      const scrubbedQuery = rawQuery
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '')
+        .replace(/\b(?:rsv|unt|slc|sml|bld|prp)-[a-z0-9_-]+\b/gi, '')
+        .replace(/https?:\/\/\S+/gi, '')
+        .replace(/\b(?:password|passphrase|passwd|pwd|api[- ]?key|access[- ]?token|secret)\b/gi, '')
+        .replace(/\b(?:booking|reservation|confirmation)\s+(?:id|code|number|reference)\b/gi, '')
+        .replace(/\b\d{9,}\b/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (!scrubbedQuery) {
+        return {
+          status: 'error',
+          retryable: false,
+          message: 'Query contained only private or invalid tokens; ask with a public topic.'
+        };
+      }
+
+      const lowerScrubbed = scrubbedQuery.toLowerCase();
+      const mentionsLocation =
+        lowerScrubbed.includes(city.toLowerCase()) ||
+        (city.toLowerCase() === 'wien' && lowerScrubbed.includes('vienna')) ||
+        (neighborhood && lowerScrubbed.includes(neighborhood.toLowerCase())) ||
+        lowerScrubbed.includes(zipCode);
+
+      const locationLabel = [neighborhood, zipCode, city].filter(Boolean).join(' ');
+      let contextualQuery = scrubbedQuery;
+      if (!mentionsLocation) {
+        if (category === 'weather') {
+          contextualQuery = `${scrubbedQuery} in ${locationLabel} today`;
+        } else if (category === 'events') {
+          contextualQuery = `${scrubbedQuery} in ${neighborhood ? `${neighborhood} ${city}` : city}`;
+        } else {
+          const groupHint =
+            category === 'places' && hasChildren && !/kid|child|family/i.test(scrubbedQuery)
+              ? 'family friendly'
+              : category === 'places' && hasPets && /\b(park|walk|cafe|café|outdoor)\b/i.test(scrubbedQuery) && !/dog|pet/i.test(scrubbedQuery)
+                ? 'dog friendly'
+                : '';
+          contextualQuery = [scrubbedQuery, groupHint, `near ${locationLabel}`].filter(Boolean).join(' ');
+        }
+      }
+      contextualQuery = contextualQuery.slice(0, 300).trim();
+
+      const localTips = (guestCtx?.nearby ?? []).map((n) => `${n.title} (${n.type}): ${n.description}`);
+      const stayContextHints: string[] = [
+        `Apartment area: ${[neighborhood, zipCode, city].filter(Boolean).join(', ')}`,
+        ...(guestCtx?.cityNotes ? [`Local note: ${guestCtx.cityNotes.replace(/\s+/g, ' ').trim()}`] : []),
+        ...(hasChildren ? ['Guest group includes children/infants — highlight family-friendly options when relevant.'] : []),
+        ...(hasPets ? ['Guest stay includes a pet — note pet-friendly options when relevant.'] : []),
+        ...(purposeOfTravel ? [`Trip purpose: ${purposeOfTravel}`] : []),
+        ...(guestStay?.reservation?.checkOutTime ? [`Check-out time: ${guestStay.reservation.checkOutTime}`] : [])
+      ];
+
       if (!options.providerConfig?.tavilyApiKey) {
         return {
           status: 'not_found',
@@ -1692,18 +1848,156 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
           sources: []
         };
       }
+
+      const tavilyOpts: PublicWebSearchOptions = {
+        searchDepth: 'fast',
+        chunksPerSource: 3,
+        maxResults: 5,
+        country: tavilyCountry,
+        timeoutMs: 3_200,
+        useCache: true,
+        ...(category === 'weather' ? { timeRange: 'day' as const } : {}),
+        ...(category === 'events' ? { timeRange: 'week' as const } : {})
+      };
+
+      const searchStartedMs = Date.now();
+      const searchStepId = `trc_tvly_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+      emitTraceStep({
+        id: searchStepId,
+        sessionId: input.sessionId,
+        stage: 'voice-tool',
+        nodeName: `Tavily Fast Search (${category})`,
+        status: 'running',
+        startedAt: new Date(searchStartedMs).toISOString(),
+        live: true,
+        provider: 'tavily-fast-search',
+        summary: clampShort(`Searching "${contextualQuery}" (${tavilyCountry})…`, 220),
+        input: {
+          rawQuery,
+          contextualQuery,
+          category,
+          searchDepth: 'fast',
+          country: tavilyCountry,
+          ...(tavilyOpts.timeRange ? { timeRange: tavilyOpts.timeRange } : {})
+        }
+      });
+
       try {
-        const results = await searchPublicWeb({ apiKey: options.providerConfig.tavilyApiKey }, query);
+        const results = await tavilySearch(
+          { apiKey: options.providerConfig.tavilyApiKey },
+          contextualQuery,
+          tavilyOpts
+        );
+        const completedMs = Date.now();
+
+        emitTraceStep({
+          id: searchStepId,
+          sessionId: input.sessionId,
+          stage: 'voice-tool',
+          nodeName: `Tavily Fast Search (${category})`,
+          status: results.length > 0 ? 'ok' : 'warning',
+          startedAt: new Date(searchStartedMs).toISOString(),
+          completedAt: new Date(completedMs).toISOString(),
+          durationMs: Math.max(0, completedMs - searchStartedMs),
+          live: true,
+          provider: 'tavily-fast-search',
+          summary: clampShort(
+            `Tavily fast (${category}) → ${results.length} live source(s) near ${neighborhood || city} in ${Math.max(0, completedMs - searchStartedMs)}ms`,
+            240
+          ),
+          input: { contextualQuery, category, country: tavilyCountry },
+          output: {
+            resultCount: results.length,
+            topTitles: results.slice(0, 3).map((r) => r.title),
+            curatedNearbyCount: localTips.length
+          }
+        });
+
+        const cardCategory: ScreenCardCategory =
+          category === 'general' ? 'places' : category;
+        const cardTitlePrefix: Record<ConciergeCategory, string> = {
+          weather: `Weather · ${neighborhood || city}`,
+          places: `Nearby Picks · ${neighborhood || city}`,
+          events: `What's On · ${neighborhood || city}`,
+          transit: `Transit · ${neighborhood || city}`,
+          practical: `Local Info · ${neighborhood || city}`,
+          general: `Local Lookup · ${neighborhood || city}`
+        };
+
+        const cards: ScreenCard[] = [];
+        if (results.length > 0) {
+          const primary = results[0]!;
+          const topItems = results
+            .slice(0, 3)
+            .map((r) => clampShort(`${r.title}: ${r.excerpt}`, 200));
+          if (localTips.length > 0 && (category === 'places' || category === 'transit' || category === 'practical')) {
+            topItems.push(clampShort(`House tip — ${localTips[0]!}`, 200));
+          }
+          cards.push({
+            id: `card-concierge-${category}`,
+            kind: 'source',
+            category: cardCategory,
+            title: clampShort(cardTitlePrefix[category], 110),
+            body: clampShort(primary.excerpt, 320),
+            items: topItems.slice(0, 4),
+            sourceIds: results.slice(0, 3).map((r) => r.id),
+            ...(primary.url ? { url: primary.url } : {})
+          });
+        }
+
         return {
-          status: results.length > 0 ? 'ok' : 'not_found',
+          status: results.length > 0 || localTips.length > 0 ? 'ok' : 'not_found',
           retryable: false,
           message:
             results.length > 0
-              ? 'Public web search results found.'
-              : 'No public web results matched that query.',
-          sources: results
+              ? 'Live neighborhood web results and house context retrieved. Answer concisely and note that details are on the guest screen.'
+              : 'No live web matches found; use only the curated apartment tips if applicable.',
+          data: {
+            location: locationLabel,
+            category,
+            contextualQueryUsed: contextualQuery,
+            ...(localTips.length > 0 ? { curatedNearby: localTips.slice(0, 5) } : {}),
+            stayContextHints,
+            topResults: results.slice(0, 4).map((r) => ({
+              title: r.title,
+              excerpt: clampShort(r.excerpt, 280),
+              ...(r.url ? { url: r.url } : {}),
+              ...(r.publishedAt ? { publishedAt: r.publishedAt } : {})
+            }))
+          },
+          sources: results,
+          ...(cards.length > 0 ? { cards } : {})
         };
       } catch {
+        const failedMs = Date.now();
+        emitTraceStep({
+          id: searchStepId,
+          sessionId: input.sessionId,
+          stage: 'voice-tool',
+          nodeName: `Tavily Fast Search (${category})`,
+          status: 'error',
+          startedAt: new Date(searchStartedMs).toISOString(),
+          completedAt: new Date(failedMs).toISOString(),
+          durationMs: Math.max(0, failedMs - searchStartedMs),
+          live: true,
+          provider: 'tavily-fast-search',
+          summary: 'Tavily fast search failed; serving curated local fallback if available',
+          input: { contextualQuery, category },
+          output: { error: 'web_search_unavailable', curatedFallbackCount: localTips.length }
+        });
+        if (localTips.length > 0) {
+          return {
+            status: 'ok',
+            retryable: false,
+            message: 'Live web search is temporarily unavailable; answer strictly from curated apartment nearby notes.',
+            data: {
+              location: locationLabel,
+              curatedNearby: localTips.slice(0, 5),
+              stayContextHints
+            },
+            sources: []
+          };
+        }
         return {
           status: 'error',
           retryable: false,
@@ -1711,6 +2005,380 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
           sources: []
         };
       }
+    }
+
+    if (name === 'inspect_public_page') {
+      const rawUrl = typeof args['url'] === 'string' ? args['url'].trim() : '';
+      const rawFocus = typeof args['focus'] === 'string' ? args['focus'].trim() : undefined;
+      const safeUrl = safePublicHttpUrl(rawUrl);
+      if (!safeUrl) {
+        return {
+          status: 'error',
+          retryable: false,
+          message: 'Please provide a valid public http(s) URL to inspect.'
+        };
+      }
+      if (!options.providerConfig?.tavilyApiKey) {
+        return {
+          status: 'not_found',
+          retryable: false,
+          message: 'Page inspection is not configured in this environment; do not guess page contents.',
+          sources: []
+        };
+      }
+
+      const scrubbedFocus = rawFocus
+        ? rawFocus
+            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '')
+            .replace(/https?:\/\/\S+/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 220)
+        : undefined;
+
+      const startedMs = Date.now();
+      const extractStepId = `trc_ext_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+      emitTraceStep({
+        id: extractStepId,
+        sessionId: input.sessionId,
+        stage: 'voice-tool',
+        nodeName: 'Tavily Page Extract',
+        status: 'running',
+        startedAt: new Date(startedMs).toISOString(),
+        live: true,
+        provider: 'tavily-extract',
+        summary: clampShort(`Extracting live details from ${safeUrl}…`, 220),
+        input: { url: safeUrl, ...(scrubbedFocus ? { focus: scrubbedFocus } : {}) }
+      });
+
+      try {
+        const extracted = await tavilyExtract(
+          { apiKey: options.providerConfig.tavilyApiKey },
+          safeUrl,
+          {
+            ...(scrubbedFocus ? { focusQuery: scrubbedFocus } : {}),
+            chunksPerSource: 3,
+            timeoutMs: 3_400,
+            useCache: true
+          }
+        );
+        const completedMs = Date.now();
+        emitTraceStep({
+          id: extractStepId,
+          sessionId: input.sessionId,
+          stage: 'voice-tool',
+          nodeName: 'Tavily Page Extract',
+          status: extracted.length > 0 ? 'ok' : 'warning',
+          startedAt: new Date(startedMs).toISOString(),
+          completedAt: new Date(completedMs).toISOString(),
+          durationMs: Math.max(0, completedMs - startedMs),
+          live: true,
+          provider: 'tavily-extract',
+          summary: clampShort(
+            `Tavily extract → ${extracted.length} excerpt(s) in ${Math.max(0, completedMs - startedMs)}ms`,
+            220
+          ),
+          input: { url: safeUrl, ...(scrubbedFocus ? { focus: scrubbedFocus } : {}) },
+          output: { excerptCount: extracted.length }
+        });
+
+        const primary = extracted[0];
+        const cards: ScreenCard[] = primary
+          ? [
+              {
+                id: `card-extract-${createHash('sha256').update(safeUrl).digest('hex').slice(0, 12)}`,
+                kind: 'source',
+                category: 'places',
+                title: clampShort(primary.title, 110),
+                body: clampShort(primary.excerpt, 360),
+                sourceIds: [primary.id],
+                url: safeUrl
+              }
+            ]
+          : [];
+
+        return {
+          status: extracted.length > 0 ? 'ok' : 'not_found',
+          retryable: false,
+          message:
+            extracted.length > 0
+              ? 'Extracted live page content.'
+              : 'Could not extract readable text from that page.',
+          sources: extracted,
+          ...(cards.length > 0 ? { cards } : {})
+        };
+      } catch {
+        const failedMs = Date.now();
+        emitTraceStep({
+          id: extractStepId,
+          sessionId: input.sessionId,
+          stage: 'voice-tool',
+          nodeName: 'Tavily Page Extract',
+          status: 'error',
+          startedAt: new Date(startedMs).toISOString(),
+          completedAt: new Date(failedMs).toISOString(),
+          durationMs: Math.max(0, failedMs - startedMs),
+          live: true,
+          provider: 'tavily-extract',
+          summary: 'Tavily page extraction failed',
+          input: { url: safeUrl },
+          output: { error: 'extract_failed' }
+        });
+        return {
+          status: 'error',
+          retryable: false,
+          message: 'Could not read that web page right now; do not guess its contents.',
+          sources: []
+        };
+      }
+    }
+
+    if (name === 'pin_guest_card') {
+      const rawTitle = typeof args['title'] === 'string' ? args['title'].trim() : '';
+      const rawBody = typeof args['body'] === 'string' ? args['body'].trim() : '';
+      if (!rawTitle || !rawBody) {
+        return {
+          status: 'error',
+          retryable: false,
+          message: 'Both title and body are required to pin a guest card.'
+        };
+      }
+      const rawCat = typeof args['category'] === 'string' ? args['category'].trim() : undefined;
+      const validCardCats = new Set<ScreenCardCategory>([
+        'weather',
+        'places',
+        'events',
+        'transit',
+        'practical',
+        'itinerary',
+        'action',
+        'house'
+      ]);
+      const category: ScreenCardCategory =
+        rawCat && validCardCats.has(rawCat as ScreenCardCategory)
+          ? (rawCat as ScreenCardCategory)
+          : 'itinerary';
+      const rawItems = Array.isArray(args['items'])
+        ? args['items'].filter((x): x is string => typeof x === 'string')
+        : [];
+      const cleanItems = rawItems
+        .map((item) => clampShort(sanitizeGuestFacingText(item, ''), 200))
+        .filter((item) => item.length > 0)
+        .slice(0, 6);
+      const safeUrl = typeof args['url'] === 'string' ? safePublicHttpUrl(args['url'].trim()) : undefined;
+      const safeTitle = clampShort(sanitizeGuestFacingText(rawTitle, 'Companion Plan'), 110);
+      const safeBody = clampShort(sanitizeGuestFacingText(rawBody, ''), 420);
+      const cardSlug = safeTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'plan';
+
+      const card: ScreenCard = {
+        id: `card-pin-${category}-${cardSlug}`,
+        kind: category === 'itinerary' || category === 'action' || category === 'transit' ? 'instruction' : 'source',
+        category,
+        title: safeTitle,
+        body: safeBody || safeTitle,
+        sourceIds: [],
+        ...(cleanItems.length > 0 ? { items: cleanItems } : {}),
+        ...(safeUrl ? { url: safeUrl } : {})
+      };
+
+      return {
+        status: 'ok',
+        retryable: false,
+        message: 'Pinned the companion card onto the guest screen.',
+        data: {
+          cardId: card.id,
+          title: card.title,
+          itemCount: cleanItems.length
+        },
+        cards: [card]
+      };
+    }
+
+    if (name === 'request_stay_action') {
+      type StayActionType =
+        | 'late_checkout'
+        | 'early_checkin'
+        | 'stay_extension'
+        | 'extra_supplies'
+        | 'extra_cleaning'
+        | 'book_parking'
+        | 'appliance_help'
+        | 'other_request';
+      const rawAction = typeof args['actionType'] === 'string' ? args['actionType'].trim() : '';
+      const details = typeof args['details'] === 'string' ? args['details'].trim() : '';
+      const preferredTime =
+        typeof args['preferredTime'] === 'string' && args['preferredTime'].trim().length > 0
+          ? args['preferredTime'].trim()
+          : undefined;
+      const submitNow = args['submitNow'] !== false;
+
+      if (!rawAction || !details) {
+        return {
+          status: 'error',
+          retryable: false,
+          message: 'actionType and details are required to handle a stay action.'
+        };
+      }
+
+      const actionType = rawAction as StayActionType;
+      const lookupUnitId = input.unitId === 'kastanienhof-3b' ? 'unt-a80ad179fd0b' : input.unitId;
+      const stay = getUnitScopedStay(lookupUnitId, input.reservationId);
+      const guestCtx = arbioOps.getUnitContext(lookupUnitId, 'guest');
+      const occupancy = arbioOps.getBuildingOccupancy(lookupUnitId);
+
+      const categoryByAction: Record<StayActionType, CaseCategory> = {
+        late_checkout: 'booking',
+        early_checkin: 'booking',
+        stay_extension: 'booking',
+        extra_supplies: 'supplies',
+        extra_cleaning: 'cleanliness',
+        book_parking: 'booking',
+        appliance_help: 'appliance',
+        other_request: 'other'
+      };
+      const labelByAction: Record<StayActionType, string> = {
+        late_checkout: 'Late Check-Out Request',
+        early_checkin: 'Early Check-In Request',
+        stay_extension: 'Stay Extension Request',
+        extra_supplies: 'Extra Supplies / Item Request',
+        extra_cleaning: 'Extra Housekeeping Request',
+        book_parking: 'Parking Space Request',
+        appliance_help: 'Appliance Assistance Request',
+        other_request: 'Guest Stay Request'
+      };
+
+      const mappedCategory = categoryByAction[actionType] ?? 'other';
+      const actionLabel = labelByAction[actionType] ?? 'Guest Stay Request';
+      let feasibility = 'Logged for Arbio team confirmation.';
+      const checkOutTime = stay?.reservation?.checkOutTime ?? guestCtx?.checkOutTime ?? '11:00';
+      const sameDayTurnover = Boolean(stay?.nextArrival?.sameDayTurnover);
+
+      if (actionType === 'late_checkout') {
+        feasibility = sameDayTurnover
+          ? `Standard check-out is ${checkOutTime}. Another reservation checks in on the same day, so late check-out inside the apartment is likely constrained by turnover cleaning; Central Ops will review and station luggage lockers are available nearby.`
+          : `Standard check-out is ${checkOutTime}. No same-day incoming turnover is currently scheduled right after your stay; sent to Central Ops for final approval.`;
+      } else if (actionType === 'early_checkin') {
+        const hasPendingCleaning = Boolean(
+          stay?.openJobs.some((j) => j.department.toLowerCase() === 'housekeeping')
+        );
+        feasibility = hasPendingCleaning
+          ? 'Housekeeping preparation is scheduled before standard check-in; request routed to Central Ops & Housekeeping to check early readiness.'
+          : 'Sent to Central Ops to confirm early check-in access code activation.';
+      } else if (actionType === 'stay_extension') {
+        if (sameDayTurnover) {
+          const altCount = occupancy?.freeSameBuildingUnits.length ?? 0;
+          feasibility =
+            altCount > 0
+              ? `Current flat has an incoming booking on your departure date, but ${altCount} other apartment(s) in the building look free — Central Ops can offer an extension move.`
+              : 'Current flat has a back-to-back arrival on your departure date; Central Ops will check nearby portfolio availability.';
+        } else {
+          feasibility = 'Calendar immediately following your departure shows no same-day arrival conflict; Central Ops will confirm extension pricing and dates.';
+        }
+      } else if (actionType === 'book_parking') {
+        feasibility = guestCtx?.facilities.parking
+          ? `Parking info: ${clampShort(guestCtx.facilities.parking, 220)}. Sent to Central Ops / Property Management.`
+          : 'No dedicated on-site parking is listed for this apartment; team will confirm nearby street/garage options.';
+      } else if (actionType === 'extra_supplies') {
+        feasibility = 'Routed to Housekeeping / Local Ops to arrange delivery or drop-off.';
+      } else if (actionType === 'extra_cleaning') {
+        feasibility = 'Routed to Housekeeping to schedule an extra cleaning window with your confirmation.';
+      }
+
+      const safeDetails = clampShort(sanitizeGuestFacingText(details, actionLabel), 380);
+      const summaryLine = preferredTime
+        ? `${actionLabel} (${preferredTime}): ${safeDetails}`
+        : `${actionLabel}: ${safeDetails}`;
+
+      const actionFacts: Array<{ key: string; value: string; source: CaseFact['source'] }> = [
+        { key: 'requestedAction', value: actionLabel, source: 'guest-said' },
+        { key: 'requestDetails', value: safeDetails, source: 'guest-said' },
+        ...(preferredTime ? [{ key: 'preferredTime', value: preferredTime, source: 'guest-said' as const }] : []),
+        { key: 'feasibilityNote', value: clampShort(feasibility, 320), source: 'house-guide' }
+      ];
+
+      if (!submitNow) {
+        const draft = updateDraft({
+          sessionId: input.sessionId,
+          unitId: input.unitId,
+          reservationId: input.reservationId,
+          category: mappedCategory,
+          summary: summaryLine,
+          facts: actionFacts,
+          readyToSubmit: true
+        });
+        const draftCard: ScreenCard = {
+          id: `card-action-${actionType}`,
+          kind: 'instruction',
+          category: 'action',
+          title: actionLabel,
+          body: feasibility,
+          items: [
+            `Request: ${safeDetails}`,
+            ...(preferredTime ? [`Preferred time: ${preferredTime}`] : []),
+            'Status: Ready on your screen to review & submit'
+          ],
+          sourceIds: []
+        };
+        return {
+          status: 'ok',
+          retryable: false,
+          message: 'Prepared the stay action draft and checked feasibility.',
+          data: {
+            actionType,
+            feasibility,
+            draftStatus: draft.status
+          },
+          cards: [draftCard]
+        };
+      }
+
+      const prefLang = normalizeCaseLanguage(stay?.reservation?.preferredLanguage);
+      const lang: Language = prefLang === 'de' || prefLang === 'fr' ? prefLang : 'en';
+      const submitted = await submitDraft({
+        sessionId: input.sessionId,
+        unitId: input.unitId,
+        ...(input.reservationId ? { reservationId: input.reservationId } : {}),
+        language: lang,
+        transcript: [{ speaker: 'guest', text: summaryLine }],
+        summary: summaryLine,
+        category: mappedCategory,
+        facts: actionFacts,
+        idempotencyKey: `stay-action-${input.sessionId}-${actionType}-${createHash('sha256').update(summaryLine).digest('hex').slice(0, 10)}`
+      });
+
+      const submittedCard: ScreenCard = {
+        id: `card-action-${actionType}`,
+        kind: 'notification',
+        category: 'action',
+        title: `${actionLabel} · Sent`,
+        body: feasibility,
+        items: [
+          `Ticket: ${submitted.guestTicket.ticketId}`,
+          `Request: ${safeDetails}`,
+          ...(preferredTime ? [`Requested window: ${preferredTime}`] : []),
+          `Status: ${submitted.guestTicket.guestStatus}`
+        ],
+        sourceIds: []
+      };
+
+      return {
+        status: 'ok',
+        retryable: false,
+        message: 'Checked apartment feasibility and submitted the stay request to the Arbio team.',
+        data: {
+          actionType,
+          submitted: true,
+          ticketId: submitted.guestTicket.ticketId,
+          guestStatus: submitted.guestTicket.guestStatus,
+          feasibility,
+          sameDayTurnover
+        },
+        cards: [submittedCard]
+      };
     }
 
     return {

@@ -61,9 +61,9 @@ const STAGE_DEFINITIONS: Record<ExecutionTraceStage, StageDefinition> = {
   'voice-tool': {
     stage: 'voice-tool',
     stepNumber: 2,
-    title: 'Voice Tools',
-    shortTitle: 'Voice Tools',
-    subtitle: 'get_unit_context, capture_case_update',
+    title: 'Voice & Concierge Tools',
+    shortTitle: 'Voice & Tavily',
+    subtitle: 'Tavily Fast Search, Extract, Cards & Actions',
     accentColor: '#2dd4bf',
     Icon: Wrench
   },

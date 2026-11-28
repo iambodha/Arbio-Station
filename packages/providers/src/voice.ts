@@ -29,7 +29,7 @@ import type {
   VoiceToolRequest,
   VoiceToolResult,
 } from '@arbio-station/contracts';
-import { VOICE_SYSTEM_PROMPT } from '@arbio-station/prompts';
+import { PUBLIC_WEB_LOOKUP_OVERLAY, VOICE_SYSTEM_PROMPT } from '@arbio-station/prompts';
 import {
   AudioStreamTracker,
   BoundedQueue,
@@ -62,6 +62,9 @@ export const VOICE_TOOL_NAMES = [
   'get_ticket_status',
   'capture_case_update',
   'search_public_web',
+  'inspect_public_page',
+  'pin_guest_card',
+  'request_stay_action',
 ] as const;
 export type VoiceToolName = (typeof VOICE_TOOL_NAMES)[number];
 
@@ -121,6 +124,52 @@ const houseContextArgsSchema = z
   })
   .strict();
 
+const webSearchArgsSchema = z
+  .object({
+    query: z.string(),
+    category: z
+      .enum(['weather', 'places', 'events', 'transit', 'practical', 'general'])
+      .optional(),
+  })
+  .strict();
+
+const inspectPageArgsSchema = z
+  .object({
+    url: z.string().min(1).max(2_048),
+    focus: z.string().max(300).optional(),
+  })
+  .strict();
+
+const pinGuestCardArgsSchema = z
+  .object({
+    title: z.string().min(1).max(160),
+    body: z.string().min(1).max(800),
+    category: z
+      .enum(['weather', 'places', 'events', 'transit', 'practical', 'itinerary', 'action', 'house'])
+      .optional(),
+    items: z.array(z.string().min(1).max(240)).max(6).optional(),
+    url: z.string().max(2_048).optional(),
+  })
+  .strict();
+
+const requestStayActionArgsSchema = z
+  .object({
+    actionType: z.enum([
+      'late_checkout',
+      'early_checkin',
+      'stay_extension',
+      'extra_supplies',
+      'extra_cleaning',
+      'book_parking',
+      'appliance_help',
+      'other_request',
+    ]),
+    details: z.string().min(1).max(1_000),
+    preferredTime: z.string().max(160).optional(),
+    submitNow: z.boolean().optional(),
+  })
+  .strict();
+
 const emptyToolArgsSchema = z.object({}).strict();
 
 const captureCaseUpdateArgsSchema = z
@@ -140,6 +189,7 @@ const captureCaseUpdateArgsSchema = z
       .optional(),
     attemptedSteps: z.array(z.string().min(1).max(500)).max(20).optional(),
     readyToSubmit: z.boolean().optional(),
+    submitNow: z.boolean().optional(),
   })
   .strict();
 
@@ -153,6 +203,8 @@ const sourceReferenceBoundarySchema = z.object({
   kind: z.enum(['house', 'history', 'web']),
   maySpeak: z.boolean(),
   mayDisplay: z.boolean(),
+  url: z.string().max(2_048).optional(),
+  publishedAt: z.string().max(80).optional(),
 });
 
 const voiceContextResultBoundarySchema = z
@@ -171,6 +223,7 @@ const voiceToolResultBoundarySchema = z
     message: z.string().max(4_000),
     data: z.record(z.string().max(120), z.unknown()).optional(),
     sources: z.array(sourceReferenceBoundarySchema).max(50).optional(),
+    cards: z.array(z.unknown()).max(10).optional(),
   })
   .strict();
 
@@ -309,14 +362,75 @@ function validateAndCleanToolArgs(
 ): Record<string, unknown> | null {
   if (
     toolName === CONTEXT_LOOKUP_TOOL_NAME ||
-    toolName === 'get_unit_context' ||
-    toolName === 'search_public_web'
+    toolName === 'get_unit_context'
   ) {
     const parsed = houseContextArgsSchema.safeParse(rawArgs ?? {});
     if (!parsed.success) return null;
     const query = normalizeContextQuery(parsed.data.query);
     if (!query) return null;
     return { query };
+  }
+
+  if (toolName === 'search_public_web') {
+    const parsed = webSearchArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const query = normalizeContextQuery(parsed.data.query);
+    if (!query) return null;
+    return {
+      query,
+      ...(parsed.data.category ? { category: parsed.data.category } : {}),
+    };
+  }
+
+  if (toolName === 'inspect_public_page') {
+    const parsed = inspectPageArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const url = cleanBoundedText(parsed.data.url, 2_048);
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    const focus = parsed.data.focus ? cleanBoundedText(parsed.data.focus, 260) : undefined;
+    return {
+      url,
+      ...(focus ? { focus } : {}),
+    };
+  }
+
+  if (toolName === 'pin_guest_card') {
+    const parsed = pinGuestCardArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const title = cleanBoundedText(parsed.data.title, 140);
+    const body = cleanBoundedText(parsed.data.body, 700);
+    if (!title || !body) return null;
+    const items = parsed.data.items
+      ?.map((item) => cleanBoundedText(item, 220))
+      .filter((item) => item.length > 0)
+      .slice(0, 6);
+    const url =
+      parsed.data.url && /^https?:\/\//i.test(parsed.data.url.trim())
+        ? cleanBoundedText(parsed.data.url, 2_048)
+        : undefined;
+    return {
+      title,
+      body,
+      ...(parsed.data.category ? { category: parsed.data.category } : {}),
+      ...(items && items.length > 0 ? { items } : {}),
+      ...(url ? { url } : {}),
+    };
+  }
+
+  if (toolName === 'request_stay_action') {
+    const parsed = requestStayActionArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const details = cleanBoundedText(parsed.data.details, 900);
+    if (!details) return null;
+    const preferredTime = parsed.data.preferredTime
+      ? cleanBoundedText(parsed.data.preferredTime, 140)
+      : undefined;
+    return {
+      actionType: parsed.data.actionType,
+      details,
+      ...(preferredTime ? { preferredTime } : {}),
+      ...(parsed.data.submitNow !== undefined ? { submitNow: parsed.data.submitNow } : {}),
+    };
   }
 
   if (toolName === 'get_stay_status' || toolName === 'get_ticket_status') {
@@ -355,6 +469,9 @@ function validateAndCleanToolArgs(
     }
     if (parsed.data.readyToSubmit !== undefined) {
       cleaned['readyToSubmit'] = parsed.data.readyToSubmit;
+    }
+    if (parsed.data.submitNow !== undefined) {
+      cleaned['submitNow'] = parsed.data.submitNow;
     }
     return Object.keys(cleaned).length > 0 ? cleaned : null;
   }
@@ -498,6 +615,10 @@ function buildExtendedToolDeclarations() {
             type: 'boolean',
             description: 'Set true when enough details are captured for the guest to review and submit.',
           },
+          submitNow: {
+            type: 'boolean',
+            description: 'Set true only when the guest explicitly asks you to submit the support ticket right now.',
+          },
         },
         additionalProperties: false,
       },
@@ -505,7 +626,7 @@ function buildExtendedToolDeclarations() {
     {
       name: 'search_public_web',
       description:
-        'Searches the public web for local recommendations, nearby pharmacies, restaurants, or public transit.',
+        'Fast location-aware Tavily web search anchored automatically to the apartment neighborhood & stay profile. Use for live weather/temperature, things to do nearby, cafés/restaurants, Sunday-open shops, pharmacies, events, or public transit.',
       behavior: Behavior.NON_BLOCKING,
       parametersJsonSchema: {
         type: 'object',
@@ -513,10 +634,110 @@ function buildExtendedToolDeclarations() {
           query: {
             type: 'string',
             description:
-              'Public local search query (never include personal data, booking IDs, or private codes).',
+              'Concise public search intent (e.g. "weather temperature today", "cozy brunch cafe", "open pharmacy"). Never include personal data, booking IDs, or private codes.',
+          },
+          category: {
+            type: 'string',
+            enum: ['weather', 'places', 'events', 'transit', 'practical', 'general'],
+            description: 'Optional intent category to tune recency and companion screen card layout.',
           },
         },
         required: ['query'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'inspect_public_page',
+      description:
+        'Extracts live details (opening hours, menu options, ticket prices, or instructions) from a specific public URL returned by search_public_web.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          url: {
+            type: 'string',
+            description: 'Exact public https:// URL from a prior search result.',
+          },
+          focus: {
+            type: 'string',
+            description: 'Optional focus topic to extract (e.g. "vegan menu and Sunday hours").',
+          },
+        },
+        required: ['url'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'pin_guest_card',
+      description:
+        'Pins a helpful visual companion card (mini-itinerary, local shortlist, transit steps, or check-out checklist) directly onto the guest screen so you do not have to read long lists aloud.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          title: {
+            type: 'string',
+            description: 'Short card headline (max 120 chars).',
+          },
+          body: {
+            type: 'string',
+            description: 'Concise summary text for the card.',
+          },
+          category: {
+            type: 'string',
+            enum: ['weather', 'places', 'events', 'transit', 'practical', 'itinerary', 'action', 'house'],
+            description: 'Visual card category.',
+          },
+          items: {
+            type: 'array',
+            description: 'Optional 2–6 short bullet lines (e.g. itinerary stops or step-by-step instructions).',
+            items: { type: 'string' },
+          },
+          url: {
+            type: 'string',
+            description: 'Optional safe public https:// link to attach to the card.',
+          },
+        },
+        required: ['title', 'body'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'request_stay_action',
+      description:
+        'Executes a concrete guest service request in Arbio: checks apartment/turnover feasibility automatically and submits a structured request ticket for late check-out, early check-in, stay extension, extra supplies/baby cot/towels, extra cleaning, parking reservation, or guided appliance help.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          actionType: {
+            type: 'string',
+            enum: [
+              'late_checkout',
+              'early_checkin',
+              'stay_extension',
+              'extra_supplies',
+              'extra_cleaning',
+              'book_parking',
+              'appliance_help',
+              'other_request',
+            ],
+            description: 'Type of stay action or service requested by the guest.',
+          },
+          details: {
+            type: 'string',
+            description: 'Plain-language summary of what the guest wants done.',
+          },
+          preferredTime: {
+            type: 'string',
+            description: 'Optional requested time, date, or window (e.g. "13:00 checkout", "extra night Sunday").',
+          },
+          submitNow: {
+            type: 'boolean',
+            description: 'Defaults to true to log & submit the service request to the right Arbio team immediately.',
+          },
+        },
+        required: ['actionType', 'details'],
         additionalProperties: false,
       },
     },
@@ -1101,6 +1322,7 @@ export async function connectVoice(
                 ...(source.page !== undefined ? { page: source.page } : {}),
                 kind: source.kind,
                 excerpt,
+                ...(source.url ? { url: cleanBoundedText(source.url, 500) } : {}),
               };
             })
             .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
@@ -1247,6 +1469,7 @@ export async function connectVoice(
                 ...(source.page !== undefined ? { page: source.page } : {}),
                 kind: source.kind,
                 excerpt,
+                ...(source.url ? { url: cleanBoundedText(source.url, 500) } : {}),
               };
             })
             .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
@@ -1872,7 +2095,11 @@ export async function connectVoice(
     VOICE_SYSTEM_PROMPT,
     `Initial guest language preference: ${LANGUAGE_LABELS[language]} (${language}).`,
     hasExtendedToolCallback
-      ? `Optional read-only tools available when needed: get_unit_context(query), ${CONTEXT_LOOKUP_TOOL_NAME}(query), get_stay_status(), get_ticket_status(), search_public_web(query), and silent background note capture_case_update(...). Stay natural and conversational; only call a lookup when a specific fact is needed and never retry a not_found or error result.`
+      ? [
+          `Companion & concierge tools available: get_unit_context(query), ${CONTEXT_LOOKUP_TOOL_NAME}(query), get_stay_status(), get_ticket_status(), search_public_web(query, category?), inspect_public_page(url, focus?), pin_guest_card(title, body, category?, items?, url?), request_stay_action(actionType, details, preferredTime?, submitNow?), and silent note capture_case_update(...).`,
+          'Act like a warm, capable small apartment robot: combine unit/stay context with Tavily fast search for weather, nearby things to do, cafés, Sunday-open shops, or transit; pin multi-item plans or links onto the guest screen instead of reading URLs aloud; and use request_stay_action when the guest asks you to arrange late check-out, supplies, parking, extensions, or extra services. Never retry a not_found or error result.',
+          PUBLIC_WEB_LOOKUP_OVERLAY,
+        ].join('\n\n')
       : hasContextLookupTool
         ? `Runtime read-only context tool available: ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use it once per distinct apartment fact needed by the conversation (you may look up different facts on later questions, but do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), and never guess unverified details.`
         : 'No context lookup tool is registered in this session; never invent apartment-specific facts, codes, or promises without grounded context.',

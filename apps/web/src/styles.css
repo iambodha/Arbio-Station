@@ -611,6 +611,63 @@ h3 {
   font-size: 0.82rem;
 }
 
+.source-card-items {
+  margin: 0.55rem 0 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 0.28rem;
+  color: var(--graphite-700);
+  font-size: 0.88rem;
+}
+
+.source-card-footer {
+  margin-top: 0.55rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.source-card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--teal-700);
+  text-decoration: none;
+}
+
+.source-card-link:hover {
+  color: var(--teal-800);
+  text-decoration: underline;
+}
+
+.concierge-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--pine-900);
+  background: var(--teal-soft);
+}
+
+.concierge-badge-weather {
+  color: #0b4f6c;
+  background: #dff3fb;
+}
+
+.concierge-badge-itinerary,
+.concierge-badge-action {
+  color: var(--pine-950);
+  background: #d3f4e2;
+}
+
 .demo-badge,
 .preview-badge,
 .approval-badge {

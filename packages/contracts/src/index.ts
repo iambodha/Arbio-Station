@@ -10,8 +10,9 @@ export type Role = z.infer<typeof roleSchema>;
 export type HealthState = 'unconfigured' | 'ready' | 'connecting' | 'active' | 'degraded' | 'failed';
 export interface ProviderHealth { id: string; label: string; configured: boolean; state: HealthState; detail?: string; }
 export interface Participant { id: string; role: Role; language: Language; joinedAt: string; muted: boolean; }
-export interface SourceReference { id: string; title: string; page?: number; unitId: string; version: string; excerpt: string; kind: 'house' | 'history' | 'web'; maySpeak: boolean; mayDisplay: boolean; }
-export interface ScreenCard { id: string; kind: 'instruction' | 'source' | 'notification' | 'warning'; title: string; body: string; sourceIds: string[]; simulated?: boolean; }
+export type ScreenCardCategory = 'weather' | 'places' | 'events' | 'transit' | 'practical' | 'itinerary' | 'action' | 'house';
+export interface SourceReference { id: string; title: string; page?: number; unitId: string; version: string; excerpt: string; kind: 'house' | 'history' | 'web'; maySpeak: boolean; mayDisplay: boolean; url?: string; publishedAt?: string; }
+export interface ScreenCard { id: string; kind: 'instruction' | 'source' | 'notification' | 'warning'; title: string; body: string; sourceIds: string[]; simulated?: boolean; url?: string; category?: ScreenCardCategory; items?: string[]; }
 export interface TranscriptItem {
   id: string; sessionId: string; participantId: string; role: Role | 'arbio-station' | 'system';
   kind: 'original' | 'assistant' | 'translation' | 'notice'; language: Language;
@@ -81,6 +82,7 @@ export interface VoiceToolResult {
   message: string;
   data?: Record<string, unknown>;
   sources?: SourceReference[];
+  cards?: ScreenCard[];
 }
 export interface ProviderCallbacks {
   onTranscript: (item: Omit<TranscriptItem, 'id' | 'sessionId' | 'revision' | 'timestamp'>) => void;
