@@ -1,0 +1,49 @@
+# ADR 0005: API conventions of the one API
+
+- Status: accepted (W0)
+- Date: 2026-11-28
+- Blueprint: R-005, E-010, SEC-001, SEC-002, V-003, D-013
+- Spec: `docs/api/openapi.yaml` (generated), source `packages/contracts/src/api/operations.ts`
+
+## Decision
+
+- **Contract-first, generated spec.** The Zod schemas and the operation table in `packages/contracts`
+  are the source. `pnpm --filter @arbio-station/contracts gen:openapi` writes `docs/api/openapi.yaml`.
+  Tests fail when the YAML differs from the source, when a component lacks its `<Name>Schema` export
+  (or vice versa), when a `$ref` dangles, or when `apps/api` registers a different `/v1` route set.
+- **Paths:** `/v1` prefix; plural nouns; non-CRUD commands are `POST /v1/<resource>/{id}/<verb>`.
+- **JSON:** camelCase (the TypeScript code base already is). Responses are open (clients ignore unknown
+  fields); request bodies are closed (`z.strictObject`, unknown keys → 400).
+- **Ids:** `<prefix>_<8-40 [0-9a-z]>` minted by Station (`ten_ gst_ cnv_ trn_ prb_ cas_ inc_ act_ tex_
+  apr_ evd_ evl_ src_ res_ run_ fbk_ evt_ job_ fup_ ...`); `<prefix>-<id>` for ids mastered by the PMS /
+  data pack (`rsv- unt- prp- bld- cty- sml-`), passed through unchanged. Legacy `cas-`/`act-`/`tsk-`
+  + 12 hex stay valid until the case-core migration. Turn and utterance ids are minted by the client.
+- **Time:** ISO-8601 UTC with `Z`. Local stay dates/times always travel with an IANA time zone.
+  Money: integer minor units + currency.
+- **Pagination:** `?cursor=&limit=` → `{ data, nextCursor }` (opaque cursor, default 50, max 200).
+- **Errors:** RFC 9457 `application/problem+json` with a stable snake_case `type` (`ERROR_TYPES`).
+  Every `/v1` error — including ones raised by shared middleware — is problem+json; legacy routes keep
+  `{ error: { code, message } }` until they are removed.
+- **Idempotency-Key** on every non-GET call (only Better Auth credential exchange is exempt, because
+  replaying a sign-in would replay a session). Same key + body → replay with `Idempotency-Replayed: true`;
+  different body → 422 `idempotency_key_reused`; in flight → 409. Turns: `<turnId>:<revision>`. Intake:
+  the source event id.
+- **Concurrency:** `ETag` = case version on GET; `If-Match` on case commands; stale → 412.
+- **Async:** `202` = durably accepted, never "done".
+- **SSE:** frame `id: <cursor>`, `event: <type>`, `data: {"id","type","occurredAt","data"}`; resume with
+  `Last-Event-ID` or `?cursor=`; replays never re-run work; 15 s comment keep-alive.
+- **Security schemes:** `staffSession` (Better Auth cookie, TOTP-verified), `guestBearer`
+  (reservation-bound JWT with `guest:*` scopes), `intakeHmac` v1 (per-client key id; signature over
+  timestamp, method, path+query and body hash; each signature accepted once). Voice acting for a
+  verified guest sends HMAC + the guest bearer.
+- **Every operation** declares `operationId`, `x-audience`, `x-required-scopes` (all required, from the
+  `SCOPES` catalogue), `x-module` (owning `apps/api` folder), `x-idempotency`, `x-error-types`.
+  Role → scope mapping is the policy engine's (SEC-002); clients never send roles or scopes.
+- **Tenancy:** tenant from the credential only; every row and `RequestContext` carries `tenantId`.
+
+## Consequences
+
+- `packages/api-client` is regenerated/typed from `OPERATIONS` (operationId → method, path, body, response).
+- Changing the API is one reviewed commit: contracts + regenerated YAML + route + handler.
+- The legacy routes (`/tickets/*`, `/inbox`, `/guest/status`, `/intake/*`, ...) remain mounted next to
+  `/v1` and are deleted per surface once its client is migrated.
