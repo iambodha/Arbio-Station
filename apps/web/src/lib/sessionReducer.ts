@@ -214,10 +214,44 @@ function compareTranscriptItems(a: TranscriptItem, b: TranscriptItem): number {
   return a.id.localeCompare(b.id);
 }
 
+const MAX_COALESCED_SPEECH_GAP_MS = 2_500;
+const MAX_COALESCED_SPEECH_CHARS = 320;
+
+function joinSpeechFragments(left: string, right: string): string {
+  const a = left.trim();
+  const b = right.trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (/^[,.;:!?)]/.test(b)) return `${a}${b}`;
+  return `${a} ${b}`;
+}
+
+function canCoalesceOriginalSpeech(
+  prev: CaptionRow,
+  prevLastMs: number,
+  prevProvider: string,
+  next: TranscriptItem,
+  superseded: boolean
+): boolean {
+  if (prev.kind !== 'original' || next.kind !== 'original') return false;
+  if (prev.superseded || superseded) return false;
+  if (prev.revision > 0 || next.revision > 0 || Boolean(next.supersedes)) return false;
+  if (prevProvider === 'typed' || next.provider === 'typed') return false;
+  if (prev.role !== next.role || prev.language !== next.language || prev.modeEpoch !== next.modeEpoch) return false;
+  if (/[.!?…]\s*$/u.test(prev.text)) return false;
+  if (prev.text.length + 1 + next.text.length > MAX_COALESCED_SPEECH_CHARS) return false;
+  const nextMs = Date.parse(next.timestamp);
+  if (!Number.isFinite(prevLastMs) || !Number.isFinite(nextMs)) return false;
+  const gap = nextMs - prevLastMs;
+  return gap >= 0 && gap <= MAX_COALESCED_SPEECH_GAP_MS;
+}
+
 /**
  * Builds the current caption view while preserving correction provenance. Superseded
  * rows can be retained for the restricted inspector but are hidden from the compact
  * participant view so a correction does not resurface as current speech.
+ * Contiguous word-by-word STT fragments from the same speaker within a short utterance
+ * window are smoothly joined into natural sentences.
  */
 export function buildCaptionRows(items: TranscriptItem[], includeSuperseded = false): CaptionRow[] {
   const corrections = new Map<string, string>();
@@ -225,29 +259,49 @@ export function buildCaptionRows(items: TranscriptItem[], includeSuperseded = fa
     if (item.supersedes) corrections.set(item.supersedes, item.id);
   }
 
-  return [...items]
+  const sorted = [...items]
     .sort(compareTranscriptItems)
-    .filter((item) => includeSuperseded || !corrections.has(item.id))
-    .map((item) => {
-      const correctedBy = corrections.get(item.id);
-      const row: CaptionRow = {
-        id: item.id,
-        role: item.role,
-        speaker: participantLabel(item.role),
-        kind: item.kind,
-        kindLabel: captionKindLabel(item.kind),
-        language: item.language,
-        text: item.text,
-        timestamp: item.timestamp,
-        delivery: item.delivery,
-        final: item.final,
-        revision: item.revision,
-        superseded: correctedBy !== undefined,
-        modeEpoch: item.modeEpoch
-      };
-      if (correctedBy !== undefined) row.correctedBy = correctedBy;
-      return row;
-    });
+    .filter((item) => includeSuperseded || !corrections.has(item.id));
+
+  const rows: CaptionRow[] = [];
+  let prevLastMs = Number.NaN;
+  let prevProvider = '';
+
+  for (const item of sorted) {
+    const correctedBy = corrections.get(item.id);
+    const superseded = correctedBy !== undefined;
+    const prev = rows[rows.length - 1];
+
+    if (prev && canCoalesceOriginalSpeech(prev, prevLastMs, prevProvider, item, superseded)) {
+      prev.text = joinSpeechFragments(prev.text, item.text);
+      prev.final = item.final;
+      prevLastMs = Date.parse(item.timestamp);
+      prevProvider = item.provider;
+      continue;
+    }
+
+    const row: CaptionRow = {
+      id: item.id,
+      role: item.role,
+      speaker: participantLabel(item.role),
+      kind: item.kind,
+      kindLabel: captionKindLabel(item.kind),
+      language: item.language,
+      text: item.text,
+      timestamp: item.timestamp,
+      delivery: item.delivery,
+      final: item.final,
+      revision: item.revision,
+      superseded,
+      modeEpoch: item.modeEpoch
+    };
+    if (correctedBy !== undefined) row.correctedBy = correctedBy;
+    rows.push(row);
+    prevLastMs = Date.parse(item.timestamp);
+    prevProvider = item.provider;
+  }
+
+  return rows;
 }
 
 export function reduceServerEvent(state: ClientState, event: ServerEvent): ClientState {

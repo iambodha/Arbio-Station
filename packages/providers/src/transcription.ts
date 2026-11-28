@@ -37,6 +37,8 @@ const QUEUE_DRAIN_RETRY_MS = 100;
 const MAX_STT_QUEUE_CHUNKS = 96;
 const MAX_STT_QUEUE_BYTES = 512_000;
 const MAX_STT_QUEUE_AGE_MS = 5_000;
+const DEFAULT_UTTERANCE_SILENCE_MS = 1_100;
+const MAX_BUFFERED_SEGMENT_CHARS = 220;
 const GRADIUM_SUPPORTED_HINTS = new Set<string>(['en', 'de', 'fr', 'es', 'pt']);
 
 export interface TranscriptionOptions {
@@ -51,6 +53,7 @@ export interface TranscriptionAdapterDeps {
   connectTimeoutMs?: number;
   eosDrainTimeoutMs?: number;
   queueDrainIntervalMs?: number;
+  utteranceSilenceMs?: number;
   autoDetectLanguage?: boolean;
   now?: () => number;
 }
@@ -168,6 +171,10 @@ export async function connectTranscription(
     10,
     deps?.queueDrainIntervalMs ?? QUEUE_DRAIN_RETRY_MS
   );
+  const utteranceSilenceMs = Math.max(
+    50,
+    deps?.utteranceSilenceMs ?? DEFAULT_UTTERANCE_SILENCE_MS
+  );
   const fallbackLanguage: Language = parseContractLanguage(options.language) ?? 'en';
   const languageHint = resolveGradiumLanguageHint(options.language, deps?.autoDetectLanguage);
 
@@ -204,6 +211,15 @@ export async function connectTranscription(
   let flushIdCounter = 0;
   let pendingSegmentFlushId: number | null = null;
   let consecutiveInactivitySteps = 0;
+  let lastChunkWasPhrase = false;
+  let utteranceCommitTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearUtteranceCommitTimer = (): void => {
+    if (utteranceCommitTimer !== null) {
+      clearTimeout(utteranceCommitTimer);
+      utteranceCommitTimer = null;
+    }
+  };
 
   const audioQueue = new BoundedQueue<Uint8Array>({
     maxItems: MAX_STT_QUEUE_CHUNKS,
@@ -267,13 +283,27 @@ export async function connectTranscription(
     });
 
     if (final) {
+      clearUtteranceCommitTimer();
       segmentText = '';
       segmentLanguage = undefined;
       segmentStartMs = undefined;
       segmentStopMs = undefined;
       pendingSegmentFlushId = null;
       consecutiveInactivitySteps = 0;
+      lastChunkWasPhrase = false;
     }
+  };
+
+  const armUtteranceCommitTimer = (): void => {
+    clearUtteranceCommitTimer();
+    if (closing || closed || !segmentText.trim()) return;
+    utteranceCommitTimer = setTimeout(() => {
+      utteranceCommitTimer = null;
+      if (!closed && segmentText.trim().length > 0) {
+        emitSegment(true);
+      }
+    }, utteranceSilenceMs);
+    utteranceCommitTimer.unref?.();
   };
 
   const sendJson = (payload: Record<string, unknown>): boolean => {
@@ -415,6 +445,10 @@ export async function connectTranscription(
 
       case 'text': {
         if (typeof msg.text === 'string' && msg.text.trim().length > 0) {
+          clearUtteranceCommitTimer();
+          const trimmedToken = msg.text.trim();
+          lastChunkWasPhrase =
+            trimmedToken.split(/\s+/).length >= 2 || /[.!?…]\s*$/u.test(trimmedToken);
           if (segmentStartMs === undefined) {
             segmentStartMs =
               typeof msg.start_s === 'number' && Number.isFinite(msg.start_s) && msg.start_s >= 0
@@ -436,7 +470,23 @@ export async function connectTranscription(
           typeof msg.stop_s === 'number' && Number.isFinite(msg.stop_s) && msg.stop_s >= 0
             ? Math.round(msg.stop_s * 1000)
             : undefined;
-        emitSegment(true, stopMs);
+        if (stopMs !== undefined) {
+          segmentStopMs = stopMs;
+        }
+        // Gradium ASR emits `end_text` after each individual word's alignment span.
+        // Commit immediately only when we have sentence-ending punctuation, a multi-word phrase chunk,
+        // or a long clause; otherwise keep growing one live sentence until VAD silence or pause timeout.
+        const endsWithSentencePunct = /[.!?…]\s*$/u.test(segmentText);
+        if (
+          endsWithSentencePunct ||
+          lastChunkWasPhrase ||
+          segmentText.length >= MAX_BUFFERED_SEGMENT_CHARS ||
+          closing
+        ) {
+          emitSegment(true, stopMs);
+        } else if (segmentText.trim().length > 0) {
+          armUtteranceCommitTimer();
+        }
         break;
       }
 
@@ -514,6 +564,7 @@ export async function connectTranscription(
     healthState: 'failed' | 'degraded' = 'failed',
     healthDetail = errorMessage
   ): void {
+    clearUtteranceCommitTimer();
     clearDrainRetryTimer();
     audioQueue.clear();
     lastEnqueuedAt = null;
@@ -653,6 +704,9 @@ export async function connectTranscription(
     sendAudio(frame: AudioInput): void {
       if (closing || closed) return;
 
+      if (frame.modeEpoch > streamTracker.activeEpoch && segmentText.trim().length > 0) {
+        emitSegment(true);
+      }
       const check = streamTracker.accept(frame);
       if (!check.ok) {
         if (check.reason === 'invalid_pcm' || check.reason === 'invalid_sample_rate') {
@@ -718,6 +772,7 @@ export async function connectTranscription(
         }
 
         closing = true;
+        clearUtteranceCommitTimer();
         audioQueue.clear();
         lastEnqueuedAt = null;
         clearDrainRetryTimer();

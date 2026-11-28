@@ -1151,6 +1151,47 @@ describe('Gradium Original STT adapter (connectTranscription)', () => {
     expect(stalledSocket.terminated).toBe(true);
     expect(timeoutRec.errors).toEqual([]);
   });
+
+  it('coalesces single-word Gradium end_text bursts into one live sentence and commits cleanly after silence', async () => {
+    const rec = createCallbackRecorder();
+    let socket!: FakeWebSocket;
+
+    const stt = await connectTranscription(
+      makeConfig(),
+      { language: 'en', role: 'guest', participantId: 'guest-words', modeEpoch: 1 },
+      rec.callbacks,
+      {
+        utteranceSilenceMs: 60,
+        createWebSocket: (url, headers) => {
+          socket = new FakeWebSocket(url, headers);
+          queueMicrotask(() => socket.serverOpen());
+          return socket;
+        },
+      }
+    );
+
+    socket.serverSend({ type: 'ready' });
+    socket.serverSend({ type: 'text', text: 'hey', start_s: 0.1 });
+    socket.serverSend({ type: 'end_text', stop_s: 0.25 });
+    socket.serverSend({ type: 'text', text: 'my', start_s: 0.3 });
+    socket.serverSend({ type: 'end_text', stop_s: 0.45 });
+    socket.serverSend({ type: 'text', text: 'heater', start_s: 0.5 });
+    socket.serverSend({ type: 'end_text', stop_s: 0.8 });
+
+    // While words are still streaming back-to-back, they grow a single interim utterance (not 3 final rows)
+    expect(rec.transcripts.every((t) => t.final === false)).toBe(true);
+    expect(rec.transcripts.at(-1)?.text).toBe('hey my heater');
+
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(rec.transcripts.at(-1)).toMatchObject({
+      text: 'hey my heater',
+      startMs: 100,
+      endMs: 800,
+      final: true,
+    });
+
+    await stt.close();
+  });
 });
 
 describe('Gradium Native S2S Speech Translation adapter (connectTranslation)', () => {

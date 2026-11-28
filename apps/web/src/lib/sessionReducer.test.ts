@@ -81,6 +81,22 @@ describe('caption corrections', () => {
     expect(rows.find((row) => row.id === 'source')?.kindLabel).toBe('Original');
     expect(rows.find((row) => row.id === 'rendition')?.kindLabel).toBe('Translation');
   });
+
+  it('coalesces word-by-word STT fragments into readable sentences while splitting on pauses, punctuation, and assistant turns', () => {
+    const w1 = transcriptItem({ id: 'w1', text: 'basically', provider: 'gradium-stt', timestamp: '2026-01-01T10:00:01.000Z' });
+    const w2 = transcriptItem({ id: 'w2', text: 'the', provider: 'gradium-stt', timestamp: '2026-01-01T10:00:01.300Z' });
+    const w3 = transcriptItem({ id: 'w3', text: "heater's", provider: 'gradium-stt', timestamp: '2026-01-01T10:00:01.650Z' });
+    const w4 = transcriptItem({ id: 'w4', text: 'broken', provider: 'gradium-stt', timestamp: '2026-01-01T10:00:01.950Z', final: false });
+    const ai = transcriptItem({ id: 'ai1', role: 'arbio-station', kind: 'assistant', text: 'Let me check that.', provider: 'gemini-live', timestamp: '2026-01-01T10:00:02.500Z' });
+    const w5 = transcriptItem({ id: 'w5', text: 'okay', provider: 'gradium-stt', timestamp: '2026-01-01T10:00:06.000Z' });
+    const w6 = transcriptItem({ id: 'w6', text: 'thanks', provider: 'gradium-stt', timestamp: '2026-01-01T10:00:06.400Z' });
+
+    const rows = buildCaptionRows([w1, w2, w3, w4, ai, w5, w6], false);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({ id: 'w1', text: "basically the heater's broken", final: false });
+    expect(rows[1]).toMatchObject({ id: 'ai1', text: 'Let me check that.' });
+    expect(rows[2]).toMatchObject({ id: 'w5', text: 'okay thanks', final: true });
+  });
 });
 
 describe('guidance currency', () => {
