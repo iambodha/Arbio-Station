@@ -25,10 +25,10 @@ function caseMarkdownWriter(): Plugin {
         const m = /^\/([^/]+)\/markdown\/?$/.exec(req.url?.split('?')[0] ?? '');
         if (req.method !== 'POST' || !m) return next();
         const fail = (code: number) => { res.statusCode = code; res.end(); };
-        // Cross-site forms can send text/plain without preflight, so require JSON and a same-origin Origin.
+        // Fixed allowlists (never derived from the request): blocks cross-site forms and DNS rebinding.
+        const hosts = ['localhost:5174', '127.0.0.1:5174'];
         const origin = req.headers.origin;
-        const okOrigins = ['http://localhost:5174', 'http://127.0.0.1:5174', `http://${req.headers.host}`];
-        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '') || (origin && !okOrigins.includes(origin))) return fail(403);
+        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '') || !origin || !OWN.has(origin) || !hosts.includes(req.headers.host ?? '')) return fail(403);
         let caseId: string;
         try { caseId = decodeURIComponent(m[1]!); } catch { return fail(400); }
         if (!CASE_ID.test(caseId)) return fail(400);
