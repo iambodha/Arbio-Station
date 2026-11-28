@@ -6,6 +6,7 @@ import type { AppNotification } from '../clients/types';
 import { formatDate, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { EmptyState } from '../ui/EmptyState';
+import { ErrorState } from '../ui/ErrorState';
 import { Loading } from '../ui/Loading';
 
 /** Rendered inside the bell Sheet. Tapping an entry marks it read, goes to its link (relative to the stay), then closes. */
@@ -14,9 +15,11 @@ export default function NotificationsPanel({ onClose }: { onClose(): void }) {
   const { reservationId, stay } = useStay();
   const navigate = useNavigate();
   const [items, setItems] = useState<AppNotification[] | null>(null);
-  const load = useCallback(() => { void clients.notifications.list(reservationId).then(setItems); }, [reservationId]);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => { clients.notifications.list(reservationId).then(r => { setFailed(false); setItems(r); }, () => setFailed(true)); }, [reservationId]);
   useEffect(() => { load(); return clients.notifications.subscribe(load); }, [load]);
 
+  if (failed) return <ErrorState onRetry={load} />;
   if (!items) return <Loading />;
   if (!items.length) return <EmptyState title={t('notifications.empty')} />;
 

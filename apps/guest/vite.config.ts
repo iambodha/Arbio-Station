@@ -25,11 +25,17 @@ function caseMarkdownWriter(): Plugin {
         const m = /^\/([^/]+)\/markdown\/?$/.exec(req.url?.split('?')[0] ?? '');
         if (req.method !== 'POST' || !m) return next();
         const fail = (code: number) => { res.statusCode = code; res.end(); };
-        const caseId = decodeURIComponent(m[1]!);
+        // Cross-site forms can send text/plain without preflight, so require JSON and a same-origin Origin.
+        const origin = req.headers.origin;
+        const okOrigins = ['http://localhost:5174', 'http://127.0.0.1:5174', `http://${req.headers.host}`];
+        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '') || (origin && !okOrigins.includes(origin))) return fail(403);
+        let caseId: string;
+        try { caseId = decodeURIComponent(m[1]!); } catch { return fail(400); }
         if (!CASE_ID.test(caseId)) return fail(400);
-        let body = '';
-        req.on('data', c => { body += c; if (body.length > 1_000_000) { fail(413); req.destroy(); } });
+        let body = '', done = false;
+        req.on('data', c => { if (done) return; body += c; if (body.length > 1_000_000) { done = true; fail(413); req.destroy(); } });
         req.on('end', () => {
+          if (done) return;
           try {
             const { reservationId, markdown } = JSON.parse(body) as { reservationId?: unknown; markdown?: unknown };
             if (typeof reservationId !== 'string' || !RESERVATION_ID.test(reservationId) || typeof markdown !== 'string') return fail(400);
