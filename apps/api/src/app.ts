@@ -6,7 +6,7 @@ import { auditRoutes } from './audit/routes.js';
 import type { Auth } from './auth/better-auth.js';
 import { type GuestTokens, requireGuest } from './auth/guest-token.js';
 import { authRoutes } from './auth/routes.js';
-import { requireStaff, staffIdentityOf } from './auth/staff.js';
+import { requireStaff, requireStaffRole, staffIdentityOf } from './auth/staff.js';
 import { type AppContext, type AppEnv, staffActorOf } from './context.js';
 import type { Db } from './db/client.js';
 import type { Env } from './env.js';
@@ -29,6 +29,7 @@ import {
   rateLimit,
 } from './security/rate-limit.js';
 import type { ZenHooks } from './security/zen.js';
+import { demoRoutes } from './station/demo-routes.js';
 import { guestRoutes } from './station/guest-routes.js';
 import type { StationHolder } from './station/holder.js';
 import { intakeRoutes, staffRoutes } from './station/routes.js';
@@ -209,6 +210,12 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   // Guests (token scoped to one reservation).
   app.use('/guest/*', kit.requireGuest);
   if (station) app.route('/guest', guestRoutes(station));
+
+  // Demo controls: only with DEMO_MODE=true, only for leads (2FA-verified like every staff route).
+  if (station && deps.pack && env.demoMode) {
+    app.use('/demo/*', kit.requireStaff, requireStaffRole('lead'));
+    app.route('/demo', demoRoutes(station, deps.pack, bus));
+  }
 
   deps.extend?.(app, kit);
   return app;
