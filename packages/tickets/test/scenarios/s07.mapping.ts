@@ -7,12 +7,14 @@
  * after Sunday 10:00 the repair is low and a move is proposed; the 14:20 Airbnb booking for
  * Top 12 (29.11–2.12, 2 guests) takes the last free unit and the repair becomes urgent.
  */
-import { relocationProposal } from '../../src/agent/repair-proposals.js';
+import type { PlannerInput, PlannerTrigger } from '../../src/agent/planner.js';
+import { createRulePlanner } from '../../src/agent/rule-planner.js';
 import { defaultConfig } from '../../src/config/index.js';
 import type { ArbioDataSource } from '../../src/data/source.js';
 import type { Case } from '../../src/domain/case.js';
 import type { CommandInput } from '../../src/domain/commands.js';
 import type { CaseEvent } from '../../src/domain/events.js';
+import { GuestCaseInputSchema } from '../../src/domain/guest-case.js';
 import type { NewReservation, OccupancyChange } from '../../src/domain/priority.js';
 import { jobFromRecord } from '../../src/jobs/job.js';
 import { assessPriority } from '../../src/priority/assess.js';
@@ -61,6 +63,23 @@ export const newBookingFrom = (event: SituationEvent, data: ArbioDataSource): Oc
   };
 };
 
+const RULES = createRulePlanner();
+
+const plannerInputFor = (
+  world: TestWorld,
+  tickets: readonly Case[],
+  data: ArbioDataSource,
+  trigger: PlannerTrigger,
+): PlannerInput => ({
+  trigger,
+  tickets,
+  data,
+  jobs: world.plan.snapshot(),
+  config: defaultConfig,
+  now: world.clock.now(),
+  ids: world.ids,
+});
+
 export const setupS07 = async (world: TestWorld): Promise<S07State> => {
   const { service } = world;
   const exec = async (input: CommandInput) => must(await service.execute(input));
@@ -106,17 +125,18 @@ export const setupS07 = async (world: TestWorld): Promise<S07State> => {
   // Building-aware priority at intake: the system applies it, the agent proposes the move.
   const assessment = assessPriority(repair, data, now, { jobs: data.jobs().map(jobFromRecord) });
   await exec({ type: 'ApplyPriorityAssessment', caseId: repair.id, actor: system, assessment });
-  const current = (await service.get(repair.id)) as Case;
-  const proposal = relocationProposal({
-    ticket: current,
-    assessment,
-    data,
-    now,
-    ids: world.ids,
-    config: defaultConfig,
-    trigger: { kind: 'guest_case', ref: 'S07-shower-0930' },
-  });
-  if (proposal) await exec({ type: 'RecordProposal', caseId: repair.id, actor: bot, proposal });
+  const proposals = await RULES.plan(
+    plannerInputFor(world, await service.list(), data, {
+      kind: 'guest_case',
+      guestCase: GuestCaseInputSchema.parse(
+        guestCase({ extractionId: 'S07-shower-0930', reservationId: ARJUN, category: 'equipment' }),
+      ),
+      ticketId: repair.id,
+    }),
+  );
+  for (const proposal of proposals) {
+    await exec({ type: 'RecordProposal', caseId: repair.id, actor: bot, proposal });
+  }
   return {
     repairId: repair.id,
     stayId: stay.id,
@@ -149,6 +169,15 @@ export const handlersS07 = (world: TestWorld, s: S07State): Record<string, Situa
         now: world.clock.now(),
       });
       for (const command of commands) s.reassessEvents.push(...(await exec(command)).events);
+      // The agent reacts to the same change: no free unit any more → repair now.
+      const proposals = await RULES.plan(
+        plannerInputFor(world, await service.list(), s.data, { kind: 'occupancy_change', change }),
+      );
+      for (const proposal of proposals) {
+        if (proposal.ticketId) {
+          await exec({ type: 'RecordProposal', caseId: proposal.ticketId, actor: bot, proposal });
+        }
+      }
     },
     'S07 2026-11-28T16:00': note(
       'If another flat: the guest needs a proper desk and a stable internet connection.',

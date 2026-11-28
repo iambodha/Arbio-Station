@@ -4,7 +4,7 @@ import { applyPriorityFloors, regionTeamOf } from '../core/queries.js';
 import type { ReservationRecord } from '../data/schemas.js';
 import type { ArbioDataSource } from '../data/source.js';
 import { findBackupCodeConflict } from '../detectors/lock-battery.js';
-import type { Proposal, ProposalStep } from '../domain/agent.js';
+import type { Proposal, ProposalStep, ProposalTrigger } from '../domain/agent.js';
 import type { Case } from '../domain/case.js';
 import type { Command, ProposedCase } from '../domain/commands.js';
 import { type Category, GUEST_OWNER_TEAM } from '../domain/enums.js';
@@ -707,7 +707,18 @@ const planFor = (ctx: Ctx): Result<StepPlan, DomainError> => {
  * details), UNKNOWN_RESERVATION, UNKNOWN_TICKET, RESERVATION_NOT_IN_CASE (another guest's ticket).
  * Without a ticket the first step opens one (open_ticket) and later steps use NEW_TICKET_REF.
  */
-export const mapIntent = (raw: Intent, input: PlannerInput): Result<Proposal, DomainError> => {
+export interface MapIntentOptions {
+  /** Where the request came from when it is not a bot intent (e.g. an extracted guest case). */
+  readonly trigger?: ProposalTrigger;
+  /** Replaces the default "the bot understood" reason. */
+  readonly origin?: Reason;
+}
+
+export const mapIntent = (
+  raw: Intent,
+  input: PlannerInput,
+  opts: MapIntentOptions = {},
+): Result<Proposal, DomainError> => {
   const parsed = IntentSchema.safeParse(raw);
   if (!parsed.success) {
     return err(
@@ -772,18 +783,19 @@ export const mapIntent = (raw: Intent, input: PlannerInput): Result<Proposal, Do
   return ok(
     buildProposal(
       {
-        trigger: { kind: 'intent', ref: intent.intentId },
+        trigger: opts.trigger ?? { kind: 'intent', ref: intent.intentId },
         ticketId: ticket?.id ?? null,
         title: plan.value.title ?? LABEL[intent.kind],
         summary: plan.value.summary,
         steps: [...opening, ...plan.value.steps],
         alternatives: plan.value.alternatives ?? [],
         reasons: [
-          reason(
-            'intent',
-            `The ${intent.channel} bot understood: ${LABEL[intent.kind].toLowerCase()}.`,
-            [evidence],
-          ),
+          opts.origin ??
+            reason(
+              'intent',
+              `The ${intent.channel} bot understood: ${LABEL[intent.kind].toLowerCase()}.`,
+              [evidence],
+            ),
           ...plan.value.reasons,
         ],
         confidence: intent.confidence,

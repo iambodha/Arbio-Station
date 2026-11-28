@@ -102,6 +102,25 @@ describe('Scenario S07: a new booking takes the last free unit in Hofgarten', ()
     expectNoPersonalData(s.reassessEvents, world.service.data);
   });
 
+  it('the rule planner reacts to the same change: repair now, a move elsewhere only as an alternative', () => {
+    const after = s.snapshots['14:25'] as Case;
+    expect(after.proposals).toHaveLength(2);
+    const repairNow = after.proposals[1];
+    expect(repairNow?.trigger).toEqual({ kind: 'occupancy_change', ref: NEW_BOOKING_KEY });
+    expect(repairNow?.title).toBe('Repair Hofgarten Classic 3 now: no free unit for a move');
+    expect(repairNow?.steps.map((st) => st.kind)).toEqual(['open_subticket', 'guest_message']);
+    expect(repairNow?.steps[0]).toMatchObject({
+      subticket: {
+        kind: 'organise_technician',
+        owningTeam: 'property_management_at',
+        priority: 'urgent',
+      },
+    });
+    expect(repairNow?.alternatives.map((a) => a.id)).toEqual(['book_hotel']);
+    expect(validatePlannerOutput(after.proposals).ok).toBe(true);
+    expectNoPersonalData(after.proposals, world.service.data);
+  });
+
   it('the urgent repair gets a 5-minute response SLA and the stay-change case is untouched', async () => {
     const after = s.snapshots['14:25'] as Case;
     expect(after.dueAt).toBe('2026-11-28T13:25:00.000Z');
