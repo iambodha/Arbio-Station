@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "dev": "tsx --conditions=source watch --env-file-if-exists=.env src/index.ts",
+    "dev": "tsx watch --conditions=source --env-file-if-exists=.env src/index.ts",
     "start": "node --require @aikidosec/firewall/instrument --env-file-if-exists=.env dist/index.js",
     "seed": "tsx --conditions=source --env-file-if-exists=.env src/scripts/seed.ts",
     "db:generate": "drizzle-kit generate",
