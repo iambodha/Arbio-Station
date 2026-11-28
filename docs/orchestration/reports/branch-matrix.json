@@ -1,0 +1,380 @@
+{
+  "generatedAt": "2026-11-28T20:14:16.030Z",
+  "repository": "iambodha/Arbio-Station",
+  "refspec": "refs/remotes/origin/* after git fetch origin --prune",
+  "base": {
+    "branch": "origin/integration",
+    "sha": "c3401bffbd1bbcebdc65ecc875844dd181723030",
+    "lastCommit": {
+      "date": "2026-11-28T19:38:56+01:00",
+      "author": "Myron Sydorov <bymyronsydorov@gmail.com>",
+      "subject": "chore: lock @tavily/core for apps/voice (declared but missing from the lockfile)"
+    }
+  },
+  "aheadBehindSemantics": "ahead = commits on branch not reachable from origin/integration; behind = commits on origin/integration not reachable from branch",
+  "remoteHead": "origin/HEAD -> origin/main (symbolic ref, not listed as a branch row)",
+  "branches": [
+    {
+      "branch": "origin/UI_for_users",
+      "sha": "acd83a968e6c9e237b051b0c459cdf77a2e77e9c",
+      "parents": [
+        "49a00e5059abb58f97e7d5649d2ad952fd704d53"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T18:01:41+01:00",
+        "author": "yashveer-ux <ysookun321@gmail.com>",
+        "subject": "fix(guest): reach live Gemini voice through the dev proxy"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 83,
+        "mergeBase": "acd83a968e6c9e237b051b0c459cdf77a2e77e9c",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "incorporated — ancestor of integration; original guest application is now apps/web"
+    },
+    {
+      "branch": "origin/development",
+      "sha": "0d94793716ebd89b493ba482bc0fb241faae8904",
+      "parents": [
+        "fd6b82191251d5bfe8cb726390ac45b411766c83"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T12:28:18+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "Add tasks.md"
+      },
+      "comparedToIntegration": {
+        "ahead": 1,
+        "behind": 125,
+        "mergeBase": "fd6b82191251d5bfe8cb726390ac45b411766c83",
+        "ancestorOfIntegration": false,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [
+        "tasks.md"
+      ],
+      "diffStat": "tasks.md | 11 +++++++++++\n 1 file changed, 11 insertions(+)",
+      "uniqueCommits": [
+        {
+          "sha": "0d94793716ebd89b493ba482bc0fb241faae8904",
+          "date": "2026-11-28T12:28:18+01:00",
+          "subject": "Add tasks.md"
+        }
+      ],
+      "verdict": "placeholder — one unique commit adds only tasks.md",
+      "tasksMd": "# Development — Tasks\n\n## To Do\n- [ ] Set up dev environment\n- [ ] Configure build tooling\n- [ ] Set up CI / linting\n- [ ] Write contribution guidelines\n\n## In Progress\n\n## Done"
+    },
+    {
+      "branch": "origin/feat/voice-to-ticket",
+      "sha": "f1466196d23932dd6c7cd8359589689bd89131f0",
+      "parents": [
+        "1ef290bca1df2f73b1874c92829bbf3b61b0f2b9"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T18:52:30+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "feat(concierge): add location-aware Tavily fast search, page extract, companion cards, and stay actions"
+      },
+      "comparedToIntegration": {
+        "ahead": 2,
+        "behind": 120,
+        "mergeBase": "c3021b06587b949b1250cfb178cd9e1fe35d40db",
+        "ancestorOfIntegration": false,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [
+        "apps",
+        "package.json",
+        "packages",
+        "pnpm-lock.yaml",
+        "tests"
+      ],
+      "diffStat": "apps/server/src/config.ts                       |   3 +-\n apps/server/src/v2t.ts                          | 684 +++++++++++++++++++++++-\n apps/web/src/components/SourceCards.tsx         | 108 +++-\n apps/web/src/components/WorkflowTraceCanvas.tsx |   6 +-\n apps/web/src/lib/protocol.ts                    |   9 +-\n apps/web/src/styles.css                         |  57 ++\n package.json                                    |   1 +\n packages/context/src/adapters.test.ts           | 111 +++-\n packages/context/src/adapters/tavily.ts         | 465 ++++++++++++++--\n packages/context/src/index.ts                   |  16 +-\n packages/contracts/src/index.ts                 |   6 +-\n packages/core/src/records.ts                    |   7 +-\n packages/core/src/runtime.test.ts               |  44 ++\n packages/core/src/runtime.ts                    | 153 +++++-\n packages/core/src/store.ts                      |  12 +\n packages/core/src/views.ts                      |   7 +-\n packages/prompts/src/voice.ts                   |  10 +-\n packages/providers/src/voice.ts                 | 257 ++++++++-\n pnpm-lock.yaml                                  | 121 +++++\n tests/integration/concierge-robot.test.ts       | 410 ++++++++++++++\n 20 files changed, 2383 insertions(+), 104 deletions(-)",
+      "uniqueCommits": [
+        {
+          "sha": "f1466196d23932dd6c7cd8359589689bd89131f0",
+          "date": "2026-11-28T18:52:30+01:00",
+          "subject": "feat(concierge): add location-aware Tavily fast search, page extract, companion cards, and stay actions"
+        },
+        {
+          "sha": "1ef290bca1df2f73b1874c92829bbf3b61b0f2b9",
+          "date": "2026-11-28T18:26:34+01:00",
+          "subject": "fix(voice): prevent dropped turns with START_SENSITIVITY_HIGH, mid-speech guidance deferral, and Gradium dead-air rescue"
+        }
+      ],
+      "verdict": "incorporated semantically — two commits are still ahead by SHA, but same-subject reapplications 1e66648 and bcf9851 are in integration under apps/voice"
+    },
+    {
+      "branch": "origin/features",
+      "sha": "b9adbde817cc267683afa7ec701fe516107b5734",
+      "parents": [
+        "fd6b82191251d5bfe8cb726390ac45b411766c83"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T12:28:17+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "Add tasks.md"
+      },
+      "comparedToIntegration": {
+        "ahead": 1,
+        "behind": 125,
+        "mergeBase": "fd6b82191251d5bfe8cb726390ac45b411766c83",
+        "ancestorOfIntegration": false,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [
+        "tasks.md"
+      ],
+      "diffStat": "tasks.md | 12 ++++++++++++\n 1 file changed, 12 insertions(+)",
+      "uniqueCommits": [
+        {
+          "sha": "b9adbde817cc267683afa7ec701fe516107b5734",
+          "date": "2026-11-28T12:28:17+01:00",
+          "subject": "Add tasks.md"
+        }
+      ],
+      "verdict": "placeholder — one unique commit adds only tasks.md",
+      "tasksMd": "# Features — Tasks\n\nFeature backlog and tracking.\n\n## To Do\n- [ ] List planned features\n- [ ] Prioritize feature roadmap\n- [ ] Define acceptance criteria per feature\n\n## In Progress\n\n## Done"
+    },
+    {
+      "branch": "origin/hardware",
+      "sha": "b681deb70b0f53c41a5a71591293e841297f400d",
+      "parents": [
+        "fd6b82191251d5bfe8cb726390ac45b411766c83"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T12:28:25+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "Add tasks.md"
+      },
+      "comparedToIntegration": {
+        "ahead": 1,
+        "behind": 125,
+        "mergeBase": "fd6b82191251d5bfe8cb726390ac45b411766c83",
+        "ancestorOfIntegration": false,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [
+        "tasks.md"
+      ],
+      "diffStat": "tasks.md | 11 +++++++++++\n 1 file changed, 11 insertions(+)",
+      "uniqueCommits": [
+        {
+          "sha": "b681deb70b0f53c41a5a71591293e841297f400d",
+          "date": "2026-11-28T12:28:25+01:00",
+          "subject": "Add tasks.md"
+        }
+      ],
+      "verdict": "placeholder — one unique commit adds only tasks.md",
+      "tasksMd": "# Hardware — Tasks\n\n## To Do\n- [ ] Inventory hardware components\n- [ ] Set up interfaces (GPIO / serial / USB)\n- [ ] Sensor / peripheral integration\n- [ ] Power management\n\n## In Progress\n\n## Done"
+    },
+    {
+      "branch": "origin/integration",
+      "sha": "c3401bffbd1bbcebdc65ecc875844dd181723030",
+      "parents": [
+        "0f6e1a7bfd273821d596579eaa4b12227fa6a6b8"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T19:38:56+01:00",
+        "author": "Myron Sydorov <bymyronsydorov@gmail.com>",
+        "subject": "chore: lock @tavily/core for apps/voice (declared but missing from the lockfile)"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 0,
+        "mergeBase": "c3401bffbd1bbcebdc65ecc875844dd181723030",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": true
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "base — candidate canonical integration branch"
+    },
+    {
+      "branch": "origin/lane-api-int",
+      "sha": "22f354e378bd5ea23b21206d800326457d3c8abf",
+      "parents": [
+        "9f007bb3c82ff9cd494764822fbef32ab080f199"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T18:33:22+01:00",
+        "author": "Myron Sydorov <bymyronsydorov@gmail.com>",
+        "subject": "feat(e2e): pnpm e2e / e2e:local demo storyline smoke test, Dockerfile, root .env.example"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 19,
+        "mergeBase": "22f354e378bd5ea23b21206d800326457d3c8abf",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "incorporated — ancestor of integration; API lane merged"
+    },
+    {
+      "branch": "origin/lane-ui-int",
+      "sha": "98e4764cb7196037aff4078676ed72e2f96a35f7",
+      "parents": [
+        "afa2e6165bc6be74803e102fc838550f9d921501"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T18:32:08+01:00",
+        "author": "Myron Sydorov <bymyronsydorov@gmail.com>",
+        "subject": "feat(web): staff inbox, ticket tree, buildings, demo bar and guest link under /staff"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 19,
+        "mergeBase": "98e4764cb7196037aff4078676ed72e2f96a35f7",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "incorporated — ancestor of integration; UI lane merged"
+    },
+    {
+      "branch": "origin/lane-voice-int",
+      "sha": "5e5042ce36a1fb9d73194eb9f8694feeea74b829",
+      "parents": [
+        "e683f9fc0558d833d4abb53978a6975316a59fca"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T18:31:42+01:00",
+        "author": "Myron Sydorov <bymyronsydorov@gmail.com>",
+        "subject": "feat(voice): intake via api-client, reservation linking, status read-back, code guard"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 20,
+        "mergeBase": "5e5042ce36a1fb9d73194eb9f8694feeea74b829",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "incorporated — ancestor of integration; voice lane merged"
+    },
+    {
+      "branch": "origin/main",
+      "sha": "70d2ad61893c2050d625f7d82448212df245e77c",
+      "parents": [
+        "4f11f2f0e1f35b995466857f21e10be43658be57"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T13:24:04+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "Untrack .DS_Store"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 119,
+        "mergeBase": "70d2ad61893c2050d625f7d82448212df245e77c",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "incorporated — ancestor of integration; dataset/initial setup only, not a product branch"
+    },
+    {
+      "branch": "origin/ticket-system",
+      "sha": "a42e680235aac2a0108bfbd49bb7316df0cacb7d",
+      "parents": [
+        "d0342711961d0b371318c8e9e26cfd401272fff7"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T18:41:02+01:00",
+        "author": "Myron Sydorov <bymyronsydorov@gmail.com>",
+        "subject": "fix(api): review findings: demo path, audit stream, guest links, moves, learning, dedupe"
+      },
+      "comparedToIntegration": {
+        "ahead": 1,
+        "behind": 71,
+        "mergeBase": "d0342711961d0b371318c8e9e26cfd401272fff7",
+        "ancestorOfIntegration": false,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [
+        "SECURITY.md",
+        "apps",
+        "packages"
+      ],
+      "diffStat": "SECURITY.md                                 |  22 +-\n apps/api/README.md                          |  18 +-\n apps/api/src/app.ts                         |  25 +-\n apps/api/src/bootstrap.ts                   |   6 +-\n apps/api/src/db/read-models.ts              |  11 +-\n apps/api/src/station/guest-routes.ts        |   2 +-\n apps/api/src/station/routes.ts              |  97 +++++-\n apps/api/src/station/station.ts             | 510 ++++++++++++++++++++++------\n apps/api/src/store/postgres-event-store.ts  |  22 +-\n apps/api/test/helpers/review.ts             |   2 +\n apps/api/test/helpers/station.ts            |  18 +-\n apps/api/test/review-fixes.test.ts          | 317 +++++++++++++++++\n packages/tickets/CONTRACT.md                |  24 +-\n packages/tickets/RULES.md                   |  12 +-\n packages/tickets/src/demo/script.ts         |  14 +\n packages/tickets/src/domain/priority.ts     |  10 +-\n packages/tickets/src/domain/station.ts      |   6 +-\n packages/tickets/src/exports/integration.ts |   2 +\n 18 files changed, 965 insertions(+), 153 deletions(-)",
+      "uniqueCommits": [
+        {
+          "sha": "a42e680235aac2a0108bfbd49bb7316df0cacb7d",
+          "date": "2026-11-28T18:41:02+01:00",
+          "subject": "fix(api): review findings: demo path, audit stream, guest links, moves, learning, dedupe"
+        }
+      ],
+      "verdict": "incorporated semantically — one commit is still ahead by SHA, but same-subject reapplication a272335 is in integration"
+    },
+    {
+      "branch": "origin/ticketing",
+      "sha": "d0447713a41edd66878d2890cd4c836c7a92ee9c",
+      "parents": [
+        "fd6b82191251d5bfe8cb726390ac45b411766c83"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T12:28:19+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "Add tasks.md"
+      },
+      "comparedToIntegration": {
+        "ahead": 1,
+        "behind": 125,
+        "mergeBase": "fd6b82191251d5bfe8cb726390ac45b411766c83",
+        "ancestorOfIntegration": false,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [
+        "tasks.md"
+      ],
+      "diffStat": "tasks.md | 11 +++++++++++\n 1 file changed, 11 insertions(+)",
+      "uniqueCommits": [
+        {
+          "sha": "d0447713a41edd66878d2890cd4c836c7a92ee9c",
+          "date": "2026-11-28T12:28:19+01:00",
+          "subject": "Add tasks.md"
+        }
+      ],
+      "verdict": "placeholder — one unique commit adds only tasks.md",
+      "tasksMd": "# Ticketing — Tasks\n\n## To Do\n- [ ] Design ticket data model\n- [ ] Ticket creation / purchase flow\n- [ ] Ticket validation\n- [ ] Receipt / QR generation\n\n## In Progress\n\n## Done"
+    },
+    {
+      "branch": "origin/voice",
+      "sha": "c42ed991132e609e9743c4b1e79a058f58e705bc",
+      "parents": [
+        "f94436d14a0b2fda9dac7da976ee56adb8201085"
+      ],
+      "lastCommit": {
+        "date": "2026-11-28T14:12:52+01:00",
+        "author": "iambodha <165776420+iambodha@users.noreply.github.com>",
+        "subject": "Add graphify knowledge graph of the architecture"
+      },
+      "comparedToIntegration": {
+        "ahead": 0,
+        "behind": 124,
+        "mergeBase": "c42ed991132e609e9743c4b1e79a058f58e705bc",
+        "ancestorOfIntegration": true,
+        "integrationAncestorOfBranch": false
+      },
+      "changedTopLevelPaths": [],
+      "diffStat": "",
+      "uniqueCommits": [],
+      "verdict": "incorporated — ancestor of integration; original Gemini Live/Bipo voice stack preserved under apps/voice"
+    }
+  ]
+}
