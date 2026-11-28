@@ -41,3 +41,12 @@ occupancy facts (S1 defects #1-#5).
 - `GuestNotified` only after a channel receipt (`guest.notified` carries the receipt).
 - E-009 ("no confirmed action without receipt") is enforced by the schema: a confirmed event without
   a proof does not parse.
+
+## Amended (2026-11-28, W0-fix1)
+
+A provider refusal is not proof. `ExecutionProof.receipt` and `guest.notified.receipt` are a
+`SuccessfulToolReceipt` (`status: accepted | completed`); `action.execution_failed.receipt` is a
+`RejectedToolReceipt` (`status: rejected`) or null. A rejected receipt on a confirmation does not
+parse. Whether `accepted` already means the effect happened (work order created) or only that the
+request was taken (technician booked, visit pending) stays the tool's semantics: tools whose effect is
+physical confirm on `completed` or on a later verification, not on request acceptance.

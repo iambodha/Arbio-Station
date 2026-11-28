@@ -65,6 +65,30 @@ export const ToolReceiptSchema = component(
 );
 export type ToolReceipt = z.infer<typeof ToolReceiptSchema>;
 
+/**
+ * A receipt the provider did NOT refuse: the only receipt that may prove execution_confirmed
+ * (A-008). Whether `accepted` suffices or `completed` is needed is the tool's own semantics
+ * (e.g. a work order is done when created; a technician visit is not).
+ */
+export const SuccessfulToolReceiptSchema = component(
+  'SuccessfulToolReceipt',
+  ToolReceiptSchema.extend({
+    status: z
+      .enum(['accepted', 'completed'])
+      .describe('accepted = provider took the request; completed = effect done.'),
+  }),
+  'A ToolReceipt with status accepted or completed (never rejected).',
+);
+export type SuccessfulToolReceipt = z.infer<typeof SuccessfulToolReceiptSchema>;
+
+/** A provider refusal: belongs on action.execution_failed, never on a confirmation. */
+export const RejectedToolReceiptSchema = component(
+  'RejectedToolReceipt',
+  ToolReceiptSchema.extend({ status: z.literal('rejected') }),
+  'A ToolReceipt with status rejected (the provider refused the request).',
+);
+export type RejectedToolReceipt = z.infer<typeof RejectedToolReceiptSchema>;
+
 /** A staff member's explicit, typed statement that they performed / verified an action. */
 export const HumanAssertionSchema = component(
   'HumanAssertion',
@@ -89,10 +113,10 @@ export type HumanAssertion = z.infer<typeof HumanAssertionSchema>;
 export const ExecutionProofSchema = component(
   'ExecutionProof',
   z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('receipt'), receipt: ToolReceiptSchema }),
+    z.object({ kind: z.literal('receipt'), receipt: SuccessfulToolReceiptSchema }),
     z.object({ kind: z.literal('human_assertion'), assertion: HumanAssertionSchema }),
   ]),
-  'Why an execution counts as confirmed: an adapter receipt or an explicit human assertion.',
+  'Why an execution counts as confirmed: a successful (accepted/completed) adapter receipt or an explicit human assertion. A rejected receipt is never proof.',
 );
 export type ExecutionProof = z.infer<typeof ExecutionProofSchema>;
 

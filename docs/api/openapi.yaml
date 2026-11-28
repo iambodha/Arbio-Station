@@ -8885,8 +8885,9 @@ components:
               $ref: "#/components/schemas/ExecutionFailure"
             receipt:
               anyOf:
-                - $ref: "#/components/schemas/ToolReceipt"
+                - $ref: "#/components/schemas/RejectedToolReceipt"
                 - type: "null"
+              description: The provider refusal, if any; null when the call failed before a provider answered.
             willRetry:
               type: boolean
           required:
@@ -15228,7 +15229,7 @@ components:
               type: string
               const: receipt
             receipt:
-              $ref: "#/components/schemas/ToolReceipt"
+              $ref: "#/components/schemas/SuccessfulToolReceipt"
           required:
             - kind
             - receipt
@@ -15242,7 +15243,8 @@ components:
           required:
             - kind
             - assertion
-      description: "Why an execution counts as confirmed: an adapter receipt or an explicit human assertion."
+      description: "Why an execution counts as confirmed: a successful (accepted/completed) adapter
+        receipt or an explicit human assertion. A rejected receipt is never proof."
     ExplanationRequest:
       type: object
       properties:
@@ -16350,7 +16352,7 @@ components:
             channel:
               $ref: "#/components/schemas/ConversationChannel"
             receipt:
-              $ref: "#/components/schemas/ToolReceipt"
+              $ref: "#/components/schemas/SuccessfulToolReceipt"
           required:
             - caseId
             - reservationId
@@ -19638,6 +19640,42 @@ components:
         - events
       additionalProperties: false
       description: Playback receipts. Interrupting playback cancels speech, not the underlying work.
+    RejectedToolReceipt:
+      type: object
+      properties:
+        adapterId:
+          $ref: "#/components/schemas/AdapterId"
+        adapterMode:
+          $ref: "#/components/schemas/AdapterMode"
+        providerRef:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: "Provider-side id: work order id, message sid, booking ref, lock command id."
+        receivedAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+        status:
+          type: string
+          const: rejected
+        result:
+          anyOf:
+            - $ref: "#/components/schemas/JsonObject"
+            - type: "null"
+          description: Validated against the tool's resultSchema.
+        evidenceId:
+          anyOf:
+            - $ref: "#/components/schemas/EvidenceId"
+            - type: "null"
+          description: Stored raw provider response (evidence layer), if retained.
+      required:
+        - adapterId
+        - adapterMode
+        - providerRef
+        - receivedAt
+        - status
+        - result
+        - evidenceId
+      description: A ToolReceipt with status rejected (the provider refused the request).
     RequestContext:
       type: object
       properties:
@@ -20881,6 +20919,45 @@ components:
       required:
         - success
       description: Generic success acknowledgement.
+    SuccessfulToolReceipt:
+      type: object
+      properties:
+        adapterId:
+          $ref: "#/components/schemas/AdapterId"
+        adapterMode:
+          $ref: "#/components/schemas/AdapterMode"
+        providerRef:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: "Provider-side id: work order id, message sid, booking ref, lock command id."
+        receivedAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+        status:
+          type: string
+          enum:
+            - accepted
+            - completed
+          description: accepted = provider took the request; completed = effect done.
+        result:
+          anyOf:
+            - $ref: "#/components/schemas/JsonObject"
+            - type: "null"
+          description: Validated against the tool's resultSchema.
+        evidenceId:
+          anyOf:
+            - $ref: "#/components/schemas/EvidenceId"
+            - type: "null"
+          description: Stored raw provider response (evidence layer), if retained.
+      required:
+        - adapterId
+        - adapterMode
+        - providerRef
+        - receivedAt
+        - status
+        - result
+        - evidenceId
+      description: A ToolReceipt with status accepted or completed (never rejected).
     SystemRuntime:
       type: object
       properties:

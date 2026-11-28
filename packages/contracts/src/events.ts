@@ -60,7 +60,12 @@ import {
 import { JsonObjectSchema, UtcTimestampSchema } from './primitives.js';
 import { component } from './registry.js';
 import { AdapterModeSchema } from './runtime.js';
-import { AutomationTierSchema, ExecutionProofSchema, ToolReceiptSchema } from './tools.js';
+import {
+  AutomationTierSchema,
+  ExecutionProofSchema,
+  RejectedToolReceiptSchema,
+  SuccessfulToolReceiptSchema,
+} from './tools.js';
 
 /**
  * Domain event catalogue (A-008, ADR 0003). Events are immutable, append-only, hash-chained
@@ -506,7 +511,9 @@ export const ActionExecutionFailedEventSchema = domainEvent(
     caseId: CaseIdSchema,
     executionId: ToolExecutionIdSchema,
     failure: ExecutionFailureSchema,
-    receipt: ToolReceiptSchema.nullable(),
+    receipt: RejectedToolReceiptSchema.nullable().describe(
+      'The provider refusal, if any; null when the call failed before a provider answered.',
+    ),
     willRetry: z.boolean(),
   },
   'The provider refused or the call failed before any effect.',
@@ -586,7 +593,7 @@ export const GuestNotifiedEventSchema = domainEvent(
     caseId: CaseIdSchema,
     reservationId: ReservationIdSchema,
     channel: ConversationChannelSchema,
-    receipt: ToolReceiptSchema,
+    receipt: SuccessfulToolReceiptSchema,
   },
   'A guest message was delivered by a channel adapter (only with a receipt; A-021, G-008).',
 );

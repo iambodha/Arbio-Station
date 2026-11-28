@@ -2,15 +2,21 @@ import { ActionTypeSchema } from '@arbio-station/tickets';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  ActionExecutionConfirmedEventSchema,
+  ActionExecutionFailedEventSchema,
   AutomationTierSchema,
   CONVERSATION_STREAM_EVENT_TYPES,
   DOMAIN_EVENT_TYPES,
   DomainEventSchema,
   defineTool,
   ESCALATION_REASONS,
+  ExecutionProofSchema,
   eventEnvelope,
+  RejectedToolReceiptSchema,
+  SuccessfulToolReceiptSchema,
   TOOL_CATALOGUE,
   ToolIdSchema,
+  ToolReceiptSchema,
   toolDefProblems,
 } from '../src/index.js';
 
@@ -86,6 +92,74 @@ describe('domain event catalogue (A-008)', () => {
       },
     });
     expect(noProof.success).toBe(false);
+  });
+
+  it('a rejected receipt never proves a confirmation; it belongs on execution_failed (A-008)', () => {
+    const meta = {
+      schemaVersion: 1,
+      occurredAt: '2026-11-28T09:15:00.000Z',
+      tenantId: 'ten_01jdq7m3k2a9x8c7v6b5n4m3k2',
+      streamId: 'cas_01jdq7m3k2a9x8c7v6b5n4m3k2',
+      seq: 7,
+      actor: { kind: 'system', id: 'job_runner', displayName: null },
+      correlationId: 'req-01jdq7m3k2a9',
+      causationId: null,
+    };
+    const ids = {
+      actionId: 'act_01jdq7m3k2a9x8c7v6b5n4m3k2',
+      caseId: 'cas_01jdq7m3k2a9x8c7v6b5n4m3k2',
+      executionId: 'tex_01jdq7m3k2a9x8c7v6b5n4m3k2',
+    };
+    const receipt = (status: string) => ({
+      adapterId: 'maintenance.simulator',
+      adapterMode: 'simulated',
+      providerRef: 'wo-4711',
+      receivedAt: '2026-11-28T09:15:00.000Z',
+      status,
+      result: null,
+      evidenceId: null,
+    });
+    const confirmed = (status: string) => ({
+      ...eventEnvelope('evt_01jdq7m3k2a9x8c7v6b5n4m3k2', 'action.execution_confirmed'),
+      ...meta,
+      data: { ...ids, proof: { kind: 'receipt', receipt: receipt(status) } },
+    });
+    const failed = (r: unknown) => ({
+      ...eventEnvelope('evt_01jdq7m3k2a9x8c7v6b5n4m3k3', 'action.execution_failed'),
+      ...meta,
+      data: {
+        ...ids,
+        failure: { code: 'provider_rejected', message: 'Slot unavailable', retryable: false },
+        receipt: r,
+        willRetry: false,
+      },
+    });
+
+    for (const ok of ['accepted', 'completed']) {
+      expect(
+        ExecutionProofSchema.safeParse({ kind: 'receipt', receipt: receipt(ok) }).success,
+      ).toBe(true);
+      expect(ActionExecutionConfirmedEventSchema.safeParse(confirmed(ok)).success, ok).toBe(true);
+      expect(SuccessfulToolReceiptSchema.safeParse(receipt(ok)).success, ok).toBe(true);
+    }
+    expect(
+      ExecutionProofSchema.safeParse({ kind: 'receipt', receipt: receipt('rejected') }).success,
+    ).toBe(false);
+    expect(ActionExecutionConfirmedEventSchema.safeParse(confirmed('rejected')).success).toBe(
+      false,
+    );
+    expect(DomainEventSchema.safeParse(confirmed('rejected')).success).toBe(false);
+    expect(SuccessfulToolReceiptSchema.safeParse(receipt('rejected')).success).toBe(false);
+
+    expect(ActionExecutionFailedEventSchema.safeParse(failed(receipt('rejected'))).success).toBe(
+      true,
+    );
+    expect(ActionExecutionFailedEventSchema.safeParse(failed(null)).success).toBe(true);
+    expect(ActionExecutionFailedEventSchema.safeParse(failed(receipt('accepted'))).success).toBe(
+      false,
+    );
+    expect(RejectedToolReceiptSchema.safeParse(receipt('completed')).success).toBe(false);
+    expect(ToolReceiptSchema.safeParse(receipt('rejected')).success).toBe(true);
   });
 
   it('conversation stream carries the S2 types with one vocabulary', () => {
