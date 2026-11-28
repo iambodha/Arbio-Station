@@ -12,7 +12,7 @@ import { Loading } from '../ui/Loading';
 import { StatusDot } from '../ui/StatusDot';
 import { deviceReadings } from './station/deviceReadings';
 
-const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat('en', { hour: 'numeric', hourCycle: 'h23', timeZone }).format(now()));
+const timeIn = (timeZone: string) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(now()); // "HH:MM"
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -47,7 +47,7 @@ export default function Device() {
   if (status === null) return <div>{title}<div className="mt-10"><EmptyState title={t('device.none')} /></div></div>;
 
   const time = (iso: string) => formatDate(iso, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, stay.timeZone);
-  const r = deviceReadings(status, hourIn(stay.timeZone));
+  const r = deviceReadings(status, timeIn(stay.timeZone));
   const missing = <span className="text-[var(--ark-text-subtle)]">{t('device.notAttached')}</span>;
 
   return (

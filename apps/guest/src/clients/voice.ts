@@ -1,3 +1,4 @@
+import type { MicrophoneState } from '../../../web/src/lib/sessionReducer';
 import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
 // Vibbodh's browser runtime, reused as is (apps/web owns these files).
 import { ArbioStationSocketClient } from '../../../web/src/lib/wsClient';
@@ -10,11 +11,14 @@ import { MockVoiceClient } from './mock/voice';
 import type { UploadRef } from './types';
 
 export type ChatMessage = { id: string; from: 'guest' | 'station' | 'human' | 'system'; author?: string; text: string; at: string; photo?: UploadRef; final: boolean };
+export type VoiceNotice = 'micDenied' | 'voiceLost';
 export interface VoiceClient {
   start(opts: { locale: Locale; unitId: string }): Promise<void>;
   stop(): Promise<void>;
-  /** Sends a guest turn. The client echoes it back through onMessage, so screens never add guest text themselves. */
+  /** Sends a typed guest turn. Not echoed: the screen shows typed text itself, at once. Spoken turns arrive via onMessage. */
   sendText(text: string): void;
+  /** Language for later turns (the UI locale changed mid-session). */
+  setLanguage(locale: Locale): void;
   startTalking(): void;
   stopTalking(): void;
   onMessage(cb: (m: ChatMessage) => void): () => void;
@@ -26,6 +30,7 @@ export interface VoiceClient {
 // Vibbodh's server knows en/de/fr only. TODO(connect): Vibbodh adds 'it'.
 const toLanguage = (l: Locale): Language => (l === 'it' ? 'en' : l);
 const READY_TIMEOUT_MS = 5000;
+const LOST_AFTER_MS = 8000; // reconnecting longer than this = live voice is gone
 // 80 ms of 16 kHz PCM16 silence. Gemini's VAD ends a turn after 700 ms of silence, so a released
 // push-to-talk button pads with ~1 s of it. ponytail: fixed pad, use the server 'stop'/activityEnd when he exposes one.
 const SILENCE = new Uint8Array(2560);
@@ -35,6 +40,11 @@ const SILENCE_FRAMES = 12;
 class RealVoiceClient implements VoiceClient {
   readonly live = true;
   humanLink?: string;
+  constructor(private readonly notice: (n: VoiceNotice) => void) {}
+  private ready = false;
+  private closing = false;
+  private lostTimer: ReturnType<typeof setTimeout> | null = null;
+  private micState: MicrophoneState = 'idle';
   private listeners = new Set<(m: ChatMessage) => void>();
   private sent = new Map<string, string>(); // transcript item id → last emitted text
   private socket: ArbioStationSocketClient | null = null;
@@ -56,8 +66,7 @@ class RealVoiceClient implements VoiceClient {
     if (!res.ok) throw new Error(`session ${res.status}`);
     const created = (await res.json()) as SessionCreated;
     if (created.session.demo) throw new Error('provider keys missing'); // his server's own fallback: use ours instead
-    this.humanLink = new URL(created.links.human, location.origin).href;
-    console.info('[station] human join link:', this.humanLink);
+    this.humanLink = new URL(created.links.human, location.origin).href; // carries the human token: Station shows it only with ?demo=1
     this.applySnapshot(created.session);
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -67,14 +76,19 @@ class RealVoiceClient implements VoiceClient {
         { url: `${proto}//${location.host}/api/sessions/${encodeURIComponent(created.session.id)}/socket`, token: created.tokens.guest },
         {
           onEvent: e => {
-            if (e.type === 'ready') { clearTimeout(timer); resolve(); }
+            if (e.type === 'ready') { clearTimeout(timer); this.ready = true; resolve(); }
             else if (e.type === 'snapshot') this.applySnapshot(e.session);
             else if (e.type === 'audio' && e.recipient === 'guest') this.playback.enqueue(e);
             else if (e.type === 'stopped') this.playback.cancelEpoch(e.modeEpoch);
             else if (e.type === 'error') console.warn('[station]', e.code, e.message);
           },
-          onState: () => {},
-          onError: err => { console.warn('[station]', err.code, err.message); if (err.code === 'socket-authorization') { clearTimeout(timer); reject(new Error(err.code)); } },
+          onState: state => this.onSocketState(state),
+          onError: err => {
+            console.warn('[station]', err.code, err.message);
+            if (err.code !== 'socket-authorization' && err.code !== 'socket-replaced') return;
+            clearTimeout(timer); reject(new Error(err.code));
+            this.lost();
+          },
         },
       );
       this.socket.connect();
@@ -82,6 +96,8 @@ class RealVoiceClient implements VoiceClient {
   }
 
   async stop(): Promise<void> {
+    this.closing = true;
+    if (this.lostTimer) clearTimeout(this.lostTimer);
     this.socket?.close();
     this.socket = null;
     await Promise.allSettled([this.mic?.stop(), this.playback.dispose()]);
@@ -93,12 +109,17 @@ class RealVoiceClient implements VoiceClient {
     this.socket?.send({ type: 'text', text, language: this.language });
   }
 
+  setLanguage(locale: Locale): void { this.language = toLanguage(locale); }
+
   startTalking(): void {
     void this.playback.unlock();
     this.mic ??= new MicrophoneCapture({
       onFrame: f => this.sendPcm(f.pcm),
       onActivity: () => {},
-      onState: () => {},
+      onState: state => {
+        this.micState = state;
+        if (state === 'denied' || state === 'unavailable') this.notice('micDenied');
+      },
       onError: err => console.warn('[station] mic', err.code, err.message),
     });
     this.mic.setMuted(false);
@@ -107,12 +128,27 @@ class RealVoiceClient implements VoiceClient {
 
   stopTalking(): void {
     this.mic?.setMuted(true);
+    if (this.micState !== 'muted' && this.micState !== 'capturing') return; // no live mic: nothing to end
     for (let i = 0; i < SILENCE_FRAMES; i++) this.sendPcm(SILENCE);
   }
 
   onMessage(cb: (m: ChatMessage) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
+  }
+
+  /** After ready: closed by the server (4410), or reconnecting for over 8 s, means live voice is gone. */
+  private onSocketState(state: string): void {
+    if (!this.ready || this.closing) return;
+    if (state === 'connected') { if (this.lostTimer) clearTimeout(this.lostTimer); this.lostTimer = null; return; }
+    if (state === 'closed') { this.lost(); return; }
+    this.lostTimer ??= setTimeout(() => this.lost(), LOST_AFTER_MS);
+  }
+
+  private lost(): void {
+    if (!this.ready || this.closing) return;
+    this.closing = true;
+    this.notice('voiceLost');
   }
 
   private sendPcm(pcm: Uint8Array): void {
@@ -125,6 +161,7 @@ class RealVoiceClient implements VoiceClient {
     const superseded = new Set(s.transcript.map(i => i.supersedes).filter(Boolean));
     for (const item of s.transcript) {
       if (superseded.has(item.id)) continue;
+      if (item.provider === 'typed' && item.role === 'guest') continue; // the screen already showed it
       const m = toChatMessage(item, s.mode);
       if (!m || this.sent.get(m.id) === m.text + m.final) continue;
       this.sent.set(m.id, m.text + m.final);
@@ -134,7 +171,10 @@ class RealVoiceClient implements VoiceClient {
 }
 
 const post = (body: object) =>
-  fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
+  fetch('/api/sessions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin',
+    signal: AbortSignal.timeout(READY_TIMEOUT_MS),
+  });
 
 /** Guest-visible transcript only: never items addressed to the human/operator, never the human's untranslated original. */
 export function toChatMessage(item: TranscriptItem, mode: SessionSnapshot['mode']): ChatMessage | null {
@@ -148,30 +188,43 @@ export function toChatMessage(item: TranscriptItem, mode: SessionSnapshot['mode'
   return null;
 }
 
-/** Real voice when Vibbodh's server answers with provider keys; otherwise the scripted mock. Never throws. */
-export function createVoiceClient(): VoiceClient {
-  let inner: VoiceClient = new RealVoiceClient();
+/**
+ * Real voice when Vibbodh's server answers with provider keys; otherwise the scripted mock. Never throws.
+ * If live voice dies mid-session, it swaps to the mock and reports 'voiceLost'; a denied mic reports 'micDenied'.
+ */
+export function createVoiceClient(onNotice: (n: VoiceNotice) => void = () => {}): VoiceClient {
   const subs: [(m: ChatMessage) => void, () => void][] = [];
   let stopped = false; // a screen can unmount while start() is still connecting
+  let opts: { locale: Locale; unitId: string } | null = null;
+  let language: Locale | null = null;
+  const swapToMock = async () => {
+    await inner.stop().catch(() => {});
+    if (stopped) return;
+    for (const [, off] of subs) off();
+    inner = new MockVoiceClient();
+    for (const s of subs) s[1] = inner.onMessage(s[0]);
+    await inner.start({ ...opts!, locale: language ?? opts!.locale });
+  };
+  let inner: VoiceClient = new RealVoiceClient(n => {
+    onNotice(n);
+    if (n === 'voiceLost') void swapToMock();
+  });
   return {
     get live() { return inner.live; },
     get humanLink() { return inner.humanLink; },
-    async start(opts) {
+    async start(o) {
+      opts = o;
       try {
-        await inner.start(opts);
+        await inner.start(o);
         if (stopped) await inner.stop();
       } catch (e) {
-        await inner.stop().catch(() => {});
-        if (stopped) return;
-        console.info('[station] voice server unavailable, using demo voice:', (e as Error).message);
-        for (const [, off] of subs) off();
-        inner = new MockVoiceClient();
-        for (const s of subs) s[1] = inner.onMessage(s[0]);
-        await inner.start(opts);
+        if (!stopped) console.info('[station] voice server unavailable, using demo voice:', (e as Error).message);
+        if (inner.live) await swapToMock(); // a socket-authorization failure may already have swapped
       }
     },
     stop() { stopped = true; return inner.stop(); },
     sendText: text => inner.sendText(text),
+    setLanguage(l) { language = l; inner.setLanguage(l); },
     startTalking: () => inner.startTalking(),
     stopTalking: () => inner.stopTalking(),
     onMessage(cb) {

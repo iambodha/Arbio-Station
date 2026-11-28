@@ -23,8 +23,8 @@ export class MockVoiceClient implements VoiceClient {
     this.timers.clear();
   }
 
+  /** Typed text is already on screen; this only scripts the reply. */
   sendText(text: string): void {
-    this.emit('guest', text);
     if (this.humanJoined) { this.later(1200, () => this.emit('human', t('station.mock.humanReply'))); return; }
     if (PERSON.test(text)) {
       this.later(700, () => this.emit('station', t('station.mock.handover')));
@@ -35,9 +35,14 @@ export class MockVoiceClient implements VoiceClient {
     this.later(700, () => this.emit('station', t(`station.mock.${key}`)));
   }
 
+  setLanguage(): void {} // replies already follow the UI locale through t()
   startTalking(): void {}
-  /** Pretends the guest asked about the heater out loud. */
-  stopTalking(): void { this.sendText(t('station.mock.voiceTurn')); }
+  /** Pretends the guest asked about the heater out loud (spoken turns do come back through onMessage). */
+  stopTalking(): void {
+    const text = t('station.mock.voiceTurn');
+    this.emit('guest', text);
+    this.sendText(text);
+  }
 
   onMessage(cb: (m: ChatMessage) => void): () => void {
     this.listeners.add(cb);

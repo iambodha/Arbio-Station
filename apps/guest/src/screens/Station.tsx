@@ -39,14 +39,16 @@ export default function Station() {
   const switchTo = (l: Locale) => { setLocale(l); add(local({ from: 'system', text: tNow('station.langSwitched', { lang: autonym(l) }) })); };
 
   const send = (text: string) => {
+    add(local({ from: 'guest', text })); // optimistic: typed text shows at once; the live session's echo is skipped
     const l = parseLocaleCommand(text);
-    if (!l) { voice.current?.sendText(text); return; }
-    add(local({ from: 'guest', text }));
-    switchTo(l);
+    if (l) switchTo(l); else voice.current?.sendText(text);
   };
 
   useEffect(() => {
-    const v = createVoiceClient();
+    const v = createVoiceClient(n => {
+      add(local({ from: 'system', text: tNow(n === 'micDenied' ? 'station.micDenied' : 'station.voiceLost') }));
+      if (n === 'micDenied') { setTalking(false); setVoiceMode(false); } else setStatus('demo');
+    });
     voice.current = v;
     let gone = false;
     const off = v.onMessage(m => {
@@ -57,6 +59,7 @@ export default function Station() {
     void v.start({ locale: getLocale(), unitId: stay.unitId }).then(() => {
       if (gone) return;
       setStatus(v.live ? 'live' : 'demo');
+      if (v.live && isDemo(params)) console.info('[station] human join link:', v.humanLink); // carries a token: demo only
       const q = params.get('q')?.trim();
       if (q) send(q);
     });
@@ -66,6 +69,8 @@ export default function Station() {
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]); // block body: newer Chromium returns a Promise
   useEffect(() => { if (voiceMode) holdRef.current?.focus(); }, [voiceMode]);
+  const locale = getLocale(); // useT re-renders on any locale change (command, Settings or sidebar)
+  useEffect(() => { voice.current?.setLanguage(locale); }, [locale]);
 
   const talk = (on: boolean) => {
     if (on === talking) return;
