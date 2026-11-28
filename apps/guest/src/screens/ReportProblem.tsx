@@ -36,6 +36,7 @@ export default function ReportProblem() {
   const [urgency, setUrgency] = useState<Urgency>(pre === 'safety' ? 'urgent' : 'today');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [uploadError, setUploadError] = useState(false);
 
   const fixes = category ? selfFixSteps(category, stay) : [];
   const pick = (c: CaseCategory) => {
@@ -46,9 +47,10 @@ export default function ReportProblem() {
   const back = (to: Step) => <TextLink muted className="ark-t-display-14 self-start" onClick={() => setStep(to)}>‹ {t('report.back')}</TextLink>;
 
   const addFiles = (files: FileList | null) => {
+    setUploadError(false);
     for (const f of Array.from(files ?? [])) {
       setUploading(n => n + 1);
-      clients.upload.upload(f).then(r => setPhotos(p => [...p, r]), () => setError(true)).finally(() => setUploading(n => n - 1));
+      clients.upload.upload(f).then(r => setPhotos(p => [...p, r]), () => setUploadError(true)).finally(() => setUploading(n => n - 1));
     }
   };
   const remove = (p: UploadRef) => { setPhotos(ps => ps.filter(x => x.id !== p.id)); URL.revokeObjectURL(p.url); };
@@ -136,6 +138,7 @@ export default function ReportProblem() {
               {t('report.photos.add')}
             </label>
             {uploading > 0 && <span role="status" className="ark-t-display-14 ml-3 text-[var(--ark-text-subtle)]">{t('report.photos.uploading')}</span>}
+            {uploadError && <p role="alert" className="ark-t-display-14 mt-2">{t('report.photos.error')}</p>}
           </div>
           {photos.length > 0 && (
             <ul className="flex flex-wrap gap-3" aria-label={t('report.photos.list')}>

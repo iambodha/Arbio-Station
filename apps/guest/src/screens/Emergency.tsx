@@ -34,6 +34,9 @@ export default function Emergency() {
     <div className="flex flex-col">
       <h1 className="ark-t-display-40 text-red">{t('report.emergency.title')}</h1>
       <p className="ark-t-display-16 mt-3">{t('report.emergency.intro')}</p>
+      <a href="tel:112" className="ark-btn ark-btn-pill ark-btn-lg ark-btn-full ark-focusable mt-6 gap-2 bg-red text-[var(--ark-dark-100)]">
+        <Phone aria-hidden size={18} />{t('report.emergency.call')}
+      </a>
 
       <ul className="mt-8 flex flex-col">
         {SITUATIONS.map(([id, , n]) => (
@@ -48,9 +51,6 @@ export default function Emergency() {
         ))}
       </ul>
 
-      <a href="tel:112" className="ark-btn ark-btn-pill ark-btn-lg ark-btn-full ark-focusable mt-8 gap-2 bg-red text-[var(--ark-dark-100)]">
-        <Phone aria-hidden size={18} />{t('report.emergency.call')}
-      </a>
       <p className="ark-t-display-14 mt-8 text-[var(--ark-text-subtle)]">{t('report.emergency.tellHelp')}</p>
       <div className="mt-3"><Button onClick={tell} disabled={busy}>{busy ? t('report.sending') : t('report.emergency.tell')}</Button></div>
       {error && <p role="alert" className="ark-t-display-14 mt-4">{t('report.error')}</p>}

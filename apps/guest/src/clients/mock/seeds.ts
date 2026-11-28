@@ -101,6 +101,7 @@ const questions: Record<string, GuestQuestion> = {
     { id: 'monday-0800', label: 'Monday 08:00', kind: 'accept' },
     { id: 'home', label: "I'll be home", kind: 'accept' },
     { id: 'no-entry', label: "Don't enter", kind: 'decline' },
+    { id: 'other-time', label: 'Other time', kind: 'other' },
   ], { detail: 'Today 16:00 has a weekend surcharge that we pay. Monday 08:00 is the normal rate. If you pick a time, we will confirm it by 12:00.' }),
   'tkt-owen-comp': q('q-owen-comp', 'accept_compensation', 'Do you accept a partial refund for the night without heating?', [
     { id: 'accept', label: 'Accept', primary: true, kind: 'accept' }, { id: 'decline', label: 'Decline', kind: 'decline' },
