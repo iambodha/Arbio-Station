@@ -21,6 +21,7 @@ export {
   evolveLearning,
   initialLearningState,
   type LearningContext,
+  NEVER_AUTO_ACTION_TYPES,
   replayLearning,
 } from './agent/learning.js';
 export {
@@ -174,6 +175,8 @@ export {
   type JobPlan,
   type JobPlanEvent,
 } from './jobs/job-plan.js';
+export * from './operations/legacy.js';
+export * from './operations/model.js';
 export { type AssessPriorityOptions, assessPriority } from './priority/assess.js';
 export {
   applyOccupancyChanges,

@@ -10,6 +10,7 @@ import type { GuestCaseInputDraft } from '../../src/domain/guest-case.js';
 import { type GuestView, toGuestView } from '../../src/guest-view/project.js';
 import { chooseTonightOption } from '../../src/relocation/replacement.js';
 import type { SituationHandler } from '../../src/simulation/harness.js';
+import { executionProof } from '../execution-proof.js';
 import { bot, lena, must, pmLeadBerlin, sophie, system, type TestWorld } from '../fixtures.js';
 
 export const ANNA = 'rsv-3eeb36b503f1';
@@ -84,8 +85,9 @@ export const setupS01 = async (world: TestWorld): Promise<S01State> => {
   });
   await exec({
     type: 'ExecuteAction',
+    proof: executionProof(system),
     caseId: c.id,
-    actor: bot,
+    actor: system,
     actionId: tip.case.actions[0]?.id ?? '',
   });
   // Fix first, then hand over to a team (not a person): technicians are Property Management.
@@ -353,6 +355,7 @@ export const checkpointsS01 = (
       });
       await exec({
         type: 'ExecuteAction',
+        proof: executionProof(system),
         caseId: s.caseId,
         actor: system,
         actionId: s.todayActionId,

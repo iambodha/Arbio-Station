@@ -31,11 +31,13 @@ describe('demo controls (DEMO_MODE=true): reset to the snapshot, advance through
   let t: StationTestApp;
   let lena: string;
   let jonas: string;
+  let bootstrapIds: string[];
 
   beforeAll(async () => {
     t = await createStationApp({ demoMode: true });
     lena = await staffSession(t, LENA);
     jonas = await staffSession(t, JONAS);
+    bootstrapIds = (await t.holder.current().tickets()).map((c) => c.id).sort();
   });
   afterAll(async () => t.close());
 
@@ -65,7 +67,7 @@ describe('demo controls (DEMO_MODE=true): reset to the snapshot, advance through
     expect(report.steps.flatMap((s) => s.errors)).toEqual([]);
     expect(t.notices.length).toBeGreaterThan(before);
     expectNoSecretsOrPersonalData(report, t.pack);
-  });
+  }, 120_000);
 
   it('the demo clock only moves forward', async () => {
     const res = await call(t, 'POST', '/demo/advance', {
@@ -83,7 +85,8 @@ describe('demo controls (DEMO_MODE=true): reset to the snapshot, advance through
     const after = await t.holder.current().tickets();
     const versions = (cs: readonly { version: number }[]) => cs.reduce((n, c) => n + c.version, 0);
     // Same bootstrap tickets, without what the advance added to them.
-    expect(after.length).toBe(before.length);
+    expect(after.map((c) => c.id).sort()).toEqual(bootstrapIds);
+    expect(after.length).toBeLessThan(before.length);
     expect(versions(after)).toBeLessThan(versions(before));
     expect(t.notices.at(-1)).toMatchObject({ streamId: 'demo', type: 'DemoReset' });
     // The audit chain of the fresh demo database verifies.

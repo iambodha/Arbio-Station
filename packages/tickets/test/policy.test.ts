@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { executionProof } from './execution-proof.js';
 import {
   bot,
   lastPolicy,
@@ -16,7 +17,7 @@ import {
 } from './fixtures.js';
 
 describe('action tiers', () => {
-  it('bot may propose and execute safe_auto', async () => {
+  it('bot may propose safe_auto but a report is not execution proof', async () => {
     const world = await makeWorld();
     const c = await openAnna(world);
     const proposed = await run(world, {
@@ -32,11 +33,16 @@ describe('action tiers', () => {
     expect(proposed.case.status).toBe('open');
     const executed = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(bot),
       caseId: c.id,
       actor: bot,
       actionId: action?.id ?? '',
     });
-    expect(executed.case.actions[0]?.state).toBe('executed');
+    expect(executed.case.actions[0]?.state).toBe('proposed');
+    expect(lastPolicy(executed.events)).toMatchObject({
+      allowed: false,
+      rule: 'receipt_not_completed',
+    });
   });
 
   it('bot may only propose one_tap: it waits for the right approver', async () => {
@@ -58,6 +64,7 @@ describe('action tiers', () => {
     expect(proposed.case.waitingOn).toBe('approval');
     const tryExecute = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(bot),
       caseId: c.id,
       actor: bot,
       actionId: action?.id ?? '',
@@ -214,6 +221,7 @@ describe('owner consent', () => {
     await run(world, { type: 'ApproveAction', caseId: c.id, actor: sophie, actionId });
     const blocked = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(sophie),
       caseId: c.id,
       actor: sophie,
       actionId,
@@ -296,6 +304,7 @@ describe('owner consent', () => {
     expect(email.case.ownerConsents[0]?.status).toBe('granted');
     const executed = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(sophie),
       caseId: c.id,
       actor: sophie,
       actionId,

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Case } from '../../src/domain/case.js';
 import { replaySituations } from '../../src/simulation/harness.js';
+import { executionProof } from '../execution-proof.js';
 import { bot, lena, makeWorld, must, type TestWorld } from '../fixtures.js';
 import {
   BERGER,
@@ -64,7 +65,7 @@ describe('Scenario S06: late check-out vs. same-day arrival, and a separate safe
     ).toBe(true);
   });
 
-  it('the delay and the same-day arrival create a visible conflict task on the arriving guest case', () => {
+  it('the delay and the same-day arrival create a visible conflict task on a separate cleaning-readiness case', () => {
     const berger = s.snapshots['berger@10:20'] as Case;
     const task = berger.subtickets.find((t) => t.kind === 'resolve_cleaning_conflict');
     expect(task?.owningTeam).toBe('guest_comm_de_at');
@@ -135,6 +136,7 @@ describe('Scenario S06: late check-out vs. same-day arrival, and a separate safe
       must(
         await alt.service.execute({
           type: 'ExecuteAction',
+          proof: executionProof(bot),
           caseId: st.lateId,
           actor: bot,
           actionId: action?.id ?? '',
@@ -147,13 +149,21 @@ describe('Scenario S06: late check-out vs. same-day arrival, and a separate safe
     must(
       await alt.service.execute({
         type: 'ExecuteAction',
+        proof: executionProof(lena),
         caseId: st.lateId,
         actor: lena,
         actionId: action?.id ?? '',
       }),
     );
     expect(await alt.service.jobPlan.get(CLEANING_JOB)).toMatchObject({ scheduledTime: '13:00' });
-    const berger = (await alt.service.get(st.bergerId)) as Case;
+    const berger = (await alt.service.list())
+      .filter(
+        (c) => c.origin.detector === 'cleaning_conflict' && c.refs.reservationIds.includes(BERGER),
+      )
+      .sort((a, b) =>
+        (b.expectedResolutionAt ?? '').localeCompare(a.expectedResolutionAt ?? ''),
+      )[0] as Case;
+    expect(berger.id).not.toBe(st.bergerId);
     expect(berger.expectedResolutionAt).toBe('2026-11-28T15:45:00.000Z'); // 13:00 + 213 min → 16:45
   });
 });
