@@ -21,6 +21,7 @@ export {
   kindOfSourceType,
   type LinkEvidenceInput,
   legacyTicketTreeAnchors,
+  noCaseAnchors,
   type PageOptions,
   type RankTarget,
   type RetrievalHit,

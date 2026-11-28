@@ -20,7 +20,7 @@ import {
   audienceOf,
   type CaseAnchorResolver,
   EvidenceServiceError,
-  legacyTicketTreeAnchors,
+  noCaseAnchors,
   requireScopes,
   sourceAccessFilter,
   tsQueryText,
@@ -61,6 +61,7 @@ export interface HistoryServiceDeps {
   readonly now?: () => Date;
   /** Mints `fbk_` ids (default: random 32 hex). */
   readonly newFeedbackId?: () => string;
+  /** Tenant-aware case resolver. Default `noCaseAnchors`: `similarToCaseId` fails closed. */
   readonly caseAnchors?: CaseAnchorResolver;
 }
 
@@ -156,7 +157,7 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
   const newFeedbackId = deps.newFeedbackId ?? (() => `fbk_${randomBytes(16).toString('hex')}`);
-  const caseAnchors = deps.caseAnchors ?? legacyTicketTreeAnchors(db);
+  const caseAnchors = deps.caseAnchors ?? noCaseAnchors;
   const scrubber = createSecretScrubber({ cipher: deps.cipher, now });
 
   /** Writes a staff-visible source + one evidence row for Station-made experience. */

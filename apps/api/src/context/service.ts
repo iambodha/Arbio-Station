@@ -129,6 +129,7 @@ export type CaseAuthorizer = (
 export interface ContextServiceDeps {
   readonly db: Db;
   readonly now?: () => Date;
+  /** Tenant-aware case → anchors resolver. Default `noCaseAnchors`: case searches fail closed. */
   readonly caseAnchors?: CaseAnchorResolver;
   /**
    * Tenant- and actor-aware case authorization for `getSource().linkedCaseIds`. Without it a
@@ -200,10 +201,24 @@ const decodeCursor = (cursor: string | null | undefined): number => {
   return Number.parseInt(m[1], 36);
 };
 
-/** Reads the legacy ticket_tree projection (until the cases module exposes case refs). */
+/**
+ * Default when no case resolver is injected: every case-based search fails closed (`not_found`),
+ * so nothing global is ever consulted for a tenant.
+ */
+export const noCaseAnchors: CaseAnchorResolver = async () => null;
+
+/**
+ * Bounded single-tenant adapter over the legacy ticket_tree projection (until the cases module
+ * exposes tenant-scoped case refs). ticket_tree has no tenant column, so the adapter is bound
+ * explicitly to the ONE tenant whose legacy store it is: any other `ctx.tenantId` gets `null`
+ * before a query runs. It then verifies ownership: only refs that exist in `ctx.tenantId`
+ * (reservations, units, property nodes) are returned, and a case none of whose refs belong to the
+ * tenant resolves to `null` (no title, no refs, no existence signal).
+ */
 export const legacyTicketTreeAnchors =
-  (db: Db): CaseAnchorResolver =>
-  async (_ctx, caseId) => {
+  (db: Db, bound: { readonly tenantId: string }): CaseAnchorResolver =>
+  async (ctx, caseId) => {
+    if (ctx.tenantId !== bound.tenantId) return null;
     const [row] = await db
       .select({ snapshot: ticketTree.snapshot, title: ticketTree.title })
       .from(ticketTree)
@@ -219,11 +234,43 @@ export const legacyTicketTreeAnchors =
       category?: string;
     };
     const refs = snap.refs ?? {};
+    const reservationIds = uniq(refs.reservationIds ?? []);
+    const unitIds = uniq(refs.unitIds ?? []);
+    const nodeIds = uniq([refs.buildingId, refs.propertyId]);
+    const [ownReservations, ownUnits, ownNodes] = await Promise.all([
+      reservationIds.length > 0
+        ? db
+            .select({ id: reservations.id })
+            .from(reservations)
+            .where(
+              and(
+                eq(reservations.tenantId, ctx.tenantId),
+                inArray(reservations.id, reservationIds),
+              ),
+            )
+        : [],
+      unitIds.length > 0
+        ? db
+            .select({ id: units.id })
+            .from(units)
+            .where(and(eq(units.tenantId, ctx.tenantId), inArray(units.id, unitIds)))
+        : [],
+      nodeIds.length > 0
+        ? db
+            .select({ id: properties.id })
+            .from(properties)
+            .where(and(eq(properties.tenantId, ctx.tenantId), inArray(properties.id, nodeIds)))
+        : [],
+    ]);
+    const owned = new Set([...ownReservations, ...ownUnits, ...ownNodes].map((r) => r.id));
+    if (owned.size === 0) return null;
+    const keep = (ids: readonly (string | null | undefined)[]) =>
+      uniq(ids).filter((id) => owned.has(id));
     return {
-      reservationIds: refs.reservationIds ?? [],
-      unitIds: refs.unitIds ?? [],
-      buildingIds: refs.buildingId ? [refs.buildingId] : [],
-      propertyIds: refs.propertyId ? [refs.propertyId] : [],
+      reservationIds: keep(reservationIds),
+      unitIds: keep(unitIds),
+      buildingIds: keep([refs.buildingId]),
+      propertyIds: keep([refs.propertyId]),
       text: [row.title, snap.category?.replace(/_/g, ' ')].filter(Boolean).join(' '),
     };
   };
@@ -231,7 +278,7 @@ export const legacyTicketTreeAnchors =
 export const createContextService = (deps: ContextServiceDeps) => {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
-  const caseAnchors = deps.caseAnchors ?? legacyTicketTreeAnchors(db);
+  const caseAnchors = deps.caseAnchors ?? noCaseAnchors;
 
   /** Expands query anchors up the hierarchy into ranking tiers. */
   const expandAnchors = async (tenantId: string, a: Anchors): Promise<Record<Tier, string[]>> => {

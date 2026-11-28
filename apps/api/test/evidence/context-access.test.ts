@@ -1,10 +1,25 @@
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type ContextService, createContextService } from '../../src/context/index.js';
+import {
+  type ContextService,
+  createContextService,
+  legacyTicketTreeAnchors,
+} from '../../src/context/index.js';
 import { sourceIdOf } from '../../src/data/import/ids.js';
 import type { Database } from '../../src/db/client.js';
 import { evidence, reservations, sources } from '../../src/db/evidence-schema.js';
-import { guestCtx, importedDatabase, SNAPSHOT, staffCtx, TENANT } from './fixture.js';
+import { ticketTree } from '../../src/db/schema.js';
+import { createHistoryService } from '../../src/history/index.js';
+import {
+  addForeignTenant,
+  FOREIGN,
+  guestCtx,
+  importedDatabase,
+  SNAPSHOT,
+  staffCtx,
+  TENANT,
+  TEST_CIPHER,
+} from './fixture.js';
 
 const src = (table: string, id: string) => sourceIdOf(TENANT, table, id);
 const GUEST_A = 'rsv-198d6c3f0eda';
@@ -118,5 +133,70 @@ describe('getSource: linked case ids are authorized, not leaked (R-W1 major 3)',
     expect((await authorized.getSource(staffCtx(), sharedSource)).linkedCaseIds).toEqual([
       'cas_stayofguesta01',
     ]);
+  });
+});
+
+describe('case resolution is tenant-scoped (R-W1 major 4)', () => {
+  let database: Database;
+  const OWN_CASE = 'cas_legacyown0001';
+  const FOREIGN_CASE = 'cas_legacyforeign1';
+  const foreignCtx = () => ({ ...staffCtx(), tenantId: FOREIGN.tenantId as never });
+
+  beforeAll(async () => {
+    ({ database } = await importedDatabase());
+    await addForeignTenant(database);
+    const insert = (id: string, title: string, refs: unknown) =>
+      database.db.insert(ticketTree).values({
+        ticketId: id,
+        streamId: `stream-${id}`,
+        kind: 'case',
+        title,
+        status: 'open',
+        priority: 'high',
+        owningTeam: 'property_management_de',
+        snapshot: { refs, category: 'access' },
+        updatedAt: SNAPSHOT,
+      });
+    await insert(OWN_CASE, 'Private legacy title', { reservationIds: [GUEST_A] });
+    await insert(FOREIGN_CASE, 'Other tenant legacy title', {
+      reservationIds: [FOREIGN.reservationId],
+      unitIds: [FOREIGN.unitId],
+    });
+  });
+  afterAll(() => database.close());
+
+  it('without an injected resolver, case searches fail closed (no global lookup)', async () => {
+    const svc = createContextService({ db: database.db, now: () => SNAPSHOT });
+    await expect(svc.rankEvidence(staffCtx(), { caseId: OWN_CASE })).rejects.toMatchObject({
+      type: 'not_found',
+    });
+    const history = createHistoryService({ db: database.db, cipher: TEST_CIPHER });
+    await expect(
+      history.searchResolutions(staffCtx(), { similarToCaseId: OWN_CASE }),
+    ).rejects.toMatchObject({ type: 'not_found' });
+  });
+
+  it('the legacy adapter answers only its bound tenant, and only with refs that tenant owns', async () => {
+    const bound = legacyTicketTreeAnchors(database.db, { tenantId: TENANT });
+    const own = await bound(staffCtx(), OWN_CASE);
+    expect(own?.reservationIds).toEqual([GUEST_A]);
+    expect(own?.text).toMatch(/Private legacy title/);
+    // Reviewer probe 6: an unrelated tenant gets nothing (no title, no refs, no existence).
+    expect(await bound(foreignCtx(), OWN_CASE)).toBeNull();
+    // A case whose refs all belong to another tenant is not this tenant's case.
+    expect(await bound(staffCtx(), FOREIGN_CASE)).toBeNull();
+    // Misbound to the other tenant: its own case resolves, ours (refs in TENANT) does not.
+    const misbound = legacyTicketTreeAnchors(database.db, { tenantId: FOREIGN.tenantId });
+    expect(await misbound(foreignCtx(), OWN_CASE)).toBeNull();
+    expect((await misbound(foreignCtx(), FOREIGN_CASE))?.unitIds).toEqual([FOREIGN.unitId]);
+    expect(await misbound(staffCtx(), FOREIGN_CASE)).toBeNull();
+
+    const svc = createContextService({ db: database.db, now: () => SNAPSHOT, caseAnchors: bound });
+    expect((await svc.rankEvidence(staffCtx(), { caseId: OWN_CASE })).data.length).toBeGreaterThan(
+      0,
+    );
+    await expect(svc.rankEvidence(foreignCtx(), { caseId: OWN_CASE })).rejects.toMatchObject({
+      type: 'not_found',
+    });
   });
 });
