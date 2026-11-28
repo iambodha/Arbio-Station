@@ -28,6 +28,7 @@ const GuestIntentBodySchema = z.strictObject({
  * (templates, no free text) and sends intents, never actions.
  * - GET /guest/status
  * - POST /guest/intents
+ * - POST /guest/backup-code   (Phase 4: only after a person approved it, booking window only)
  */
 export const guestRoutes = (holder: StationHolder): Hono<AppEnv> => {
   const routes = new Hono<AppEnv>();
@@ -65,6 +66,16 @@ export const guestRoutes = (holder: StationHolder): Hono<AppEnv> => {
       { accepted: true, duplicate: result.duplicate, ticketId: result.ticketId },
       result.duplicate ? 200 : 202,
     );
+  });
+
+  // Phase 4: the backup code a person approved, for the verified guest of this reservation.
+  routes.post('/backup-code', async (c) => {
+    const guest = guestActorOf(c);
+    const result = unwrap(await holder.current().releaseBackupCode(guest));
+    if (!result.released) {
+      throw new ApiError(403, 'POLICY_DENIED', `${result.denied.rule}: ${result.denied.reason}`);
+    }
+    return c.json({ codes: result.codes });
   });
 
   return routes;

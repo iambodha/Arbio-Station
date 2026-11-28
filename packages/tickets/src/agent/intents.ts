@@ -1,5 +1,6 @@
 import { compensationSuggestion } from '../compensation/suggest.js';
 import type { CoreConfig } from '../config/index.js';
+import { insideBookingWindow } from '../core/booking-window.js';
 import { applyPriorityFloors, regionTeamOf } from '../core/queries.js';
 import type { ReservationRecord } from '../data/schemas.js';
 import type { ArbioDataSource } from '../data/source.js';
@@ -493,16 +494,7 @@ const extension = (ctx: Ctx): Result<StepPlan, DomainError> => {
 };
 
 /** HOW_WE_WORK §6: a backup code only for the verified guest, inside the booking window. */
-export const insideBookingWindow = (
-  reservation: ReservationRecord,
-  dataSource: ArbioDataSource,
-  now: Date,
-): boolean => {
-  const tz = dataSource.resolveUnit(reservation.unitResourceId)?.timeZone ?? 'Europe/Berlin';
-  const opens = fromLocal(reservation.arrivalDate, '00:00', tz);
-  const closes = dataSource.reservationTimes(reservation).checkOutAt;
-  return opens.getTime() <= now.getTime() && now.getTime() < closes.getTime();
-};
+export { insideBookingWindow };
 
 const backupAccess = (ctx: Ctx): StepPlan => {
   const { reservation, input } = ctx;

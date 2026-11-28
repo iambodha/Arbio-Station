@@ -50,6 +50,7 @@ import {
   validateOccupancyChange,
 } from '@arbio-station/tickets';
 import { z } from 'zod';
+import type { GuestActor } from '../context.js';
 import type { Db } from '../db/client.js';
 import {
   findIntake,
@@ -140,6 +141,22 @@ export interface GuestStatus {
   /** A backup code a person approved for this reservation, waiting to be shown. */
   readonly backupCodeReady: boolean;
 }
+
+export type BackupCodeRelease =
+  | {
+      readonly released: true;
+      /** Shown to the guest once; never stored or logged. */
+      readonly codes: readonly {
+        readonly resourceId: string;
+        readonly lockId: string;
+        readonly code: string;
+        readonly validUntil: string;
+      }[];
+    }
+  | {
+      readonly released: false;
+      readonly denied: { readonly rule: string; readonly reason: string };
+    };
 
 const EXTRACTION_BOT: Actor = { source: 'bot', botId: 'extraction' };
 
@@ -437,6 +454,58 @@ export class Station {
       await this.#autoExecute(svc);
       await this.#project(true);
       return events;
+    });
+  }
+
+  /**
+   * Phase 4: the verified guest receives the backup code a person approved for their
+   * reservation. The core decides (ReleaseBackupCode) and records resource ids only; the code
+   * itself is read from the data pack here, at response time, and only returned to the guest:
+   * never stored, logged, projected or put into a card or planner context.
+   */
+  releaseBackupCode(guest: GuestActor): Promise<Result<BackupCodeRelease, DomainError>> {
+    return this.#serial(async () => {
+      const { svc } = await this.#service();
+      const pending = (await svc.list()).flatMap((c) =>
+        c.actions
+          .filter(
+            (a) =>
+              a.type === 'release_backup_code' &&
+              a.state === 'approved' &&
+              a.params.reservationId === guest.reservationId,
+          )
+          .map((a) => ({ caseId: c.id, actionId: a.id })),
+      );
+      const first = pending[0];
+      if (!first) {
+        return err(domainError('UNKNOWN_ACTION', 'No backup code is approved for this stay'));
+      }
+      const r = await svc.execute({
+        type: 'ReleaseBackupCode',
+        caseId: first.caseId,
+        actor: guest,
+        actionId: first.actionId,
+        channel: 'guest_app',
+      });
+      if (!r.ok) return r;
+      await this.#project();
+      const [denied] = denialsOf(r.value.events);
+      if (denied) return ok({ released: false, denied });
+      const refs = new Set(
+        r.value.events.flatMap((e) =>
+          e.type === 'AccessCodeReleased' ? [e.payload.resourceRef] : [],
+        ),
+      );
+      const codes = this.#data
+        .accessCodesForReservation(guest.reservationId)
+        .filter((c) => refs.has(c.resourceId))
+        .map((c) => ({
+          resourceId: c.resourceId,
+          lockId: c.smartLockResourceId,
+          code: c.code,
+          validUntil: c.validUntil,
+        }));
+      return ok({ released: true, codes });
     });
   }
 

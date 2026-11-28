@@ -309,6 +309,16 @@ export const executeAction = (
       `${actor.source} cannot execute actions`,
     );
   }
+  if (action.type === 'release_backup_code') {
+    // A code is shown only to the verified guest, through ReleaseBackupCode (Phase 4).
+    return deny(
+      draft,
+      'execute_action',
+      action,
+      'release_only_to_verified_guest',
+      'Backup codes are released only to the verified guest (ReleaseBackupCode)',
+    );
+  }
   if (action.tier === 'human_only' && !isStaff(actor)) {
     return deny(
       draft,

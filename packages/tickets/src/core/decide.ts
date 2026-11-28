@@ -21,6 +21,7 @@ import {
 import { err, ok, type Result } from '../shared/result.js';
 import { iso } from '../shared/time.js';
 import type { DecideContext, HandlerContext } from './context.js';
+import { releaseBackupCode } from './decide-access.js';
 import {
   approveAction,
   executeAction,
@@ -96,6 +97,7 @@ const ALLOWED_SOURCES: Readonly<Record<CommandType, readonly EventSource[]>> = {
   ApproveAction: ALL,
   RejectAction: ['staff', 'bot', 'system'],
   ExecuteAction: ALL,
+  ReleaseBackupCode: ['guest'],
   RequestOwnerConsent: ALL,
   RecordOwnerReply: ALL,
   OverrideOwnerConsent: ALL,
@@ -221,6 +223,8 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       return rejectAction(command, draft);
     case 'ExecuteAction':
       return executeAction(command, draft);
+    case 'ReleaseBackupCode':
+      return releaseBackupCode(command, draft, ctx);
     case 'RequestOwnerConsent':
       return requestOwnerConsent(command, draft, ctx);
     case 'RecordOwnerReply':

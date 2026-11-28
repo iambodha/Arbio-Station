@@ -93,6 +93,11 @@ export const CommandSchema = z.discriminatedUnion('type', [
   }),
   cmd('RejectAction', { actionId: z.string(), reason: z.string().min(1) }),
   cmd('ExecuteAction', { actionId: z.string(), result: z.string().optional() }),
+  /** Phase 4: the verified guest receives an approved backup code (see core/decide-access.ts). */
+  cmd('ReleaseBackupCode', {
+    actionId: z.string(),
+    channel: z.enum(['guest_app', 'voice', 'chat']),
+  }),
   cmd('RequestOwnerConsent', {
     actionId: z.string(),
     purpose: z.string().min(1),
