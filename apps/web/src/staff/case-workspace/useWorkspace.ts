@@ -20,21 +20,24 @@ export function useWorkspace(caseId: string) {
   const pendingRef = useRef(new Set<string>());
   const idemKeys = useRef(new Map<string, string>()); // reused on retry until the call succeeds
   const asking = useRef(false);
+  const reqSeq = useRef(0);
+  const [doneId, setDoneId] = useState<string | null>(null);
 
   useEffect(() => {
     const client = getClient();
     let alive = true;
     let loaded = false;
-    setWs(null); setError(null); setStreaming(null); setActionError({});
+    reqSeq.current++; setWs(null); setError(null); setStreaming(null); setDoneId(null); setActionError({});
     pendingRef.current.clear(); setPending(new Set()); idemKeys.current.clear(); asking.current = false;
     refetch.current = async () => {
+      const mine = ++reqSeq.current;
       try {
         const w = await client.getWorkspace(caseId);
-        if (!alive) return;
+        if (!alive || mine !== reqSeq.current) return; // stale response
         loaded = true; setWs(w); setError(null);
       } catch (e) {
         // A failed refresh keeps showing what we have; a missing case never shows anything else.
-        if (alive && (!loaded || (isProblem(e) && e.status === 404))) { setWs(null); setError(toProblem(e)); }
+        if (alive && mine === reqSeq.current && (!loaded || (isProblem(e) && e.status === 404))) { setWs(null); setError(toProblem(e)); }
       }
     };
     void refetch.current();
@@ -50,7 +53,7 @@ export function useWorkspace(caseId: string) {
     setActionError(({ [key]: _gone, ...rest }) => rest);
     const idem = idemKeys.current.get(idemName) ?? crypto.randomUUID();
     idemKeys.current.set(idemName, idem);
-    void fn(idem)
+    void Promise.resolve().then(() => fn(idem)) // a synchronous throw still reaches the error path
       .then(() => { idemKeys.current.delete(idemName); }, (e: unknown) => { setActionError(a => ({ ...a, [key]: message(e) })); })
       .then(() => refetch.current())
       .finally(() => { pendingRef.current.delete(key); setPending(new Set(pendingRef.current)); });
@@ -65,6 +68,8 @@ export function useWorkspace(caseId: string) {
   const ask = useCallback((input: { text: string } | { command: CopilotCommand }) => {
     if (asking.current) return;
     asking.current = true;
+    setDoneId(null);
+    setActionError(({ copilot: _gone, ...rest }) => rest);
     let steps: ToolStep[] = [];
     let text = '';
     let draft: string | null = null;
@@ -76,7 +81,7 @@ export function useWorkspace(caseId: string) {
           if (e.type === 'step') steps = steps.some(s => s.label === e.step.label) ? steps.map(s => (s.label === e.step.label ? e.step : s)) : [...steps, e.step];
           else if (e.type === 'text') text += e.text;
           else if (e.type === 'draft') draft = e.draft;
-          else await refetch.current(); // the finished message is now in the workspace
+          else setDoneId(e.message.id); // the mock saves the message right after this; `visible` hides streaming once it lands
           show();
         }
       } catch (e) {
@@ -84,10 +89,13 @@ export function useWorkspace(caseId: string) {
       } finally {
         await refetch.current();
         setStreaming(null);
+        setDoneId(null);
         asking.current = false;
       }
     })();
   }, [caseId]);
 
-  return { ws, error, live, pending, actionError, decide, command, ask, streaming };
+  // Guarantee: a message is never both in ws.copilot and shown as streaming.
+  const visible = streaming && !(doneId && ws?.copilot.some(m => m.id === doneId)) ? streaming : null;
+  return { ws, error, live, pending, actionError, decide, command, ask, streaming: visible };
 }

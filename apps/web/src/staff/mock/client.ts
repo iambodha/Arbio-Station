@@ -74,10 +74,10 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
   };
   const closeCard = (w: CaseWorkspace) => {
     w.row.pendingApprovals = Math.max(0, w.row.pendingApprovals - 1);
-    w.row.needsHumanReason = null;
+    if (w.row.pendingApprovals === 0) w.row.needsHumanReason = null;
   };
 
-  function decide(cardId: string, d: Decision, body: { values?: Record<string, string>; note?: string }, idem: string) {
+  async function decide(cardId: string, d: Decision, body: { values?: Record<string, string>; note?: string }, idem: string) {
     return mutate(idem, findCard(cardId).card.caseId, () => {
       const { card, w } = findCard(cardId);
       if (card.status !== 'open' || !card.allowedDecisions.includes(d)) throw problem(409, 'Decision not allowed');
@@ -87,7 +87,7 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
         card.outcome = `Rejected by ${ME.initials} · Station is re-planning`;
         log(w, 'approval', 'warn', `Action rejected: ${card.title}`, `${ME.initials} · owner`, body.note ?? null);
         sys(w, 'You rejected · Station is re-planning');
-        w.row.aiState = 'investigating'; w.row.caseState = 'investigating';
+        if (w.row.pendingApprovals === 0) { w.row.aiState = 'investigating'; w.row.caseState = 'investigating'; }
         return;
       }
       if (d === 'modify') for (const f of card.editableFields) if (body.values && f.key in body.values) f.value = body.values[f.key] ?? f.value;
@@ -112,7 +112,7 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
         case 'escalate': r.priority = 'P1'; log(w, 'note', 'warn', `Escalated by ${ME.initials} to the lead`, ME.initials); break;
         case 'takeOver':
           prevAssignee.set(caseId, r.assignee);
-          r.assignee = ME; r.aiState = 'paused'; r.pendingApprovals = 0;
+          r.assignee = ME; r.aiState = 'paused'; r.caseState = 'executing'; r.pendingApprovals = 0;
           for (const c of w.approvals) if (c.status === 'open') c.status = 'superseded';
           log(w, 'note', 'neutral', `Taken over by ${ME.initials} · Station paused`, ME.initials);
           sys(w, "You're in control · Station is paused on this case");
@@ -153,9 +153,11 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
     yield { type: 'text', text: r.text };
     if (r.draft) yield { type: 'draft', draft: r.draft };
     const message: CopilotMessage = { ...msgBase('station', r.text), steps: r.steps.map(label => ({ label, status: 'done' as const })), draft: r.draft ?? null };
-    w.copilot.push(message);
-    emit(caseId);
     yield { type: 'done', message };
+    // Persist only after `done` was delivered, so the message never shows both as streaming and as saved.
+    w.copilot.push(message);
+    touch(w);
+    emit(caseId);
   }
 
   return {

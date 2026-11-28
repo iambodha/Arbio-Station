@@ -130,7 +130,7 @@ const lock = ws(row(LOCK), {
   timeline: [
     ev('t1', '18:40', 'message', 'guest', 'Guest wrote on WhatsApp', 'Lucia M.', null,
       turn('c1', '18:40', 'guest', 'whatsapp', 'We arrive around 16:00 with our 8-month-old after a long trip from Milan. Is there a cot?',
-        ['it', 'Arriviamo verso le 16:00 con il nostro bimbo di 8 mesi dopo un lungo viaggio da Milano. Avete un lettino?'], '2026-11-26')),
+        ['it', 'Arriviamo verso le 16:00 con il nostro bimbo di 8 mesi dopo un lungo viaggio da Milano. Avete un lettino?'], '2026-11-26'), '2026-11-26'),
     ev('t2', '09:11', 'signal', 'warn', 'Lock telemetry: battery 6%', 'System', 'event iot.battery_low · device KB12-front'),
     ev('t3', '09:12', 'state', 'ai', 'Case created, linked to reservation ARB-30418', 'Station'),
     ev('t4', '09:12', 'state', 'neutral', 'State new → investigating', 'Station'),

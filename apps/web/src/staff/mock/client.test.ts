@@ -114,7 +114,47 @@ describe('mock client', () => {
   });
 });
 
+describe('mock client robustness', () => {
+  it('decide on an unknown card rejects (404) instead of throwing synchronously', async () => {
+    const c = mk();
+    let p: Promise<void> | undefined;
+    expect(() => { p = c.decide('nope', 'approve', {}, 'x'); }).not.toThrow();
+    await expect(p).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('askCopilot saves the station message and emits only after done', async () => {
+    const c = mk();
+    let updates = 0;
+    c.subscribe(e => { if (e.type === 'case.updated') updates++; });
+    let atDone = -1;
+    let savedAtDone = -1;
+    for await (const e of c.askCopilot(LOCK, { text: 'hi' })) {
+      if (e.type === 'done') { atDone = updates; savedAtDone = (await c.getWorkspace(LOCK)).copilot.filter(m => m.id === e.message.id).length; }
+    }
+    expect(atDone).toBe(1); // only the staff message so far
+    expect(savedAtDone).toBe(0);
+    expect(updates).toBe(2);
+    expect((await c.getWorkspace(LOCK)).copilot.at(-1)?.role).toBe('station');
+  });
+
+  it('approving one of two cards keeps the case in needs_human', async () => {
+    const c = mk();
+    const w = await c.getWorkspace('cas-heating');
+    await c.decide(w.approvals[0]!.id, 'approve', {}, 'a1');
+    const after = await c.getWorkspace('cas-heating');
+    expect(after.row.aiState).toBe('needs_human');
+    expect(after.row.needsHumanReason).toBe('policy');
+    expect(after.row.pendingApprovals).toBe(1);
+  });
+});
+
 describe('fixtures', () => {
+  it('timelines are chronological-safe: no future events, turns match their event time', () => {
+    for (const [id, w] of Object.entries(WORKSPACES)) for (const e of w.timeline) {
+      expect(Date.parse(e.at), `${id}/${e.id}`).toBeLessThanOrEqual(FIXTURE_NOW.getTime());
+      if (e.turn) expect(e.turn.at, `${id}/${e.id}`).toBe(e.at);
+    }
+  });
   it('contain no door/access codes', () => {
     expect(JSON.stringify([ROWS, WORKSPACES, SOURCES])).not.toMatch(/\b(code|pin)\b[^.]{0,20}\d{4,}/i);
   });
