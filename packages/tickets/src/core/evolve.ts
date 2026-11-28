@@ -1,0 +1,411 @@
+import type { AffectedReservation, Case } from '../domain/case.js';
+import type { CaseEvent } from '../domain/events.js';
+import { deriveGuestFacingStatus, deriveWaitingOn } from './queries.js';
+
+/**
+ * evolve(state, event) → state. Pure and total over valid streams: it never decides
+ * anything, it only applies facts. Derived fields (waitingOn, guestFacingStatus) are
+ * recomputed after every event so they can never drift from the status.
+ */
+export const evolve = (state: Case | null, event: CaseEvent): Case => {
+  if (event.type === 'CaseOpened') {
+    if (state) throw new Error(`Case ${event.caseId} was already opened`);
+    return finalize(opened(event), event);
+  }
+  if (!state) throw new Error(`Event ${event.type} for ${event.caseId} before CaseOpened`);
+  return finalize(apply(state, event), event);
+};
+
+/** Rebuilds a case from its events. Same events, same case: always. */
+export const replay = (events: readonly CaseEvent[]): Case | null =>
+  events.reduce<Case | null>((state, e) => evolve(state, e), null);
+
+const uniq = <T>(items: readonly T[]): T[] => [...new Set(items)];
+
+const mergeReservations = (
+  current: readonly AffectedReservation[],
+  added: readonly AffectedReservation[],
+): AffectedReservation[] => {
+  const out = [...current];
+  for (const r of added) if (!out.some((x) => x.reservationId === r.reservationId)) out.push(r);
+  return out;
+};
+
+const finalize = (c: Case, e: CaseEvent): Case => {
+  const next: Case = {
+    ...c,
+    updatedAt: e.occurredAt,
+    version: e.seq,
+    firedTimers: e.timerKey ? [...c.firedTimers, e.timerKey] : c.firedTimers,
+  };
+  return {
+    ...next,
+    waitingOn: deriveWaitingOn(next),
+    guestFacingStatus: deriveGuestFacingStatus(next),
+  };
+};
+
+const opened = (e: Extract<CaseEvent, { type: 'CaseOpened' }>): Case => {
+  const p = e.payload;
+  return {
+    id: e.caseId,
+    title: p.title,
+    category: p.category,
+    priority: p.priority,
+    scope: p.scope,
+    refs: p.refs,
+    affectedReservations: p.affectedReservations,
+    responsibleTeam: p.responsibleTeam,
+    guestOwnerTeam: p.guestOwnerTeam,
+    guestVisibility: p.guestVisibility,
+    linkedConversationIds: p.linkedConversationIds,
+    parentIncidentId: null,
+    childCaseIds: [],
+    status: 'open',
+    waitingOn: 'team',
+    waitingReason: p.waitingReason,
+    dueAt: p.dueAt,
+    expectedResolutionAt: p.expectedResolutionAt,
+    expectedResolutionPrecision: 'time',
+    isBuildingEmergency: p.isBuildingEmergency,
+    origin: p.origin,
+    facts: p.facts,
+    factsHistory:
+      p.facts && p.extractionId
+        ? [{ extractionId: p.extractionId, at: e.occurredAt, facts: p.facts, changed: [] }]
+        : [],
+    tasks: [],
+    actions: [],
+    ownerConsents: [],
+    internalNotes: [],
+    guestNotices: [],
+    externalReports: [],
+    reservationChanges: [],
+    linkedJobIds: [],
+    warnings: [],
+    escalations: [],
+    fix: { reportedAt: null, reportedBy: null, confirmedAt: null, confirmedBy: null },
+    firedTimers: [],
+    guestFacingStatus: 'received',
+    createdAt: e.occurredAt,
+    updatedAt: e.occurredAt,
+    version: 0,
+  };
+};
+
+const apply = (c: Case, e: CaseEvent): Case => {
+  switch (e.type) {
+    case 'CaseOpened':
+      return c;
+    case 'FactsUpdated':
+      return {
+        ...c,
+        facts: e.payload.facts,
+        title: e.payload.title,
+        category: e.payload.category,
+        factsHistory: [
+          ...c.factsHistory,
+          {
+            extractionId: e.payload.extractionId,
+            at: e.occurredAt,
+            facts: e.payload.facts,
+            changed: e.payload.changed,
+          },
+        ],
+      };
+    case 'PriorityChanged':
+      return { ...c, priority: e.payload.to, dueAt: e.payload.dueAt };
+    case 'ResponsibleTeamChanged':
+      return { ...c, responsibleTeam: e.payload.to };
+    case 'TaskAdded':
+      return {
+        ...c,
+        tasks: [...c.tasks, e.payload.task],
+        linkedJobIds:
+          e.payload.task.jobId !== null
+            ? uniq([...c.linkedJobIds, e.payload.task.jobId])
+            : c.linkedJobIds,
+      };
+    case 'TaskHandedOver':
+      return {
+        ...c,
+        tasks: c.tasks.map((t) =>
+          t.id === e.payload.taskId
+            ? {
+                ...t,
+                team: e.payload.toTeam,
+                dueAt: e.payload.dueAt,
+                handovers: [
+                  ...t.handovers,
+                  {
+                    from: e.payload.fromTeam,
+                    to: e.payload.toTeam,
+                    at: e.occurredAt,
+                    reason: e.payload.reason,
+                  },
+                ],
+              }
+            : t,
+        ),
+      };
+    case 'TaskCompleted':
+      return {
+        ...c,
+        tasks: c.tasks.map((t) =>
+          t.id === e.payload.taskId
+            ? { ...t, status: 'done', completedAt: e.occurredAt, outcome: e.payload.outcome }
+            : t,
+        ),
+      };
+    case 'TaskCancelled':
+      return {
+        ...c,
+        tasks: c.tasks.map((t) =>
+          t.id === e.payload.taskId
+            ? { ...t, status: 'cancelled', completedAt: e.occurredAt, outcome: e.payload.reason }
+            : t,
+        ),
+      };
+    case 'StatusChanged':
+      return { ...c, status: e.payload.to };
+    case 'InternalNoteAdded':
+      return {
+        ...c,
+        internalNotes: [
+          ...c.internalNotes,
+          {
+            id: e.payload.noteId,
+            at: e.occurredAt,
+            text: e.payload.text,
+            author: { source: e.source, actorId: e.actorId },
+          },
+        ],
+      };
+    case 'PolicyEvaluated':
+      return c;
+    case 'ActionProposed':
+      return { ...c, actions: [...c.actions, e.payload.action] };
+    case 'ActionApprovalAdded':
+      return {
+        ...c,
+        actions: c.actions.map((a) =>
+          a.id === e.payload.actionId
+            ? { ...a, approvals: [...a.approvals, e.payload.approval] }
+            : a,
+        ),
+      };
+    case 'ActionApproved':
+      return {
+        ...c,
+        actions: c.actions.map((a) =>
+          a.id === e.payload.actionId
+            ? {
+                ...a,
+                state: 'approved',
+                decidedAt: e.occurredAt,
+                amount: e.payload.amount ?? a.amount,
+              }
+            : a,
+        ),
+      };
+    case 'ActionRejected':
+      return {
+        ...c,
+        actions: c.actions.map((a) =>
+          a.id === e.payload.actionId
+            ? { ...a, state: 'rejected', decidedAt: e.occurredAt, rejectedReason: e.payload.reason }
+            : a,
+        ),
+      };
+    case 'ActionExecuted':
+      return {
+        ...c,
+        actions: c.actions.map((a) =>
+          a.id === e.payload.actionId
+            ? {
+                ...a,
+                state: 'executed',
+                executedAt: e.occurredAt,
+                executedBy: { source: e.source, actorId: e.actorId },
+              }
+            : a,
+        ),
+      };
+    case 'ApprovalRerouted':
+      return {
+        ...c,
+        actions: c.actions.map((a) =>
+          a.id === e.payload.actionId
+            ? { ...a, requiredApprover: e.payload.to, amount: e.payload.amount ?? a.amount }
+            : a,
+        ),
+      };
+    case 'ApproverUnavailable':
+      return c;
+    case 'OwnerConsentRequested':
+      return {
+        ...c,
+        ownerConsents: [...c.ownerConsents, e.payload.consent],
+        actions: c.actions.map((a) =>
+          a.id === e.payload.consent.actionId ? { ...a, consentId: e.payload.consent.id } : a,
+        ),
+      };
+    case 'OwnerReplyRecorded': {
+      const p = e.payload;
+      return {
+        ...c,
+        ownerConsents: c.ownerConsents.map((x) => {
+          if (x.id !== p.consentId) return x;
+          const replies = [
+            ...x.replies,
+            { at: e.occurredAt, reply: p.reply, channel: p.channel, written: p.written },
+          ];
+          if (p.reply === 'granted' && p.written) {
+            return { ...x, replies, status: 'granted', decidedAt: e.occurredAt };
+          }
+          if (p.reply === 'declined')
+            return { ...x, replies, status: 'declined', decidedAt: e.occurredAt };
+          return {
+            ...x,
+            replies,
+            ownerUnavailableUntil: p.unavailableUntil ?? x.ownerUnavailableUntil,
+          };
+        }),
+      };
+    }
+    case 'OwnerConsentOverridden':
+      return {
+        ...c,
+        ownerConsents: c.ownerConsents.map((x) =>
+          x.id === e.payload.consentId
+            ? { ...x, status: 'overridden', decidedAt: e.occurredAt }
+            : x,
+        ),
+        tasks: c.tasks.map((t) =>
+          t.blockedBy?.kind === 'owner_consent' && t.blockedBy.ref === e.payload.consentId
+            ? { ...t, blockedBy: null }
+            : t,
+        ),
+      };
+    case 'ConversationLinked':
+      return {
+        ...c,
+        linkedConversationIds: uniq([...c.linkedConversationIds, e.payload.conversationId]),
+      };
+    case 'ReservationLinked': {
+      const r = e.payload.reservation;
+      return {
+        ...c,
+        affectedReservations: mergeReservations(c.affectedReservations, [r]),
+        refs: {
+          ...c.refs,
+          reservationIds: uniq([...c.refs.reservationIds, r.reservationId]),
+          unitIds: uniq([...c.refs.unitIds, r.unitId]),
+        },
+      };
+    }
+    case 'MergedIntoIncident':
+      return { ...c, parentIncidentId: e.payload.incidentId };
+    case 'ChildCaseAttached':
+      return {
+        ...c,
+        childCaseIds: uniq([...c.childCaseIds, e.payload.childCaseId]),
+        affectedReservations: mergeReservations(c.affectedReservations, e.payload.reservations),
+        linkedConversationIds: uniq([...c.linkedConversationIds, ...e.payload.conversationIds]),
+        refs: {
+          ...c.refs,
+          reservationIds: uniq([
+            ...c.refs.reservationIds,
+            ...e.payload.reservations.map((r) => r.reservationId),
+          ]),
+          unitIds: uniq([...c.refs.unitIds, ...e.payload.unitIds]),
+        },
+      };
+    case 'GuestNotified':
+      return { ...c, guestNotices: [...c.guestNotices, e.payload.notice] };
+    case 'FixReported':
+      return {
+        ...c,
+        fix: { ...c.fix, reportedAt: e.occurredAt, reportedBy: e.payload.by },
+        waitingReason: null,
+      };
+    case 'FixConfirmed':
+      return {
+        ...c,
+        fix: {
+          reportedAt: c.fix.reportedAt ?? e.occurredAt,
+          reportedBy: c.fix.reportedBy ?? { source: e.source, actorId: e.actorId },
+          confirmedAt: e.occurredAt,
+          confirmedBy: e.payload.by,
+        },
+        waitingReason: null,
+      };
+    case 'FixDisputed':
+    case 'GuestAnswered':
+      return c;
+    case 'ExternalPartyReported': {
+      const report = e.payload.report;
+      const o = report.outcome;
+      const base = { ...c, externalReports: [...c.externalReports, report] };
+      if (o.kind === 'plan') {
+        return {
+          ...base,
+          expectedResolutionAt: o.eta,
+          expectedResolutionPrecision: o.etaPrecision,
+          waitingReason:
+            report.party.kind === 'building_management'
+              ? 'building_management'
+              : 'technician_visit',
+        };
+      }
+      if (o.kind === 'needs_part') {
+        return {
+          ...base,
+          expectedResolutionAt: o.eta,
+          expectedResolutionPrecision: o.etaPrecision,
+          waitingReason: 'spare_part',
+        };
+      }
+      return base;
+    }
+    case 'ExpectedResolutionChanged':
+      return {
+        ...c,
+        expectedResolutionAt: e.payload.at,
+        expectedResolutionPrecision: e.payload.precision,
+        waitingReason: e.payload.waitingReason,
+      };
+    case 'ReservationChangeRecorded':
+      return { ...c, reservationChanges: [...c.reservationChanges, e.payload.change] };
+    case 'JobLinked':
+      return {
+        ...c,
+        linkedJobIds: uniq([...c.linkedJobIds, e.payload.jobId]),
+        tasks: c.tasks.map((t) =>
+          t.id === e.payload.taskId ? { ...t, jobId: e.payload.jobId } : t,
+        ),
+      };
+    case 'JobChangeRecorded':
+      return { ...c, linkedJobIds: uniq([...c.linkedJobIds, e.payload.jobId]) };
+    case 'WarningRaised':
+      return { ...c, warnings: [...c.warnings, e.payload.warning] };
+    case 'CaseReopened':
+      return {
+        ...c,
+        fix: { reportedAt: null, reportedBy: null, confirmedAt: null, confirmedBy: null },
+      };
+    case 'CaseCancelled':
+    case 'SlaDueSoon':
+    case 'SlaBreached':
+    case 'GuestUpdateDue':
+      return c;
+    case 'EscalationStepReached':
+      return {
+        ...c,
+        escalations: [
+          ...c.escalations,
+          { step: e.payload.step, at: e.occurredAt, ref: e.payload.ref, reason: e.payload.reason },
+        ],
+      };
+  }
+};

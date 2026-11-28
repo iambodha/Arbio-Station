@@ -1,4 +1,4 @@
-import type { Category, Priority, TaskKind, TeamId } from '../domain/enums.js';
+import type { ActionType, Category, Priority, TaskKind, TeamId } from '../domain/enums.js';
 import {
   ACTION_POLICY,
   type ActionPolicyRule,
@@ -31,6 +31,7 @@ export interface FallbackRoute {
   /** ... this team takes it, within its own limits. */
   readonly toTeam: TeamId;
   readonly taskKinds: readonly TaskKind[];
+  readonly actionTypes: readonly ActionType[];
   readonly source: string;
 }
 
@@ -155,6 +156,7 @@ export const defaultConfig: CoreConfig = {
       fromTeam: 'guest_experience',
       toTeam: 'guest_comm_de_at',
       taskKinds: ['decide_compensation'],
+      actionTypes: ['offer_compensation'],
       source: 'HOW_WE_WORK §5.4: on weekends Guest Communication decides (within its limits).',
     },
   ],

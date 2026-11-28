@@ -1,0 +1,113 @@
+import type { Case } from './case.js';
+import { type CaseStatus, TERMINAL_STATUSES } from './enums.js';
+
+/**
+ * The case state machine. Anything not listed is an INVALID_TRANSITION.
+ * Extra guards (closing, confirming a fix) live in closeBlockers() below.
+ */
+export const STATUS_TRANSITIONS: Readonly<Record<CaseStatus, readonly CaseStatus[]>> = {
+  open: [
+    'in_progress',
+    'awaiting_approval',
+    'waiting_on_guest',
+    'waiting_on_external',
+    'fix_reported',
+    'resolved_pending_guest_notice',
+    'cancelled',
+    'merged',
+  ],
+  in_progress: [
+    'awaiting_approval',
+    'waiting_on_guest',
+    'waiting_on_external',
+    'fix_reported',
+    'resolved_pending_guest_notice',
+    'cancelled',
+    'merged',
+  ],
+  awaiting_approval: [
+    'in_progress',
+    'waiting_on_guest',
+    'waiting_on_external',
+    'fix_reported',
+    'resolved_pending_guest_notice',
+    'cancelled',
+    'merged',
+  ],
+  waiting_on_guest: [
+    'in_progress',
+    'awaiting_approval',
+    'waiting_on_external',
+    'fix_reported',
+    'resolved_pending_guest_notice',
+    'cancelled',
+    'merged',
+  ],
+  waiting_on_external: [
+    'in_progress',
+    'awaiting_approval',
+    'waiting_on_guest',
+    'fix_reported',
+    'resolved_pending_guest_notice',
+    'cancelled',
+    'merged',
+  ],
+  fix_reported: [
+    'in_progress',
+    'awaiting_approval',
+    'waiting_on_guest',
+    'waiting_on_external',
+    'resolved_pending_guest_notice',
+    'cancelled',
+  ],
+  resolved_pending_guest_notice: ['closed', 'in_progress'],
+  closed: ['in_progress'],
+  cancelled: [],
+  merged: [],
+};
+
+export const canTransition = (from: CaseStatus, to: CaseStatus): boolean =>
+  STATUS_TRANSITIONS[from].includes(to);
+
+export const isTerminal = (status: CaseStatus): boolean => TERMINAL_STATUSES.includes(status);
+
+/** Is this a move to another flat? Then only the guest can confirm it (HOW_WE_WORK §10.7). */
+export const needsGuestConfirmation = (c: Case): boolean =>
+  c.category === 'relocation' ||
+  c.actions.some((a) => a.type === 'relocate_guest' && a.state === 'executed');
+
+/**
+ * Guests who must be told before the case may close: everyone who reported it and
+ * everyone we have already told something on this case.
+ */
+export const guestsWhoMustBeTold = (c: Case): readonly string[] => {
+  const told = new Set(c.guestNotices.map((n) => n.reservationId));
+  return c.affectedReservations
+    .filter((r) => r.relation === 'reporter' || told.has(r.reservationId))
+    .map((r) => r.reservationId);
+};
+
+/** Why a case may not close yet. Empty means it may. HOW_WE_WORK: fix confirmed AND guest told. */
+export const closeBlockers = (c: Case): readonly string[] => {
+  const blockers: string[] = [];
+  const confirmedAt = c.fix.confirmedAt;
+  if (!confirmedAt) blockers.push('fix_not_confirmed');
+  if (needsGuestConfirmation(c) && c.fix.confirmedBy !== 'guest') {
+    blockers.push('guest_has_not_confirmed_the_move');
+  }
+  for (const reservationId of guestsWhoMustBeTold(c)) {
+    const told = c.guestNotices.some(
+      (n) =>
+        n.reservationId === reservationId &&
+        n.kind === 'resolution' &&
+        confirmedAt !== null &&
+        new Date(n.at).getTime() >= new Date(confirmedAt).getTime(),
+    );
+    if (!told) blockers.push(`guest_not_told:${reservationId}`);
+  }
+  if (c.tasks.some((t) => t.status === 'open')) blockers.push('open_tasks');
+  if (c.actions.some((a) => a.state === 'proposed' || a.state === 'approved')) {
+    blockers.push('pending_actions');
+  }
+  return blockers;
+};

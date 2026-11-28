@@ -1,0 +1,324 @@
+import { z } from 'zod';
+import {
+  ActionParamsSchema,
+  ApproverSchema,
+  ExternalPartySchema,
+  HourMinuteSchema,
+  IsoSchema,
+  LocalDateSchema,
+  ReservationIdSchema,
+  UnitIdSchema,
+} from './common.js';
+import {
+  ActionStateSchema,
+  ActionTypeSchema,
+  CaseStatusSchema,
+  CategorySchema,
+  EventSourceSchema,
+  GuestFacingStatusSchema,
+  GuestRelationSchema,
+  PrioritySchema,
+  ScopeSchema,
+  TaskKindSchema,
+  TaskStatusSchema,
+  TeamIdSchema,
+  TierSchema,
+  WaitingOnSchema,
+  WaitingReasonSchema,
+} from './enums.js';
+import { DemandedCompensationSchema, GuestRequestSchema, ImpactSchema } from './guest-case.js';
+
+export const ActorRefSchema = z.object({
+  source: EventSourceSchema,
+  actorId: z.string().nullable(),
+});
+export type ActorRef = z.infer<typeof ActorRefSchema>;
+
+/** Facts about the guest's problem. Latest fact wins; every revision is kept. */
+export const GuestFactsSchema = z.object({
+  summary: z.string(),
+  symptoms: z.array(z.string()),
+  selfHelpTried: z.array(z.string()),
+  guestRequests: z.array(GuestRequestSchema),
+  vulnerableGuests: z.boolean(),
+  reviewThreat: z.boolean(),
+  demandedCompensation: DemandedCompensationSchema.nullable(),
+  impact: ImpactSchema.nullable(),
+  language: z.string(),
+});
+export type GuestFacts = z.infer<typeof GuestFactsSchema>;
+
+export const FactsRevisionSchema = z.object({
+  extractionId: z.string(),
+  at: IsoSchema,
+  facts: GuestFactsSchema,
+  changed: z.array(z.string()),
+});
+
+export const TaskBlockerSchema = z.object({
+  kind: z.enum(['task', 'action', 'owner_consent', 'external_party']),
+  ref: z.string(),
+});
+
+/** Work handed to a team. Every open task has exactly one responsible team. */
+export const TaskSchema = z.object({
+  id: z.string(),
+  kind: TaskKindSchema,
+  team: TeamIdSchema,
+  description: z.string(),
+  status: TaskStatusSchema,
+  priority: PrioritySchema,
+  dueAt: IsoSchema.nullable(),
+  jobId: z.number().int().nullable(),
+  externalParty: ExternalPartySchema.nullable(),
+  blockedBy: TaskBlockerSchema.nullable(),
+  /** Only a team lead may complete it (e.g. the 60-minute decision in HOW_WE_WORK §11.5). */
+  needsLead: z.boolean(),
+  createdAt: IsoSchema,
+  completedAt: IsoSchema.nullable(),
+  outcome: z.string().nullable(),
+  handovers: z.array(
+    z.object({ from: TeamIdSchema, to: TeamIdSchema, at: IsoSchema, reason: z.string() }),
+  ),
+});
+export type Task = z.infer<typeof TaskSchema>;
+
+export const MoneySchema = z.object({
+  amount: z.number().nonnegative(),
+  currency: z.literal('EUR'),
+});
+
+export const ApprovalSchema = z.object({
+  actorId: z.string(),
+  team: TeamIdSchema,
+  roles: z.array(z.string()),
+  at: IsoSchema,
+  /** Which part of a two-person approval this covers. */
+  covers: z.enum(['full', 'finops', 'senior']),
+});
+
+/** Something the system or a person wants to do, gated by tier and approver. */
+export const ActionSchema = z.object({
+  id: z.string(),
+  type: ActionTypeSchema,
+  tier: TierSchema,
+  requiredApprover: ApproverSchema,
+  needsOwnerConsent: z.boolean(),
+  consentId: z.string().nullable(),
+  state: ActionStateSchema,
+  amount: MoneySchema.nullable(),
+  params: ActionParamsSchema,
+  reason: z.string(),
+  policyNotes: z.array(z.string()),
+  proposedBy: ActorRefSchema,
+  proposedAt: IsoSchema,
+  approvals: z.array(ApprovalSchema),
+  decidedAt: IsoSchema.nullable(),
+  rejectedReason: z.string().nullable(),
+  executedAt: IsoSchema.nullable(),
+  executedBy: ActorRefSchema.nullable(),
+});
+export type Action = z.infer<typeof ActionSchema>;
+
+export const ConsentChannelSchema = z.enum(['email', 'letter', 'phone', 'in_person']);
+export type ConsentChannel = z.infer<typeof ConsentChannelSchema>;
+
+export const OwnerReplySchema = z.enum([
+  'granted',
+  'declined',
+  'out_of_office',
+  'wants_call',
+  'question',
+]);
+export type OwnerReply = z.infer<typeof OwnerReplySchema>;
+
+export const OwnerConsentSchema = z.object({
+  id: z.string(),
+  actionId: z.string().nullable(),
+  purpose: z.string(),
+  amountEur: z.number().nullable(),
+  requestedAt: IsoSchema,
+  requestedBy: z.string().nullable(),
+  status: z.enum(['pending', 'granted', 'declined', 'overridden']),
+  replies: z.array(
+    z.object({
+      at: IsoSchema,
+      reply: OwnerReplySchema,
+      channel: ConsentChannelSchema,
+      written: z.boolean(),
+    }),
+  ),
+  ownerUnavailableUntil: IsoSchema.nullable(),
+  decidedAt: IsoSchema.nullable(),
+});
+export type OwnerConsent = z.infer<typeof OwnerConsentSchema>;
+
+export const NoteSchema = z.object({
+  id: z.string(),
+  at: IsoSchema,
+  text: z.string(),
+  author: ActorRefSchema,
+});
+
+export const GuestNoticeKindSchema = z.enum([
+  'first_response',
+  'update',
+  'warning',
+  'offer',
+  'question',
+  'resolution',
+]);
+export type GuestNoticeKind = z.infer<typeof GuestNoticeKindSchema>;
+
+export const GuestNoticeSchema = z.object({
+  reservationId: ReservationIdSchema,
+  at: IsoSchema,
+  kind: GuestNoticeKindSchema,
+  channel: z.enum(['chat', 'voice', 'email', 'sms', 'app']),
+  templateKey: z.string().nullable(),
+});
+
+export const WarningSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  at: IsoSchema,
+  dueAt: IsoSchema.nullable(),
+  ref: z.string().nullable(),
+});
+export type CaseWarning = z.infer<typeof WarningSchema>;
+
+export const ExternalOutcomeSchema = z.discriminatedUnion('kind', [
+  /** A plan with an expected fix time (e.g. "heating works again at 16:00"). */
+  z.object({
+    kind: z.literal('plan'),
+    eta: IsoSchema.nullable(),
+    etaPrecision: z.enum(['time', 'day']),
+  }),
+  z.object({
+    kind: z.literal('visit_options'),
+    options: z.array(
+      z.object({ at: IsoSchema, label: z.string(), estimatedCostEur: z.number().nullable() }),
+    ),
+  }),
+  z.object({
+    kind: z.literal('needs_part'),
+    eta: IsoSchema.nullable(),
+    etaPrecision: z.enum(['time', 'day']),
+    safeTemporaryFix: z.boolean(),
+  }),
+  z.object({ kind: z.literal('fixed') }),
+  z.object({ kind: z.literal('no_fix_possible') }),
+  z.object({ kind: z.literal('no_answer') }),
+  z.object({ kind: z.literal('quote'), amountEur: z.number().nonnegative() }),
+  z.object({ kind: z.literal('info') }),
+]);
+export type ExternalOutcome = z.infer<typeof ExternalOutcomeSchema>;
+
+export const ExternalReportSchema = z.object({
+  at: IsoSchema,
+  party: ExternalPartySchema,
+  outcome: ExternalOutcomeSchema,
+  text: z.string(),
+});
+export type ExternalReport = z.infer<typeof ExternalReportSchema>;
+
+export const ReservationChangeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('late_checkout'),
+    reservationId: ReservationIdSchema,
+    newCheckOutTime: HourMinuteSchema,
+  }),
+  z.object({
+    kind: z.literal('extension'),
+    reservationId: ReservationIdSchema,
+    newDepartureDate: LocalDateSchema,
+    /** Set when the extension was booked by hand as a new reservation (HOW_WE_WORK §3.3). */
+    newReservationId: ReservationIdSchema.nullable(),
+  }),
+  z.object({
+    kind: z.literal('early_checkin'),
+    reservationId: ReservationIdSchema,
+    newCheckInTime: HourMinuteSchema,
+  }),
+]);
+export type ReservationChange = z.infer<typeof ReservationChangeSchema>;
+
+export const AffectedReservationSchema = z.object({
+  reservationId: ReservationIdSchema,
+  unitId: UnitIdSchema,
+  relation: GuestRelationSchema,
+  language: z.string(),
+});
+export type AffectedReservation = z.infer<typeof AffectedReservationSchema>;
+
+export const CaseRefsSchema = z.object({
+  reservationIds: z.array(ReservationIdSchema),
+  unitIds: z.array(UnitIdSchema),
+  buildingId: z.string().nullable(),
+  propertyId: z.string().nullable(),
+});
+export type CaseRefs = z.infer<typeof CaseRefsSchema>;
+
+export const CaseOriginSchema = z.object({
+  kind: z.enum(['guest_case', 'detector', 'staff']),
+  detector: z.string().nullable(),
+  dedupeKey: z.string().nullable(),
+});
+
+export const CaseSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  category: CategorySchema,
+  priority: PrioritySchema,
+  scope: ScopeSchema,
+  refs: CaseRefsSchema,
+  affectedReservations: z.array(AffectedReservationSchema),
+  /** The team doing the main work. Guest Communication stays guestOwnerTeam. */
+  responsibleTeam: TeamIdSchema,
+  /** Always Guest Communication for guest-facing cases; null for internal-only cases. */
+  guestOwnerTeam: TeamIdSchema.nullable(),
+  /** 'after_notice': guests see nothing until Guest Communication has told them (HOW_WE_WORK §10.4). */
+  guestVisibility: z.enum(['always', 'after_notice']),
+  linkedConversationIds: z.array(z.string()),
+  parentIncidentId: z.string().nullable(),
+  childCaseIds: z.array(z.string()),
+  status: CaseStatusSchema,
+  waitingOn: WaitingOnSchema,
+  waitingReason: WaitingReasonSchema.nullable(),
+  /** First-response SLA: picked up and the guest has had an answer by then. */
+  dueAt: IsoSchema.nullable(),
+  /** When we honestly expect the problem to be fixed (or the flat to be ready). */
+  expectedResolutionAt: IsoSchema.nullable(),
+  expectedResolutionPrecision: z.enum(['time', 'day']),
+  isBuildingEmergency: z.boolean(),
+  origin: CaseOriginSchema,
+  facts: GuestFactsSchema.nullable(),
+  factsHistory: z.array(FactsRevisionSchema),
+  tasks: z.array(TaskSchema),
+  actions: z.array(ActionSchema),
+  ownerConsents: z.array(OwnerConsentSchema),
+  internalNotes: z.array(NoteSchema),
+  guestNotices: z.array(GuestNoticeSchema),
+  externalReports: z.array(ExternalReportSchema),
+  reservationChanges: z.array(ReservationChangeSchema),
+  linkedJobIds: z.array(z.number().int()),
+  warnings: z.array(WarningSchema),
+  escalations: z.array(
+    z.object({ step: z.string(), at: IsoSchema, ref: z.string().nullable(), reason: z.string() }),
+  ),
+  fix: z.object({
+    reportedAt: IsoSchema.nullable(),
+    reportedBy: ActorRefSchema.nullable(),
+    confirmedAt: IsoSchema.nullable(),
+    confirmedBy: z.enum(['guest', 'staff']).nullable(),
+  }),
+  /** Timer keys already fired by tick(), so each timer fires once. */
+  firedTimers: z.array(z.string()),
+  /** Derived from status and waitingOn; never set directly. */
+  guestFacingStatus: GuestFacingStatusSchema,
+  createdAt: IsoSchema,
+  updatedAt: IsoSchema,
+  /** Number of events applied. Used for optimistic concurrency. */
+  version: z.number().int().nonnegative(),
+});
+export type Case = z.infer<typeof CaseSchema>;
