@@ -10,6 +10,7 @@ import {
   planCleaningForReservationChange,
 } from '../src/jobs/cleaning-rules.js';
 import { jobFromRecord } from '../src/jobs/job.js';
+import { executionProof } from './execution-proof.js';
 import { bot, lena, makeWorld, must, run } from './fixtures.js';
 import { at, packData, SNAPSHOT } from './helpers.js';
 
@@ -239,6 +240,7 @@ describe('cleaning rules (HOW_WE_WORK §1 and §3)', () => {
     });
     const done = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(lena),
       caseId: c.id,
       actor: lena,
       actionId: p.case.actions[0]?.id ?? '',

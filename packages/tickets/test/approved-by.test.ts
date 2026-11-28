@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CaseEvent } from '../src/domain/events.js';
+import { executionProof } from './execution-proof.js';
 import {
   bot,
   lena,
@@ -16,7 +17,7 @@ const stamps = (events: readonly CaseEvent[]) =>
   events.map((e) => [e.type, e.source, e.approvedBy] as const);
 
 describe('approvedBy: an agent or the system acting on a human approval names that human', () => {
-  it('bot executes a one_tap action Sophie approved: the execution and its consequences carry her staffId', async () => {
+  it('worker confirms a one_tap action Sophie approved: the execution and its consequences carry her staffId', async () => {
     const world = await makeWorld();
     const c = await openAnna(world);
     const proposed = await run(world, {
@@ -32,19 +33,22 @@ describe('approvedBy: an agent or the system acting on a human approval names th
     await run(world, { type: 'ApproveAction', caseId: c.id, actor: sophie, actionId });
     const executed = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(system),
       caseId: c.id,
-      actor: bot,
+      actor: system,
       actionId,
     });
     expect(stamps(executed.events)).toEqual([
-      ['PolicyEvaluated', 'bot', 'sophie.wendt'],
-      ['ActionExecuted', 'bot', 'sophie.wendt'],
-      ['ExpectedResolutionChanged', 'bot', 'sophie.wendt'],
-      ['StatusChanged', 'bot', 'sophie.wendt'],
+      ['PolicyEvaluated', 'system', 'sophie.wendt'],
+      ['ActionAuthorized', 'system', 'sophie.wendt'],
+      ['ActionExecutionStarted', 'system', 'sophie.wendt'],
+      ['ActionExecutionConfirmed', 'system', 'sophie.wendt'],
+      ['ExpectedResolutionChanged', 'system', 'sophie.wendt'],
+      ['StatusChanged', 'system', 'sophie.wendt'],
     ]);
   });
 
-  it('a person executing it themselves, or a bot running a safe_auto action, has no approvedBy', async () => {
+  it('a person executing it themselves, or a worker confirming a safe_auto action, has no approvedBy', async () => {
     const world = await makeWorld();
     const c = await openAnna(world);
     const tech = await run(world, {
@@ -59,6 +63,7 @@ describe('approvedBy: an agent or the system acting on a human approval names th
     await run(world, { type: 'ApproveAction', caseId: c.id, actor: sophie, actionId: techId });
     const byStaff = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(sophie),
       caseId: c.id,
       actor: sophie,
       actionId: techId,
@@ -73,8 +78,9 @@ describe('approvedBy: an agent or the system acting on a human approval names th
     });
     const auto = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(system),
       caseId: c.id,
-      actor: bot,
+      actor: system,
       actionId: tip.case.actions.at(-1)?.id ?? '',
     });
     expect(auto.events.every((e) => e.approvedBy === null)).toBe(true);
@@ -96,11 +102,12 @@ describe('approvedBy: an agent or the system acting on a human approval names th
     await run(world, { type: 'ApproveAction', caseId: c.id, actor: seniorManager, actionId });
     const executed = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(system),
       caseId: c.id,
       actor: system,
       actionId,
     });
-    expect(executed.events.find((e) => e.type === 'ActionExecuted')?.approvedBy).toBe(
+    expect(executed.events.find((e) => e.type === 'ActionExecutionConfirmed')?.approvedBy).toBe(
       'senior.manager',
     );
   });
@@ -118,7 +125,13 @@ describe('approvedBy: an agent or the system acting on a human approval names th
     });
     const actionId = job.case.actions[0]?.id ?? '';
     await run(world, { type: 'ApproveAction', caseId: c.id, actor: lena, actionId });
-    await run(world, { type: 'ExecuteAction', caseId: c.id, actor: system, actionId });
+    await run(world, {
+      type: 'ExecuteAction',
+      proof: executionProof(system),
+      caseId: c.id,
+      actor: system,
+      actionId,
+    });
     const history = await world.service.history(c.id);
     const followUps = history.filter(
       (e) => e.type === 'JobLinked' || e.type === 'JobChangeRecorded',

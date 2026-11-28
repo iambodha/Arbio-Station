@@ -291,7 +291,9 @@ describe('intentFactCommands: what the guest said is a fact', () => {
       reason: 'Move',
     });
     const moveId = proposed.case.actions[0]?.id;
-    const confirms = must(intentFactCommands(intent('guest_confirms_move', ANNA), proposed.case));
+    const confirms = must(
+      intentFactCommands(intent('guest_confirms_move', ANNA, { ticketId: anna.id }), proposed.case),
+    );
     expect(confirms).toEqual([
       {
         type: 'GuestAnswers',
@@ -302,16 +304,22 @@ describe('intentFactCommands: what the guest said is a fact', () => {
         actionId: moveId,
       },
     ]);
-    const broken = must(intentFactCommands(intent('guest_reports_still_broken', ANNA), anna));
+    const broken = must(
+      intentFactCommands(intent('guest_reports_still_broken', ANNA, { ticketId: anna.id }), anna),
+    );
     expect(broken[0]).toMatchObject({
       type: 'GuestReportsStillBroken',
       text: 'Guest reports it is still broken (via chat).',
     });
-    const fixed = must(intentFactCommands(intent('guest_reports_fixed', ANNA), anna));
+    const fixed = must(
+      intentFactCommands(intent('guest_reports_fixed', ANNA, { ticketId: anna.id }), anna),
+    );
     const applied = must(
       await world.service.execute(fixed[0] as Parameters<typeof world.service.execute>[0]),
     );
-    expect(applied.case.fix.confirmedBy).toBe('guest');
+    expect(applied.case.fix.confirmedBy).toBeNull();
+    expect(applied.case.status).toBe('fix_reported');
+    expect(applied.events.some((e) => e.type === 'FixConfirmed')).toBe(false);
     expect(must(intentFactCommands(intent('guest_asks_question', ANNA), anna))).toEqual([]);
     const other = intentFactCommands(intent('guest_reports_fixed', ARJUN), anna);
     expect(other.ok ? 'ok' : other.error.code).toBe('RESERVATION_NOT_IN_CASE');

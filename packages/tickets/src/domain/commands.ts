@@ -1,3 +1,4 @@
+import { ExecutionProofSchema } from '@arbio-station/contracts-core';
 import { z } from 'zod';
 import { DecisionSchema, ProposalSchema } from './agent.js';
 import {
@@ -92,7 +93,11 @@ export const CommandSchema = z.discriminatedUnion('type', [
     amountEur: z.number().nonnegative().optional(),
   }),
   cmd('RejectAction', { actionId: z.string(), reason: z.string().min(1) }),
-  cmd('ExecuteAction', { actionId: z.string(), result: z.string().optional() }),
+  cmd('ExecuteAction', {
+    actionId: z.string(),
+    result: z.string().optional(),
+    proof: ExecutionProofSchema.optional(),
+  }),
   /** Phase 4: the verified guest receives an approved backup code (see core/decide-access.ts). */
   cmd('ReleaseBackupCode', {
     actionId: z.string(),

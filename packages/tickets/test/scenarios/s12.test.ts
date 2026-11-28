@@ -7,6 +7,7 @@ import { suggestCompensation } from '../../src/compensation/suggest.js';
 import type { Case } from '../../src/domain/case.js';
 import type { GuestCaseInputDraft } from '../../src/domain/guest-case.js';
 import { replaySituations } from '../../src/simulation/harness.js';
+import { executionProof } from '../execution-proof.js';
 import { bot, lastPolicy, lena, makeWorld, must, type TestWorld } from '../fixtures.js';
 
 const OWEN = 'rsv-4008fed7aa7f';
@@ -128,6 +129,7 @@ describe('Scenario S12: review threat and compensation approval levels', () => {
           must(
             await world.service.execute({
               type: 'ExecuteAction',
+              proof: executionProof(lena),
               caseId,
               actor: lena,
               actionId: id,

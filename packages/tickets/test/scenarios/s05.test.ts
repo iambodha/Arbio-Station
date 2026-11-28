@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { detectOutOfOrderEquipment } from '../../src/detectors/out-of-order.js';
 import type { Case } from '../../src/domain/case.js';
 import { replaySituations } from '../../src/simulation/harness.js';
+import { executionProof } from '../execution-proof.js';
 import { bot, lena, makeWorld, must, system, type TestWorld } from '../fixtures.js';
 
 const CARLOS = 'rsv-7d4f21c4d58c';
@@ -138,8 +139,9 @@ describe('Scenario S05: detected ahead of time, and reopen when "finished" is no
           });
           await exec({
             type: 'ExecuteAction',
+            proof: executionProof(system),
             caseId: cleaningId,
-            actor: bot,
+            actor: system,
             actionId: p.actions.at(-1)?.id ?? '',
           });
           snap.reopened = (await world.service.get(cleaningId)) as Case;
@@ -174,7 +176,13 @@ describe('Scenario S05: detected ahead of time, and reopen when "finished" is no
           });
           const id = p.actions.at(-1)?.id ?? '';
           await exec({ type: 'ApproveAction', caseId: parkingId, actor: lena, actionId: id });
-          await exec({ type: 'ExecuteAction', caseId: parkingId, actor: lena, actionId: id });
+          await exec({
+            type: 'ExecuteAction',
+            proof: executionProof(lena),
+            caseId: parkingId,
+            actor: lena,
+            actionId: id,
+          });
         },
         'S05 2026-12-01T00:00': async () =>
           void (await exec({

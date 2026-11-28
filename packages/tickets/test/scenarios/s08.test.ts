@@ -8,6 +8,7 @@ import type { Case } from '../../src/domain/case.js';
 import { closeBlockers } from '../../src/domain/status.js';
 import { toGuestView } from '../../src/guest-view/project.js';
 import { replaySituations, type SituationHandler } from '../../src/simulation/harness.js';
+import { executionProof } from '../execution-proof.js';
 import { bot, felix, lena, makeWorld, must, system, type TestWorld } from '../fixtures.js';
 
 const ROBERT = 'rsv-e4c67947410e'; // Expedia, 3–6 Dec, booked 26 Nov 22:14
@@ -54,6 +55,7 @@ describe('Scenario S08: double booking found ahead of time', () => {
     await exec({ type: 'ApproveAction', caseId, actor: lena, actionId: move?.id ?? '' });
     await exec({
       type: 'ExecuteAction',
+      proof: executionProof(felix),
       caseId,
       actor: felix,
       actionId: move?.id ?? '',

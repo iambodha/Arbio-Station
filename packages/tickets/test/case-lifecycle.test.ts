@@ -4,6 +4,7 @@ import { replay } from '../src/core/evolve.js';
 import { CaseStatusSchema } from '../src/domain/enums.js';
 import { GuestCaseInputSchema } from '../src/domain/guest-case.js';
 import { canTransition, STATUS_TRANSITIONS } from '../src/domain/status.js';
+import { executionProof } from './execution-proof.js';
 import {
   bot,
   decideContext,
@@ -143,7 +144,13 @@ describe('state machine', () => {
     });
     const refundId = refund.case.actions[0]?.id ?? '';
     await run(world, { type: 'ApproveAction', caseId: c.id, actor: lena, actionId: refundId });
-    await run(world, { type: 'ExecuteAction', caseId: c.id, actor: lena, actionId: refundId });
+    await run(world, {
+      type: 'ExecuteAction',
+      proof: executionProof(lena),
+      caseId: c.id,
+      actor: lena,
+      actionId: refundId,
+    });
     expect((await world.service.get(c.id))?.status).toBe('in_progress');
 
     const confirmed = await run(world, {
