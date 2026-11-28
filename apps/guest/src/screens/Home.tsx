@@ -11,6 +11,7 @@ import { ChatLine } from '../ui/ChatLine';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
 import { CodeChangeAlert } from './home/CodeChangeAlert';
+import { dayPart } from './home/dayPart';
 import { homeSlot } from './home/homeSlot';
 
 export default function Home() {
@@ -27,8 +28,7 @@ export default function Home() {
     return () => { live = false; };
   }, [reservationId]);
 
-  const hour = Number(formatDate(now().toISOString(), { hour: 'numeric', hourCycle: 'h23' }, stay.timeZone));
-  const part = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
+  const part = dayPart(now(), stay.timeZone);
   const slot = homeSlot(cases, notices);
   const go = (to: string) => nav(`${base}/${to}`);
   const lifecycle = stay.lifecycle;
@@ -37,7 +37,7 @@ export default function Home() {
   const chips: { label: string; to: string }[] =
     lifecycle === 'during_stay'
       ? [
-          ...(hasOpenHeating ? [] : [{ label: t('home.chip.heating'), to: 'issues/new' }]),
+          ...(hasOpenHeating ? [] : [{ label: t('home.chip.heating'), to: 'issues/new?category=heating-hot-water' }]),
           { label: t('home.chip.lateCheckout'), to: 'requests?kind=late_checkout' },
           { label: t('home.chip.fuseBox'), to: 'guide#technical' },
           { label: t('home.chip.extend'), to: 'requests?kind=extend' },
@@ -76,7 +76,7 @@ export default function Home() {
         <AnswerBlock
           variant="pill" question={slot.question}
           onMore={() => go(`issues/${slot.caseId}`)}
-          onAnswer={optionId => { void clients.tickets.submitGuestAction(slot.caseId, { questionId: slot.question.id, optionId }).then(refresh, refresh); }}
+          onAnswer={optionId => clients.tickets.submitGuestAction(slot.caseId, { questionId: slot.question.id, optionId }).then(refresh)}
         />
       )}
       {slot?.kind === 'stage' && (
