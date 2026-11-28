@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx",
+    "strict": true, "noUncheckedIndexedAccess": true, "esModuleInterop": true,
+    "resolveJsonModule": true, "skipLibCheck": true, "noEmit": true, "allowImportingTsExtensions": true,
+    "types": ["node", "vite/client"],
+    "paths": {"@arbio-station/contracts": ["./packages/contracts/src/index.ts"], "@arbio-station/core": ["./packages/core/src/index.ts"], "@arbio-station/providers": ["./packages/providers/src/index.ts"], "@arbio-station/context": ["./packages/context/src/index.ts"], "@arbio-station/prompts": ["./packages/prompts/src/index.ts"]}
+  },
+  "include": ["apps", "packages", "scripts", "tests", "vitest.config.ts", "playwright.config.ts", "playwright.vite.config.ts"]
+}

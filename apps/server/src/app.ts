@@ -1,0 +1,276 @@
+import { createServer, type Server } from 'node:http';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
+import multer from 'multer';
+import { z } from 'zod';
+import { createSessionSchema, modeSchema, type DocumentDisclosure, type Role } from '@arbio-station/contracts';
+import { can, isSafeId, parseBearer, SessionError, type Permission, type SessionController } from '@arbio-station/core';
+import { clientKey, hostGuard, originAllowed, originGuard, rateLimit, RateLimiter, type OriginPolicy } from './guards';
+import { SocketHub } from './socket';
+
+export interface AppOptions {
+  controller: SessionController;
+  allowedOrigins: string[];
+  allowedHosts: string[];
+  authTimeoutMs?: number;
+  warn?: (message: string) => void;
+}
+
+export interface ArbioStationServer {
+  server: Server;
+  hub: SocketHub;
+  close(): Promise<void>;
+}
+
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const DOCUMENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const titleSchema = z.string().trim().min(1).max(200);
+const modeBodySchema = z.object({ mode: modeSchema }).strict();
+const disclosureSchema = z.object({ maySpeak: z.boolean(), mayDisplay: z.boolean() }).strict() satisfies z.ZodType<DocumentDisclosure>;
+/**
+ * Approval body. Empty/absent keeps the repository's private default; guest disclosure is only
+ * ever an explicit operator decision: `{ "disclosure": { "maySpeak": bool, "mayDisplay": bool } }`
+ * (the bare `{ "maySpeak", "mayDisplay" }` form is accepted as the same decision).
+ */
+const approveBodySchema = z.union([
+  z.object({ disclosure: disclosureSchema.optional() }).strict(),
+  disclosureSchema
+]);
+
+/**
+ * Known, safe context failure codes → stable client codes with our own fixed wording. Repository
+ * messages, details and causes are never echoed (they may contain internal paths or parser output).
+ */
+const CONTEXT_ERRORS: Record<string, { status: number; error: string; message: string }> = {
+  PDF_MALFORMED: { status: 422, error: 'pdf_malformed', message: 'The PDF could not be read. Export it again as a standard PDF and retry.' },
+  PDF_PASSWORD_PROTECTED: { status: 422, error: 'pdf_password_protected', message: 'The PDF is password protected. Upload an unprotected copy.' },
+  PDF_TOO_LARGE: { status: 413, error: 'file_too_large', message: 'The PDF exceeds the 10 MB limit.' },
+  PDF_TOO_MANY_PAGES: { status: 422, error: 'pdf_too_many_pages', message: 'The PDF has too many pages (limit 100).' },
+  PDF_TEXT_TOO_LARGE: { status: 422, error: 'pdf_text_too_large', message: 'The PDF contains more text than can be indexed. Split it into smaller documents.' },
+  OCR_REQUIRED: { status: 422, error: 'ocr_required', message: 'No readable text was found; the pages appear to be scanned images. Upload a text-based PDF (OCR is not available).' },
+  DOCUMENT_NOT_FOUND: { status: 404, error: 'not_found', message: 'Document not found for this unit.' },
+  INVALID_INPUT: { status: 400, error: 'invalid_request', message: 'The request was not accepted for this document.' },
+  INVALID_UNIT_ID: { status: 400, error: 'invalid_request', message: 'The request was not accepted for this document.' },
+  STORE_LIMIT_EXCEEDED: { status: 507, error: 'storage_limited', message: 'The document store is full.' },
+  STORE_UNAVAILABLE: { status: 503, error: 'context_unavailable', message: 'The document store is temporarily unavailable.' },
+  STORE_CORRUPT: { status: 503, error: 'context_unavailable', message: 'The document store is temporarily unavailable.' }
+};
+
+function contextFailure(error: unknown, fallback: { status: number; error: string; message: string }): { status: number; error: string; message: string } {
+  const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  return (code && Object.hasOwn(CONTEXT_ERRORS, code) ? CONTEXT_ERRORS[code] : undefined) ?? fallback;
+}
+
+const STATUS: Record<string, number> = { not_found: 404, session_ended: 409, capacity: 503, not_joined: 409, superseded: 409, storage_limited: 507, same_language: 409 };
+
+interface Authed { sessionId: string; role: Role }
+
+/**
+ * Builds the HTTP + WebSocket server. No route reads tokens from URLs; every protected route
+ * derives the role from the bearer capability and checks an explicit permission.
+ */
+export function createArbioStationServer(options: AppOptions): ArbioStationServer {
+  const { controller } = options;
+  const warn = options.warn ?? (() => undefined);
+  const policy: OriginPolicy = { allowedOrigins: new Set(options.allowedOrigins), allowedHosts: new Set(options.allowedHosts.map(h => h.toLowerCase())) };
+  const general = new RateLimiter(600, 60_000);
+  const creation = new RateLimiter(10, 60_000);
+  const uploads = new RateLimiter(10, 60_000);
+  const authFailures = new RateLimiter(30, 60_000);
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', false);
+  app.use(helmet({
+    contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    referrerPolicy: { policy: 'no-referrer' }
+  }));
+  app.use(hostGuard(policy));
+  app.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  app.use('/api', rateLimit(general, 'api'));
+  app.use(originGuard(policy));
+  app.use(express.json({ limit: '16kb', strict: true, type: 'application/json' }));
+
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 2, fieldSize: 1024, parts: 4, headerPairs: 50 },
+    fileFilter: (_req, file, done) => done(null, file.mimetype === 'application/pdf')
+  });
+
+  function authorize(permission: Permission | null) {
+    return (req: Request, res: Response, next: NextFunction): void => {
+      const sessionId = req.params.id;
+      const token = parseBearer(req.headers.authorization);
+      const role = isSafeId(sessionId) && token ? controller.authenticate(sessionId, token) : null;
+      if (!role || !isSafeId(sessionId)) {
+        if (!authFailures.take(clientKey(req))) { res.status(429).json({ error: 'rate_limited' }); return; }
+        res.status(401).json({ error: 'unauthorized' });
+        return;
+      }
+      if (permission && !can(role, permission)) { res.status(403).json({ error: 'forbidden' }); return; }
+      res.locals.auth = { sessionId, role } satisfies Authed;
+      next();
+    };
+  }
+  const auth = (res: Response): Authed => res.locals.auth as Authed;
+
+  /**
+   * Document mutations change unit-wide context, so their authority ends with the session: a
+   * capability of an ended (but not yet purged) session must not upload or change disclosure.
+   * Read-only routes (snapshot, export, guidance, document list) stay available for review.
+   *
+   * Authority is judged at initiation: checked before the body is read and again immediately
+   * before the repository call. A repository operation already in progress when the session ends
+   * is not cancelled or rolled back (the repository has no such interface); it completes, is
+   * reported to the caller and is still logged on the session record. An upload completed this
+   * way stays unapproved/private, and approving it then requires an active session.
+   */
+  const sessionEnded = (res: Response): boolean => {
+    if (controller.isActive(auth(res).sessionId)) return false;
+    res.status(409).json({ error: 'session_ended' });
+    return true;
+  };
+  const requireActive = (_req: Request, res: Response, next: NextFunction): void => {
+    if (!sessionEnded(res)) next();
+  };
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, providers: controller.providers.health() });
+  });
+
+  app.post('/api/sessions', rateLimit(creation, 'create'), async (req, res) => {
+    // Session creation is the only unauthenticated mutation: require an exact browser origin.
+    if (req.headers.origin !== undefined && !originAllowed(req, policy, true)) { res.status(403).json({ error: 'origin_not_allowed' }); return; }
+    const parsed = createSessionSchema.safeParse(req.body ?? {});
+    if (!parsed.success) { res.status(400).json({ error: 'invalid_request' }); return; }
+    const created = await controller.createSession(parsed.data);
+    res.status(201).json(created);
+  });
+
+  app.get('/api/sessions/:id', authorize(null), (_req, res) => {
+    const { sessionId, role } = auth(res);
+    res.json(controller.snapshot(sessionId, role));
+  });
+
+  app.post('/api/sessions/:id/mode', authorize('changeMode'), async (req, res) => {
+    const parsed = modeBodySchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'invalid_request' }); return; }
+    const { sessionId, role } = auth(res);
+    await controller.setMode(sessionId, parsed.data.mode, role);
+    res.json(controller.snapshot(sessionId, role));
+  });
+
+  app.post('/api/sessions/:id/end', authorize('endSession'), async (_req, res) => {
+    const { sessionId, role } = auth(res);
+    await controller.end(sessionId, role, 'ended via API');
+    hub.sessionEnded(sessionId);
+    res.json(controller.snapshot(sessionId, role));
+  });
+
+  app.get('/api/sessions/:id/export', authorize('export'), (_req, res) => {
+    const { sessionId, role } = auth(res);
+    res.setHeader('Content-Disposition', `attachment; filename="arbio-station-${sessionId}.json"`);
+    res.json(controller.exportFor(sessionId, role));
+  });
+
+  app.get('/api/sessions/:id/guidance', authorize('viewGuidance'), (_req, res) => {
+    res.json({ guidance: controller.guidance(auth(res).sessionId) });
+  });
+
+  app.get('/api/sessions/:id/documents', authorize('listDocuments'), async (_req, res) => {
+    const record = controller.store.get(auth(res).sessionId)!;
+    try {
+      res.json({ documents: await controller.context.repository.list(record.unitId) });
+    } catch {
+      res.status(503).json({ error: 'context_unavailable' });
+    }
+  });
+
+  app.post('/api/sessions/:id/documents', authorize('mutateDocuments'), requireActive, rateLimit(uploads, 'upload'), (req, res, next) => {
+    upload.single('file')(req, res, error => {
+      if (error) {
+        const tooLarge = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE';
+        res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'file_too_large' : 'invalid_upload' });
+        return;
+      }
+      next();
+    });
+  }, async (req, res) => {
+    const file = req.file;
+    const title = titleSchema.safeParse(req.body?.title);
+    if (!file || !title.success) { res.status(400).json({ error: 'invalid_upload' }); return; }
+    const bytes = new Uint8Array(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength);
+    if (bytes.byteLength < 5 || Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-') { res.status(400).json({ error: 'not_a_pdf' }); return; }
+    // Re-checked after the (possibly slow) body upload, immediately before the mutation; from here
+    // on the ingest runs to completion even if the session ends meanwhile (initiation-time authority).
+    if (sessionEnded(res)) return;
+    const record = controller.store.get(auth(res).sessionId)!;
+    try {
+      const document = await controller.context.repository.ingestPdf(bytes, { title: title.data, unitId: record.unitId });
+      if (controller.store.get(record.id)) controller.store.logEvent(record.id, 'document_ingested', 'operator', { documentId: String(document.id).slice(0, 128), approved: document.approved });
+      res.status(201).json(document);
+    } catch (error) {
+      const failure = contextFailure(error, { status: 422, error: 'ingest_failed', message: 'The PDF could not be ingested.' });
+      res.status(failure.status).json({ error: failure.error, message: failure.message });
+    }
+  });
+
+  app.post('/api/sessions/:id/documents/:documentId/approve', authorize('mutateDocuments'), requireActive, async (req, res) => {
+    const documentId = req.params.documentId;
+    if (typeof documentId !== 'string' || !DOCUMENT_ID.test(documentId) || documentId.includes('..')) { res.status(400).json({ error: 'invalid_request' }); return; }
+    const body = approveBodySchema.safeParse(req.body ?? {});
+    if (!body.success) { res.status(400).json({ error: 'invalid_request', message: 'Disclosure must be { maySpeak: boolean, mayDisplay: boolean }.' }); return; }
+    const disclosure: DocumentDisclosure | undefined = 'maySpeak' in body.data
+      ? { maySpeak: body.data.maySpeak, mayDisplay: body.data.mayDisplay }
+      : body.data.disclosure ? { maySpeak: body.data.disclosure.maySpeak, mayDisplay: body.data.disclosure.mayDisplay } : undefined;
+    const record = controller.store.get(auth(res).sessionId)!;
+    try {
+      // Absent disclosure: the repository keeps its staff-private default.
+      const document = disclosure
+        ? await controller.context.repository.approve(documentId, record.unitId, disclosure)
+        : await controller.context.repository.approve(documentId, record.unitId);
+      if (document.unitId !== record.unitId) { res.status(404).json({ error: 'not_found' }); return; }
+      if (controller.store.get(record.id)) {
+        controller.store.logEvent(record.id, 'document_approved', 'operator', {
+          documentId, ...(disclosure ? { maySpeak: disclosure.maySpeak, mayDisplay: disclosure.mayDisplay } : { disclosure: 'default' })
+        });
+      }
+      res.json(document);
+    } catch (error) {
+      const failure = contextFailure(error, { status: 404, error: 'not_found', message: 'Document not found for this unit.' });
+      res.status(failure.status).json({ error: failure.error, message: failure.message });
+    }
+  });
+
+  app.use('/api', (_req, res) => { res.status(404).json({ error: 'not_found' }); });
+
+  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    if (error instanceof SessionError) { res.status(STATUS[error.code] ?? 400).json({ error: error.code }); return; }
+    const status = typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number' ? error.status : 500;
+    if (status === 413) { res.status(413).json({ error: 'payload_too_large' }); return; }
+    if (status >= 400 && status < 500) { res.status(status).json({ error: 'invalid_request' }); return; }
+    warn('Unhandled request error.');
+    res.status(500).json({ error: 'internal' });
+  });
+
+  const server = createServer(app);
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 60_000;
+  const hub = new SocketHub({ controller, policy, warn, ...(options.authTimeoutMs ? { authTimeoutMs: options.authTimeoutMs } : {}) });
+  server.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+
+  let closing: Promise<void> | null = null;
+  return {
+    server, hub,
+    close: () => {
+      closing ??= (async () => {
+        hub.shutdown();
+        await controller.shutdown();
+        await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
+      })();
+      return closing;
+    }
+  };
+}

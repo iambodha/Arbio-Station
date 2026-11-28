@@ -1,0 +1,202 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC DE-IDENTIFIED KASTANIENHOF 3B HISTORY FIXTURE — precedent only; no real guest, staff, ticket or property data",
+  "documents": [
+    {
+      "id": "fixture-history-resolutions-kastanienhof-3b-v1",
+      "title": "SYNTHETIC historical-resolution notes — Kastanienhof Apartments Apartment 3B",
+      "unitId": "kastanienhof-3b",
+      "version": "fixture-history/2026-11-kastanienhof-3b-1",
+      "kind": "history",
+      "approved": true,
+      "createdAt": "2026-11-27T00:00:00.000Z",
+      "reviewedAt": "2026-11-27T00:00:00.000Z",
+      "effectiveFrom": "2026-11-27",
+      "reviewDate": "2026-11-27",
+      "contentHash": "fixture-kastanienhof-3b-history-v1",
+      "disclosure": {
+        "classification": "staff-private-precedent",
+        "maySpeak": false,
+        "mayDisplay": false,
+        "staffPrivate": true
+      },
+      "historySemantics": {
+        "precedentOnly": true,
+        "notDiagnosis": true,
+        "noGuestIdentity": true,
+        "repairNotApprovedByPrecedent": true
+      },
+      "sections": [
+        {
+          "id": "boiler-pressure-low-precedent",
+          "page": 1,
+          "heading": {
+            "en": "Precedent: low boiler pressure",
+            "de": "Präzedenzfall: niedriger Heizungsdruck",
+            "fr": "Précédent : pression de chaudière basse"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records a whole-apartment loss of heat in which the boiler gauge showed 0.7 bar. After staff review, a trained person refilled the system to about 1.4 bar and heating returned; the precedent does not prove the current cause and does not authorise a guest to refill the system.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert einen Wärmeverlust in der ganzen Wohnung, bei dem das Manometer der Therme 0,7 bar zeigte. Nach Prüfung durch Mitarbeitende füllte eine geschulte Person das System auf etwa 1,4 bar nach und die Heizung funktionierte wieder; der Präzedenzfall beweist nicht die aktuelle Ursache und erlaubt Gästen nicht, das System nachzufüllen.",
+            "fr": "Une note synthétique anonymisée mentionne une perte de chauffage dans tout l'appartement avec un manomètre de chaudière à 0,7 bar. Après vérification humaine, une personne formée a rempli le circuit jusqu'à environ 1,4 bar et le chauffage est revenu; ce précédent ne prouve ni la cause actuelle ni n'autorise un occupant à remplir le circuit."
+          },
+          "keywords": ["heating", "boiler", "pressure", "low pressure", "cold", "heizung", "therme", "druck", "kalt", "chauffage", "chaudière", "pression"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "door-code-transposed-digits-precedent",
+          "page": 2,
+          "heading": {
+            "en": "Precedent: transposed door-code digits",
+            "de": "Präzedenzfall: vertauschte Ziffern des Tür-Codes",
+            "fr": "Précédent : chiffres du code transposés"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records a guest who reported that the street-door keypad was broken after repeatedly entering 4271 hash instead of 4721 hash. Correcting the transposed digits resolved it without hardware work; this is only a prompt to verify digits carefully, not proof that a current keypad works.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert einen Gast, der die Haustürtastatur als defekt meldete, nachdem er wiederholt 4271 Raute statt 4721 Raute eingegeben hatte. Die Korrektur der vertauschten Ziffern löste das Problem ohne Hardwarearbeit; dies ist nur ein Hinweis, die Ziffern sorgfältig zu prüfen, und kein Beweis, dass die aktuelle Tastatur funktioniert.",
+            "fr": "Une note synthétique anonymisée mentionne un client qui signalait un clavier d'entrée en panne après avoir composé plusieurs fois 4271 dièse au lieu de 4721 dièse. La correction des chiffres transposés a résolu le problème sans intervention matérielle; cela invite seulement à vérifier les chiffres avec soin et ne prouve pas que le clavier actuel fonctionne."
+          },
+          "keywords": ["door code", "keypad", "wrong code", "digits", "türcode", "tastatur", "ziffern", "code", "digicode", "chiffres"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "induction-child-lock-precedent",
+          "page": 3,
+          "heading": {
+            "en": "Precedent: induction hob child lock",
+            "de": "Präzedenzfall: Kindersicherung des Induktionskochfelds",
+            "fr": "Précédent : sécurité enfant de la plaque à induction"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records an apparently dead induction hob after the glass had been cleaned. The key indicator was lit, and holding the key symbol for three seconds removed the child lock; the precedent suggests checking the lock state but does not rule out an electrical fault now.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert ein scheinbar defektes Induktionskochfeld, nachdem das Glas gereinigt worden war. Die Schlüsselanzeige leuchtete, und drei Sekunden langes Halten des Schlüsselsymbols löste die Kindersicherung; der Präzedenzfall legt nahe, den Sperrzustand zu prüfen, schließt aber jetzt keinen elektrischen Fehler aus.",
+            "fr": "Une note synthétique anonymisée mentionne une plaque à induction apparemment hors service après le nettoyage de la vitre. Le voyant de clé était allumé, et maintenir le symbole de clé pendant trois secondes a retiré la sécurité enfant; ce précédent suggère de vérifier le verrouillage mais n'exclut pas une panne électrique actuelle."
+          },
+          "keywords": ["induction", "hob", "child lock", "key symbol", "induktionskochfeld", "kindersicherung", "plaque à induction", "sécurité enfant"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "router-power-cable-loose-precedent",
+          "page": 4,
+          "heading": {
+            "en": "Precedent: loose router power cable",
+            "de": "Präzedenzfall: loses Router-Netzkabel",
+            "fr": "Précédent : câble d'alimentation du routeur desserré"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records Wi-Fi that disappeared after cleaning because the router power cable had become partly loose in the hallway cupboard. Re-seating the cable and waiting two minutes restored service without a factory reset; this precedent is useful for careful questioning, not as evidence that power is the current cause.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert WLAN, das nach dem Putzen verschwand, weil das Netzkabel des Routers im Flurschrank teilweise locker war. Das erneute Einstecken und zweiminütiges Warten stellten den Dienst ohne Werkseinstellung wieder her; dieser Präzedenzfall hilft bei vorsichtigen Rückfragen, beweist aber nicht, dass die Stromversorgung jetzt die Ursache ist.",
+            "fr": "Une note synthétique anonymisée mentionne une disparition du Wi-Fi après le ménage parce que le câble d'alimentation du routeur était partiellement desserré dans le placard du couloir. Le rebrancher et attendre deux minutes a rétabli le service sans réinitialisation d'usine; ce précédent aide à poser des questions prudentes, mais ne prouve pas que l'alimentation soit la cause actuelle."
+          },
+          "keywords": ["wifi", "router", "internet", "power cable", "wlan", "netzkabel", "routeur", "câble"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "sofa-bed-bedding-location-precedent",
+          "page": 5,
+          "heading": {
+            "en": "Precedent: sofa-bed bedding location",
+            "de": "Präzedenzfall: Aufbewahrungsort der Schlafsofa-Bettwäsche",
+            "fr": "Précédent : emplacement de la literie du canapé-lit"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records a report that bedding for the sofa bed was missing. It was later found in the storage compartment beneath the sofa rather than in the bedroom wardrobe; the precedent supports checking the documented compartment, not assuming that linen has been replenished.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert die Meldung, Bettwäsche für das Schlafsofa fehle. Sie wurde später im Staufach unter dem Sofa statt im Schlafzimmerschrank gefunden; der Präzedenzfall unterstützt das Prüfen des dokumentierten Fachs, nicht die Annahme, dass Wäsche nachgefüllt wurde.",
+            "fr": "Une note synthétique anonymisée mentionne un signalement de literie manquante pour le canapé-lit. Elle a ensuite été trouvée dans le coffre sous le canapé plutôt que dans l'armoire de la chambre; ce précédent encourage à vérifier le compartiment documenté, pas à supposer que le linge a été réapprovisionné."
+          },
+          "keywords": ["sofa bed", "bedding", "sheets", "missing", "schlafsofa", "bettwäsche", "fehlt", "canapé-lit", "literie", "manquant"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "washing-machine-door-lock-precedent",
+          "page": 6,
+          "heading": {
+            "en": "Precedent: washing-machine door remained locked",
+            "de": "Präzedenzfall: Waschmaschinentür blieb verriegelt",
+            "fr": "Précédent : porte de la machine restée verrouillée"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records a washing-machine door that a guest thought was jammed. The cycle had only just finished and the door released after the normal cooling and draining delay; the precedent suggests checking cycle state and waiting, never forcing the handle.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert eine Waschmaschinentür, die ein Gast für klemmend hielt. Der Waschgang war gerade erst beendet, und die Tür gab nach der normalen Abkühl- und Abpumpverzögerung frei; der Präzedenzfall legt nahe, den Programmzustand zu prüfen und zu warten, niemals den Griff zu erzwingen.",
+            "fr": "Une note synthétique anonymisée mentionne une porte de machine à laver qu'un client croyait bloquée. Le programme venait seulement de se terminer et la porte s'est déverrouillée après le délai normal de refroidissement et de vidange; ce précédent suggère de vérifier l'état du programme et d'attendre, jamais de forcer la poignée."
+          },
+          "keywords": ["washing machine", "door locked", "laundry", "waschmaschine", "tür verriegelt", "wäsche", "machine à laver", "porte verrouillée", "linge"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "toilet-flush-plate-stuck-precedent",
+          "page": 7,
+          "heading": {
+            "en": "Precedent: toilet flush plate stuck",
+            "de": "Präzedenzfall: Toilettenspülplatte klemmte",
+            "fr": "Précédent : plaque de chasse coincée"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records a toilet that kept running after a forceful double press partly stuck the large flush plate. Staff reset the plate and confirmed normal operation; the precedent is only a reason to ask whether a button is stuck, not permission to dismantle the concealed cistern.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert eine Toilette, die weiterlief, nachdem ein kräftiger Doppeltastendruck die große Spülplatte teilweise klemmen ließ. Mitarbeitende setzten die Platte zurück und bestätigten den Normalbetrieb; der Präzedenzfall ist nur ein Grund zu fragen, ob eine Taste klemmt, und keine Erlaubnis, den verdeckten Spülkasten zu zerlegen.",
+            "fr": "Une note synthétique anonymisée mentionne des toilettes qui continuaient de couler après qu'une double pression vigoureuse avait partiellement coincé la grande plaque de chasse. L'équipe a remis la plaque en place et confirmé le fonctionnement normal; ce précédent invite seulement à demander si un bouton est coincé, sans autoriser le démontage du réservoir encastré."
+          },
+          "keywords": ["toilet", "running water", "flush plate", "toilette", "wasser läuft", "spülplatte", "toilettes", "chasse d'eau"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        },
+        {
+          "id": "smoke-alarm-battery-precedent",
+          "page": 8,
+          "heading": {
+            "en": "Precedent: smoke-alarm battery chirp",
+            "de": "Präzedenzfall: Batteriepiepen des Rauchmelders",
+            "fr": "Précédent : bip de pile du détecteur de fumée"
+          },
+          "text": {
+            "en": "A de-identified synthetic note records a smoke alarm chirping once per minute with no smoke present. Staff replaced the battery the same day and tested the alarm; the precedent supports urgent maintenance escalation, never removal or silencing of the alarm.",
+            "de": "Ein anonymisierter synthetischer Vermerk dokumentiert einen Rauchmelder, der ohne vorhandenen Rauch einmal pro Minute piepte. Mitarbeitende ersetzten noch am selben Tag die Batterie und testeten den Melder; der Präzedenzfall unterstützt eine dringende Wartungseskalation, niemals das Entfernen oder Stummschalten des Melders.",
+            "fr": "Une note synthétique anonymisée mentionne un détecteur de fumée émettant un bip une fois par minute en l'absence de fumée. L'équipe a remplacé la pile le jour même et testé le détecteur; ce précédent justifie une escalade de maintenance urgente, jamais le retrait ou la désactivation du détecteur."
+          },
+          "keywords": ["smoke alarm", "battery", "chirping", "rauchmelder", "batterie", "piepen", "détecteur de fumée", "pile", "bip"],
+          "disclosure": {
+            "classification": "staff-private-precedent",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": true
+          }
+        }
+      ]
+    }
+  ]
+}

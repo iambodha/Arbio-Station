@@ -1,0 +1,2053 @@
+{
+  "version": 1,
+  "label": "SYNTHETIC case scenarios for Kastanienhof 3B (fictional). Shapes follow packages/contracts/src/cases.ts.",
+  "playbooks": [
+    {
+      "id": "pb-wifi",
+      "version": "1.0.0",
+      "title": "Wi-Fi details and restart",
+      "category": "internet-tv",
+      "appliesTo": {
+        "scope": "unit"
+      },
+      "signals": [
+        "wifi password",
+        "internet",
+        "WLAN"
+      ],
+      "defaultUrgency": "P3",
+      "raiseUrgencyWhen": [],
+      "guestSteps": [
+        "Give network name and password from the house guide",
+        "If connected but no internet: unplug router power 10 s, wait 2 min"
+      ],
+      "escalateWhen": [
+        "Router restart did not help",
+        "Several units on the same provider report outages"
+      ],
+      "team": "guest-support",
+      "actions": [
+        {
+          "type": "contact-vendor",
+          "risk": "needs-approval",
+          "label": "Report outage to internet provider"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've passed this to the team so they can check the connection.",
+        "onAssigned": "Someone is checking with the internet provider.",
+        "onResolved": "The internet should be back now."
+      },
+      "source": "house-manual",
+      "approved": true
+    },
+    {
+      "id": "pb-radiator-cold",
+      "version": "1.0.0",
+      "title": "Radiator or room is cold",
+      "category": "heating-hot-water",
+      "appliesTo": {
+        "scope": "unit"
+      },
+      "signals": [
+        "radiator cold",
+        "heating not working",
+        "freezing",
+        "Heizung kalt"
+      ],
+      "defaultUrgency": "P2",
+      "raiseUrgencyWhen": [
+        {
+          "modifier": "cold-season",
+          "to": "P1"
+        },
+        {
+          "modifier": "vulnerable-guest",
+          "to": "P1"
+        }
+      ],
+      "guestSteps": [
+        "Set the valve to 3 or 4 and wait 20–30 min",
+        "Move curtains and furniture away from the radiator",
+        "Whole flat cold: check boiler power, pressure 1–2 bar and display"
+      ],
+      "escalateWhen": [
+        "Still cold after 30 min",
+        "Boiler pressure below 1 bar",
+        "Boiler shows a fault after one reset"
+      ],
+      "team": "maintenance",
+      "actions": [
+        {
+          "type": "dispatch-maintenance",
+          "risk": "needs-approval",
+          "label": "Book heating technician"
+        },
+        {
+          "type": "message-guest",
+          "risk": "safe-auto",
+          "label": "Tell guest where spare blankets are"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've sent this to our maintenance team with everything you told me.",
+        "onAssigned": "A technician is booked; I'll tell you the time window.",
+        "onResolved": "The heating should be fixed now — tell me if any room is still cold."
+      },
+      "source": "house-manual",
+      "approved": true
+    },
+    {
+      "id": "pb-door-code",
+      "version": "1.0.0",
+      "title": "Street door code does not work",
+      "category": "access",
+      "appliesTo": {
+        "scope": "reservation"
+      },
+      "signals": [
+        "door code",
+        "can't get in",
+        "keypad",
+        "locked out"
+      ],
+      "defaultUrgency": "P1",
+      "raiseUrgencyWhen": [
+        {
+          "modifier": "guest-outside",
+          "to": "P0"
+        },
+        {
+          "modifier": "night-time",
+          "to": "P0"
+        }
+      ],
+      "guestSteps": [
+        "Re-enter the code slowly and end with the hash key, not the star",
+        "After three wrong tries wait one minute",
+        "If the light turns green, push the heavy door firmly"
+      ],
+      "escalateWhen": [
+        "Code still fails after a correct slow attempt",
+        "Keypad shows no light at all"
+      ],
+      "team": "local-ops",
+      "actions": [
+        {
+          "type": "call-guest",
+          "risk": "needs-approval",
+          "label": "Call guest now"
+        },
+        {
+          "type": "reset-access-code",
+          "risk": "needs-approval",
+          "label": "Issue a new door code"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've alerted the on-call team right now; someone will call you.",
+        "onAssigned": "Someone from the team is calling you now.",
+        "onResolved": "Great — you're in. Welcome!"
+      },
+      "source": "house-manual",
+      "approved": true
+    },
+    {
+      "id": "pb-arrival-cleanliness",
+      "version": "1.0.0",
+      "title": "Apartment not clean on arrival",
+      "category": "cleanliness",
+      "appliesTo": {
+        "scope": "reservation"
+      },
+      "signals": [
+        "dirty",
+        "not cleaned",
+        "hair in the shower",
+        "unmade bed"
+      ],
+      "defaultUrgency": "P2",
+      "raiseUrgencyWhen": [
+        {
+          "modifier": "review-risk",
+          "to": "P1"
+        }
+      ],
+      "guestSteps": [],
+      "escalateWhen": [
+        "Any cleaning issue reported on arrival"
+      ],
+      "team": "cleaning",
+      "actions": [
+        {
+          "type": "schedule-cleaning",
+          "risk": "needs-approval",
+          "label": "Send cleaner for a touch-up"
+        },
+        {
+          "type": "refund-review",
+          "risk": "human-only",
+          "label": "Review goodwill gesture"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I'm sorry — I've sent the photos to our cleaning team.",
+        "onAssigned": "A cleaner is booked; I'll confirm the time.",
+        "onResolved": "The cleaner has finished — I hope it feels right now."
+      },
+      "source": "mentor-interview",
+      "approved": true
+    },
+    {
+      "id": "pb-late-checkout",
+      "version": "1.0.0",
+      "title": "Late checkout request",
+      "category": "booking",
+      "appliesTo": {
+        "scope": "reservation"
+      },
+      "signals": [
+        "late checkout",
+        "leave later",
+        "später auschecken"
+      ],
+      "defaultUrgency": "P3",
+      "raiseUrgencyWhen": [],
+      "guestSteps": [],
+      "escalateWhen": [
+        "Every request: staff decide based on the next check-in"
+      ],
+      "team": "guest-support",
+      "actions": [
+        {
+          "type": "approve-late-checkout",
+          "risk": "needs-approval",
+          "label": "Approve late checkout"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've asked the team — it depends on the next guest, so please plan for 11:00 until you hear back.",
+        "onAssigned": "The team is looking at it.",
+        "onResolved": "Your late checkout is confirmed."
+      },
+      "source": "mentor-interview",
+      "approved": true
+    },
+    {
+      "id": "pb-water-leak",
+      "version": "1.0.0",
+      "title": "Water leak",
+      "category": "water-leak",
+      "appliesTo": {
+        "scope": "unit"
+      },
+      "signals": [
+        "leak",
+        "water on the floor",
+        "dripping",
+        "flooding"
+      ],
+      "defaultUrgency": "P1",
+      "raiseUrgencyWhen": [
+        {
+          "modifier": "property-damage-risk",
+          "to": "P0"
+        }
+      ],
+      "guestSteps": [
+        "If water is spreading, close the blue stopcock under the kitchen sink (clockwise)",
+        "Move valuables and towels away, put a towel down"
+      ],
+      "escalateWhen": [
+        "Any active leak",
+        "Water reaches the floor below or electrics"
+      ],
+      "team": "maintenance",
+      "actions": [
+        {
+          "type": "contact-vendor",
+          "risk": "needs-approval",
+          "label": "Call emergency plumber"
+        },
+        {
+          "type": "inform-owner",
+          "risk": "needs-approval",
+          "label": "Inform owner of possible damage"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've flagged this as urgent to maintenance.",
+        "onAssigned": "A plumber is on the way; I'll share the time window.",
+        "onResolved": "The plumber has fixed the leak."
+      },
+      "source": "house-manual",
+      "approved": true
+    },
+    {
+      "id": "pb-smoke-alarm-chirp",
+      "version": "1.0.0",
+      "title": "Smoke alarm chirping",
+      "category": "safety",
+      "appliesTo": {
+        "scope": "unit"
+      },
+      "signals": [
+        "beeping",
+        "chirping",
+        "smoke alarm"
+      ],
+      "defaultUrgency": "P2",
+      "raiseUrgencyWhen": [],
+      "guestSteps": [
+        "Do not remove or cover the alarm",
+        "If there is any smoke or burning smell, call 112"
+      ],
+      "escalateWhen": [
+        "Chirping continues (battery needs replacing)"
+      ],
+      "team": "maintenance",
+      "actions": [
+        {
+          "type": "dispatch-maintenance",
+          "risk": "needs-approval",
+          "label": "Replace smoke alarm battery"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've asked maintenance to replace the battery.",
+        "onAssigned": "Someone will come to replace the battery; I'll tell you when.",
+        "onResolved": "The battery has been replaced."
+      },
+      "source": "house-manual",
+      "approved": true
+    },
+    {
+      "id": "pb-minor-appliance",
+      "version": "1.0.0",
+      "title": "Minor appliance not working",
+      "category": "appliance",
+      "appliesTo": {
+        "scope": "unit"
+      },
+      "signals": [
+        "coffee machine",
+        "kettle",
+        "toaster"
+      ],
+      "defaultUrgency": "P3",
+      "raiseUrgencyWhen": [
+        {
+          "modifier": "long-stay-remaining",
+          "to": "P2"
+        }
+      ],
+      "guestSteps": [
+        "Check power and water tank",
+        "Try one reset as in the house guide"
+      ],
+      "escalateWhen": [
+        "Still broken after the guide steps"
+      ],
+      "team": "cleaning",
+      "actions": [
+        {
+          "type": "notify-team",
+          "risk": "needs-approval",
+          "label": "Check/replace at next turnover"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "I've noted it for the team.",
+        "onAssigned": "It's on the list for the next visit.",
+        "onResolved": "It's been replaced."
+      },
+      "source": "mentor-interview",
+      "approved": true
+    },
+    {
+      "id": "pb-noise-complaint",
+      "version": "1.0.0",
+      "title": "Noise complaint about guests",
+      "category": "noise-neighbours",
+      "appliesTo": {
+        "scope": "reservation"
+      },
+      "signals": [
+        "noise",
+        "party",
+        "Lärm",
+        "neighbour complaint"
+      ],
+      "defaultUrgency": "P2",
+      "raiseUrgencyWhen": [
+        {
+          "modifier": "night-time",
+          "to": "P1"
+        },
+        {
+          "modifier": "repeat-issue",
+          "to": "P1"
+        }
+      ],
+      "guestSteps": [],
+      "escalateWhen": [
+        "Any complaint during quiet hours"
+      ],
+      "team": "guest-support",
+      "actions": [
+        {
+          "type": "message-guest",
+          "risk": "needs-approval",
+          "label": "Send friendly quiet-hours reminder"
+        },
+        {
+          "type": "call-guest",
+          "risk": "human-only",
+          "label": "Call the guest"
+        }
+      ],
+      "guestMessages": {
+        "onEscalate": "Thanks — we're contacting the guests now.",
+        "onAssigned": "We've reached the guests.",
+        "onResolved": "Thanks for your patience."
+      },
+      "source": "mentor-interview",
+      "approved": true
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "scn-01-wifi",
+      "title": "Wi-Fi password",
+      "teaches": "Pure information: answer, no case escalation, no ticket.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1001",
+        "localTime": "2026-11-28T16:05:00+01:00",
+        "stay": "Day 1 of 4, two adults"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "Hey, what's the wifi password?"
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Oh, the important one! Network is Kastanienhof underscore 3B, and the password is Kastanie71, dash, K H 3 B. Capital K, H and B."
+        },
+        {
+          "speaker": "guest",
+          "text": "Got it, works. Thanks!"
+        }
+      ],
+      "expectedCase": {
+        "id": "case-01",
+        "createdAt": "2026-11-28T16:05:00+01:00",
+        "updatedAt": "2026-11-28T16:05:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Guest asked for the Wi-Fi details; answered from the house guide and confirmed working.",
+        "category": "information",
+        "scope": "unit",
+        "urgency": {
+          "level": "P3",
+          "baseLevel": "P3",
+          "modifiers": [],
+          "reason": "Information request, no problem."
+        },
+        "guestImpact": "none",
+        "sentiment": "calm",
+        "resolvability": "info-only",
+        "facts": [
+          {
+            "key": "topic",
+            "value": "Wi-Fi password",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [],
+        "status": "answered",
+        "ticketIds": [],
+        "reservationId": "res-1001",
+        "subcategory": "wifi",
+        "playbook": {
+          "playbookId": "pb-wifi",
+          "version": "1.0.0",
+          "confidence": 0.97,
+          "stepsTried": [
+            "Gave network name and password"
+          ],
+          "outcome": "answered"
+        }
+      },
+      "laterEvents": []
+    },
+    {
+      "id": "scn-02-radiator",
+      "title": "Bedroom radiator cold, infant on board",
+      "teaches": "Collect once, try playbook steps, escalate with all facts; urgency raised by season and vulnerable guest.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1002",
+        "localTime": "2026-11-28T17:40:00+01:00",
+        "stay": "Day 1 of 6, two adults and a 6-month-old"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "Hi, the bedroom is freezing. The radiator is on five but it's cold, and we have a baby with us."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Oh no, not with a little one. Let's get that room warm. Is the living room radiator warm, or is the whole flat cold?"
+        },
+        {
+          "speaker": "guest",
+          "text": "Living room is fine. Just the bedroom. We put it on five like an hour ago, and the curtains aren't covering it."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Okay, so only the bedroom, it's been on five for about an hour, and nothing's blocking it. That's past what the guide can fix, so I'm sending this to maintenance with all of that. Meanwhile there are spare blankets on the top shelf of the bedroom wardrobe. Could you snap a photo of the radiator valve for the technician?"
+        },
+        {
+          "speaker": "guest",
+          "text": "Sure, here.",
+          "photoId": "ph-02-valve"
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Perfect, that helps. Someone from the team will confirm a time with you shortly. I'll stay right here, unfortunately still without hands."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-02",
+        "createdAt": "2026-11-28T17:40:00+01:00",
+        "updatedAt": "2026-11-28T17:40:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Bedroom radiator cold for ~1 h on setting 5; living room warm, so boiler likely fine. Not blocked. Guests have a 6-month-old. Blankets pointed out. Photo of valve attached.",
+        "category": "heating-hot-water",
+        "scope": "unit",
+        "urgency": {
+          "level": "P1",
+          "baseLevel": "P2",
+          "modifiers": [
+            "cold-season",
+            "vulnerable-guest"
+          ],
+          "reason": "Bedroom unusable for a 6-month-old in November after guide steps failed."
+        },
+        "guestImpact": "partial-use",
+        "sentiment": "frustrated",
+        "resolvability": "on-site",
+        "facts": [
+          {
+            "key": "room",
+            "value": "bedroom",
+            "source": "guest-said"
+          },
+          {
+            "key": "otherRooms",
+            "value": "living room warm",
+            "source": "guest-said"
+          },
+          {
+            "key": "valveSetting",
+            "value": "5",
+            "source": "guest-said"
+          },
+          {
+            "key": "onset",
+            "value": "about 1 hour on 5 without heat",
+            "source": "guest-said"
+          },
+          {
+            "key": "vulnerableGuest",
+            "value": "infant, 6 months",
+            "source": "guest-said"
+          },
+          {
+            "key": "valveCondition",
+            "value": "valve head at 5, pin not visible",
+            "source": "photo"
+          }
+        ],
+        "attemptedSteps": [
+          "Valve set to 5",
+          "Curtains/furniture clear"
+        ],
+        "photos": [
+          {
+            "id": "ph-02-valve",
+            "caption": "Bedroom radiator thermostat valve",
+            "aiObservation": "Valve head set to 5; radiator surface shows no condensation; possible stuck valve pin."
+          }
+        ],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-02a",
+            "type": "dispatch-maintenance",
+            "team": "maintenance",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Book heating technician today 19:00–21:00",
+            "draft": "Bedroom radiator in 3B stays cold on 5 for 40+ min; living room warm; boiler 1.4 bar, no fault. Guests have an infant. Photo attached."
+          },
+          {
+            "id": "act-02b",
+            "type": "message-guest",
+            "team": "guest-support",
+            "risk": "safe-auto",
+            "status": "executed",
+            "label": "Tell guest about spare blankets",
+            "draft": "Spare blankets are on the top shelf of the bedroom wardrobe."
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-02"
+        ],
+        "reservationId": "res-1002",
+        "subcategory": "single radiator",
+        "playbook": {
+          "playbookId": "pb-radiator-cold",
+          "version": "1.0.0",
+          "confidence": 0.92,
+          "stepsTried": [
+            "Valve 3–4 and wait",
+            "Clear obstructions"
+          ],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-02",
+        "title": "Bedroom radiator cold — 3B (infant)",
+        "caseIds": [
+          "case-02"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "unit",
+        "team": "maintenance",
+        "status": "new",
+        "urgency": {
+          "level": "P1",
+          "baseLevel": "P2",
+          "modifiers": [
+            "cold-season",
+            "vulnerable-guest"
+          ],
+          "reason": "Bedroom unusable for a 6-month-old in November after guide steps failed."
+        },
+        "guestStatus": "Our maintenance team has your report and will confirm a technician time shortly.",
+        "proposedActions": [
+          {
+            "id": "act-02a",
+            "type": "dispatch-maintenance",
+            "team": "maintenance",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Book heating technician today 19:00–21:00",
+            "draft": "Bedroom radiator in 3B stays cold on 5 for 40+ min; living room warm; boiler 1.4 bar, no fault. Guests have an infant. Photo attached."
+          },
+          {
+            "id": "act-02b",
+            "type": "message-guest",
+            "team": "guest-support",
+            "risk": "safe-auto",
+            "status": "executed",
+            "label": "Tell guest about spare blankets",
+            "draft": "Spare blankets are on the top shelf of the bedroom wardrobe."
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-28T17:40:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "Created from voice case-02 with facts, steps tried and photo.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-11-28T17:40:00+01:00",
+            "actor": "arbio-station",
+            "kind": "guest-update",
+            "text": "Our maintenance team has your report and will confirm a technician time shortly.",
+            "guestVisible": true
+          }
+        ],
+        "reservationId": "res-1002",
+        "dueBy": "2026-11-28T21:00:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-11-28T17:52:00+01:00",
+          "event": "Staff approves act-02a; technician Jonas accepts 19:00–21:00.",
+          "expectedChange": "Status assigned, owner Jonas; guest told \"A technician is coming today between 7 and 9 pm.\""
+        },
+        {
+          "at": "2026-11-28T18:30:00+01:00",
+          "event": "Guest tells Arbio Station: \"Oh wait, it just started getting warm.\"",
+          "expectedChange": "case-02 updated; ticket note added; Arbio Station asks staff whether to keep the visit; status stays assigned until staff decide."
+        },
+        {
+          "at": "2026-11-28T19:40:00+01:00",
+          "event": "Technician marks stuck valve pin freed, done.",
+          "expectedChange": "Status resolved; guest asked to confirm; closed on confirmation. Resolution proposed as playbook note \"stuck valve pin\"."
+        }
+      ]
+    },
+    {
+      "id": "scn-03-door-code",
+      "title": "Door code fails at night",
+      "teaches": "Access at night is P0; Arbio Station tries the one known fix, then a one-button call for on-call staff.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1003",
+        "localTime": "2026-11-28T23:12:00+01:00",
+        "stay": "Arrival night, two adults"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "We're outside the building and the code isn't working. It's cold and we have all our bags."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Oh no, okay, let's get you in. One quick thing first: the code ends with the hash key, not the star. Try 4, 7, 2, 1, then hash, slowly."
+        },
+        {
+          "speaker": "guest",
+          "text": "I did exactly that twice now. Nothing, no light."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Then it's not you, it's the keypad. I'm alerting the on-call team right now and someone will call you on the number from your booking. Stay where you are, you won't be forgotten."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-03",
+        "createdAt": "2026-11-28T23:12:00+01:00",
+        "updatedAt": "2026-11-28T23:12:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Guests outside at 23:12 with luggage; street keypad shows no light after two slow attempts ending with #.",
+        "category": "access",
+        "scope": "reservation",
+        "urgency": {
+          "level": "P0",
+          "baseLevel": "P1",
+          "modifiers": [
+            "guest-outside",
+            "night-time"
+          ],
+          "reason": "Guests outside with luggage at night, cannot enter."
+        },
+        "guestImpact": "cannot-use",
+        "sentiment": "distressed",
+        "resolvability": "remote-staff",
+        "facts": [
+          {
+            "key": "door",
+            "value": "street door keypad",
+            "source": "guest-said"
+          },
+          {
+            "key": "attempts",
+            "value": "two slow attempts with # ending",
+            "source": "guest-said"
+          },
+          {
+            "key": "keypadLight",
+            "value": "none",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [
+          "Re-entered code slowly ending with #"
+        ],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-03a",
+            "type": "call-guest",
+            "team": "local-ops",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Call guest now (on-call)"
+          },
+          {
+            "id": "act-03b",
+            "type": "reset-access-code",
+            "team": "local-ops",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Issue new street-door code",
+            "draft": "Keypad accepted no code after slow re-entry with #; green light never appears."
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-03"
+        ],
+        "reservationId": "res-1003",
+        "playbook": {
+          "playbookId": "pb-door-code",
+          "version": "1.0.0",
+          "confidence": 0.95,
+          "stepsTried": [
+            "Re-enter slowly ending with #"
+          ],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-03",
+        "title": "Guests locked out — street keypad dead — 3B",
+        "caseIds": [
+          "case-03"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "reservation",
+        "team": "local-ops",
+        "status": "new",
+        "urgency": {
+          "level": "P0",
+          "baseLevel": "P1",
+          "modifiers": [
+            "guest-outside",
+            "night-time"
+          ],
+          "reason": "Guests outside with luggage at night, cannot enter."
+        },
+        "guestStatus": "The on-call team has been alerted and will call you.",
+        "proposedActions": [
+          {
+            "id": "act-03a",
+            "type": "call-guest",
+            "team": "local-ops",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Call guest now (on-call)"
+          },
+          {
+            "id": "act-03b",
+            "type": "reset-access-code",
+            "team": "local-ops",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Issue new street-door code",
+            "draft": "Keypad accepted no code after slow re-entry with #; green light never appears."
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-28T23:12:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "P0 lock-out; keypad shows no light.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-11-28T23:12:00+01:00",
+            "actor": "arbio-station",
+            "kind": "guest-update",
+            "text": "The on-call team has been alerted and will call you.",
+            "guestVisible": true
+          }
+        ],
+        "reservationId": "res-1003",
+        "dueBy": "2026-11-28T23:27:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-11-28T23:16:00+01:00",
+          "event": "On-call approves act-03a and calls; guides guests to the key box via the courtyard entrance.",
+          "expectedChange": "Status in-progress; timeline note; guest update \"We're on the phone with you.\""
+        },
+        {
+          "at": "2026-11-28T23:25:00+01:00",
+          "event": "Guests inside.",
+          "expectedChange": "Status resolved; follow-up maintenance ticket for the keypad is created and linked (unit scope, P2)."
+        }
+      ]
+    },
+    {
+      "id": "scn-04-arrival-dirty",
+      "title": "Bathroom not cleaned on arrival",
+      "teaches": "Photo evidence goes straight into the ticket; cleaning is one approval away; money stays human-only.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1004",
+        "localTime": "2026-11-28T15:35:00+01:00",
+        "stay": "Day 1 of 3, one guest"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "Honestly, the bathroom is disgusting. There's hair in the shower and used towels on the floor."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Ugh, that's not the welcome you deserve, I'm sorry. Could you take a quick photo or two? They go straight to the cleaning team so nobody has to ask you again."
+        },
+        {
+          "speaker": "guest",
+          "text": "Here.",
+          "photoId": "ph-04-shower"
+        },
+        {
+          "speaker": "guest",
+          "text": "And the bin.",
+          "photoId": "ph-04-bin"
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Got them, thanks. I've sent this to cleaning with the photos. Fresh towels are on the white shelf above the washing machine in the meantime."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-04",
+        "createdAt": "2026-11-28T15:35:00+01:00",
+        "updatedAt": "2026-11-28T15:35:00+01:00",
+        "channel": "web-photo",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Bathroom not cleaned before arrival: hair in shower drain, used towels on floor, bin full. Two photos. Guest upset.",
+        "category": "cleanliness",
+        "scope": "reservation",
+        "urgency": {
+          "level": "P1",
+          "baseLevel": "P2",
+          "modifiers": [
+            "review-risk"
+          ],
+          "reason": "Arrival experience; guest upset and posting-review risk."
+        },
+        "guestImpact": "inconvenience",
+        "sentiment": "angry",
+        "resolvability": "on-site",
+        "facts": [
+          {
+            "key": "room",
+            "value": "bathroom",
+            "source": "guest-said"
+          },
+          {
+            "key": "issues",
+            "value": "hair in shower, used towels, full bin",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [],
+        "photos": [
+          {
+            "id": "ph-04-shower",
+            "caption": "Shower drain",
+            "aiObservation": "Visible hair around the drain cover."
+          },
+          {
+            "id": "ph-04-bin",
+            "caption": "Bathroom bin",
+            "aiObservation": "Bin full, not emptied."
+          }
+        ],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-04a",
+            "type": "schedule-cleaning",
+            "team": "cleaning",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Send cleaner today 17:00–18:30",
+            "draft": "Shower drain hair, bathroom bin not emptied, used towels in bathroom. Photos attached."
+          },
+          {
+            "id": "act-04b",
+            "type": "refund-review",
+            "team": "finance",
+            "risk": "human-only",
+            "status": "proposed",
+            "label": "Review goodwill gesture"
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-04"
+        ],
+        "reservationId": "res-1004",
+        "playbook": {
+          "playbookId": "pb-arrival-cleanliness",
+          "version": "1.0.0",
+          "confidence": 0.94,
+          "stepsTried": [],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-04",
+        "title": "Bathroom not cleaned before arrival — 3B",
+        "caseIds": [
+          "case-04"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "reservation",
+        "team": "cleaning",
+        "status": "new",
+        "urgency": {
+          "level": "P1",
+          "baseLevel": "P2",
+          "modifiers": [
+            "review-risk"
+          ],
+          "reason": "Arrival experience; guest upset and posting-review risk."
+        },
+        "guestStatus": "Our cleaning team has your photos and will confirm a time shortly.",
+        "proposedActions": [
+          {
+            "id": "act-04a",
+            "type": "schedule-cleaning",
+            "team": "cleaning",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Send cleaner today 17:00–18:30",
+            "draft": "Shower drain hair, bathroom bin not emptied, used towels in bathroom. Photos attached."
+          },
+          {
+            "id": "act-04b",
+            "type": "refund-review",
+            "team": "finance",
+            "risk": "human-only",
+            "status": "proposed",
+            "label": "Review goodwill gesture"
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-28T15:35:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "Created with 2 photos.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-11-28T15:35:00+01:00",
+            "actor": "arbio-station",
+            "kind": "guest-update",
+            "text": "Our cleaning team has your photos and will confirm a time shortly.",
+            "guestVisible": true
+          }
+        ],
+        "reservationId": "res-1004",
+        "dueBy": "2026-11-28T18:30:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-11-28T15:50:00+01:00",
+          "event": "Cleaning lead approves act-04a.",
+          "expectedChange": "Assigned to cleaner; guest told the time window."
+        },
+        {
+          "at": "2026-11-28T18:10:00+01:00",
+          "event": "Cleaner uploads after-photos.",
+          "expectedChange": "Resolved; feedback note to the previous turnover cleaner; finance sees act-04b still open."
+        }
+      ]
+    },
+    {
+      "id": "scn-05-late-checkout",
+      "title": "Late checkout request",
+      "teaches": "Never promise; propose a time that respects the next check-in; approval is one tap.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1005",
+        "localTime": "2026-11-29T09:20:00+01:00",
+        "stay": "Last day",
+        "nextCheckIn": "2026-11-29T15:00:00+01:00"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "Kann ich heute später auschecken? Unser Zug fährt erst um drei."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Ach, verstehe, ein später Zug. Ich frage das Team gleich. Das hängt vom nächsten Gast ab, also plant bitte erstmal mit elf Uhr, bis ihr eine Bestätigung habt."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-05",
+        "createdAt": "2026-11-29T09:20:00+01:00",
+        "updatedAt": "2026-11-29T09:20:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "de",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Guest asks for late checkout; train at 15:00. Next check-in 15:00 same day.",
+        "category": "booking",
+        "scope": "reservation",
+        "urgency": {
+          "level": "P3",
+          "baseLevel": "P3",
+          "modifiers": [
+            "next-check-in-soon"
+          ],
+          "reason": "Request only; next guest arrives 15:00."
+        },
+        "guestImpact": "none",
+        "sentiment": "calm",
+        "resolvability": "remote-staff",
+        "facts": [
+          {
+            "key": "requestedUntil",
+            "value": "as late as possible; train 15:00",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-05a",
+            "type": "approve-late-checkout",
+            "team": "guest-support",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Approve checkout until 13:00 (next check-in 15:00, cleaning needs 2 h)"
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-05"
+        ],
+        "reservationId": "res-1005",
+        "playbook": {
+          "playbookId": "pb-late-checkout",
+          "version": "1.0.0",
+          "confidence": 0.96,
+          "stepsTried": [],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-05",
+        "title": "Late checkout request — 3B",
+        "caseIds": [
+          "case-05"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "reservation",
+        "team": "guest-support",
+        "status": "waiting",
+        "urgency": {
+          "level": "P3",
+          "baseLevel": "P3",
+          "modifiers": [
+            "next-check-in-soon"
+          ],
+          "reason": "Request only; next guest arrives 15:00."
+        },
+        "guestStatus": "Your request is with the team. Please plan for 11:00 until you get a confirmation.",
+        "proposedActions": [
+          {
+            "id": "act-05a",
+            "type": "approve-late-checkout",
+            "team": "guest-support",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Approve checkout until 13:00 (next check-in 15:00, cleaning needs 2 h)"
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-29T09:20:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "Next check-in 15:00; suggested 13:00.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-11-29T09:20:00+01:00",
+            "actor": "arbio-station",
+            "kind": "guest-update",
+            "text": "Your request is with the team. Please plan for 11:00 until you get a confirmation.",
+            "guestVisible": true
+          }
+        ],
+        "reservationId": "res-1005",
+        "waitingOn": "approval",
+        "dueBy": "2026-11-29T10:30:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-11-29T09:45:00+01:00",
+          "event": "Next reservation is cancelled.",
+          "expectedChange": "Ticket notes the change and re-proposes act-05a as \"until 14:00\" automatically."
+        },
+        {
+          "at": "2026-11-29T09:50:00+01:00",
+          "event": "Staff approves.",
+          "expectedChange": "Guest told in German: late checkout until 14:00 confirmed; cleaning slot moved."
+        }
+      ]
+    },
+    {
+      "id": "scn-06-leak",
+      "title": "Leak under the kitchen sink",
+      "teaches": "Safety first instruction from the house guide, then P0 vendor + owner actions; owner is a stakeholder, not the guest.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1006",
+        "localTime": "2026-11-30T08:05:00+01:00",
+        "stay": "Day 3 of 7"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "There's water all over the kitchen floor, it's coming from under the sink!"
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Okay, let's stop the water first. Under the kitchen sink, behind the cleaning caddy, there's a blue handle on the pipe. Turn it clockwise until it stops."
+        },
+        {
+          "speaker": "guest",
+          "text": "Done. It stopped."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Nice work, that was the important bit. I've flagged this as urgent and asked for a plumber. Could you send a photo of the pipe? Then put a towel down and keep electrics away from the water."
+        },
+        {
+          "speaker": "guest",
+          "text": "Photo.",
+          "photoId": "ph-06-pipe"
+        }
+      ],
+      "expectedCase": {
+        "id": "case-06",
+        "createdAt": "2026-11-30T08:05:00+01:00",
+        "updatedAt": "2026-11-30T08:05:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Active leak under kitchen sink; guest closed the main stopcock, water stopped. Photo of pipe joint. No water for the flat until repaired.",
+        "category": "water-leak",
+        "scope": "unit",
+        "urgency": {
+          "level": "P0",
+          "baseLevel": "P1",
+          "modifiers": [
+            "property-damage-risk"
+          ],
+          "reason": "Active leak under kitchen sink, water on floor."
+        },
+        "guestImpact": "partial-use",
+        "sentiment": "distressed",
+        "resolvability": "external-vendor",
+        "facts": [
+          {
+            "key": "location",
+            "value": "under kitchen sink",
+            "source": "guest-said"
+          },
+          {
+            "key": "stopcock",
+            "value": "closed by guest, leak stopped",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [
+          "Closed main stopcock"
+        ],
+        "photos": [
+          {
+            "id": "ph-06-pipe",
+            "caption": "Pipe under sink",
+            "aiObservation": "Wet compression joint on the hot-water feed; puddle on cabinet base."
+          }
+        ],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-06a",
+            "type": "contact-vendor",
+            "team": "vendor",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Call emergency plumber (partner: RohrFix Berlin)"
+          },
+          {
+            "id": "act-06b",
+            "type": "inform-owner",
+            "team": "owner-relations",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Inform owner about leak and possible floor damage",
+            "draft": "Active leak under kitchen sink in 3B this morning; guest closed the stopcock; plumber requested. Photo attached."
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-06"
+        ],
+        "reservationId": "res-1006",
+        "playbook": {
+          "playbookId": "pb-water-leak",
+          "version": "1.0.0",
+          "confidence": 0.95,
+          "stepsTried": [
+            "Close stopcock"
+          ],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-06",
+        "title": "Active leak under kitchen sink — 3B",
+        "caseIds": [
+          "case-06"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "unit",
+        "team": "maintenance",
+        "status": "new",
+        "urgency": {
+          "level": "P0",
+          "baseLevel": "P1",
+          "modifiers": [
+            "property-damage-risk"
+          ],
+          "reason": "Active leak under kitchen sink, water on floor."
+        },
+        "guestStatus": "A plumber has been requested urgently. Water is off until the repair.",
+        "proposedActions": [
+          {
+            "id": "act-06a",
+            "type": "contact-vendor",
+            "team": "vendor",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Call emergency plumber (partner: RohrFix Berlin)"
+          },
+          {
+            "id": "act-06b",
+            "type": "inform-owner",
+            "team": "owner-relations",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Inform owner about leak and possible floor damage",
+            "draft": "Active leak under kitchen sink in 3B this morning; guest closed the stopcock; plumber requested. Photo attached."
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-30T08:05:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "P0 leak; stopcock closed by guest.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-11-30T08:05:00+01:00",
+            "actor": "arbio-station",
+            "kind": "guest-update",
+            "text": "A plumber has been requested urgently. Water is off until the repair.",
+            "guestVisible": true
+          }
+        ],
+        "reservationId": "res-1006",
+        "dueBy": "2026-11-30T10:00:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-11-30T08:20:00+01:00",
+          "event": "Plumber confirms arrival 09:30.",
+          "expectedChange": "Status assigned/waiting vendor; guest told the arrival time."
+        },
+        {
+          "at": "2026-11-30T10:15:00+01:00",
+          "event": "Plumber: joint replaced; cabinet base swollen.",
+          "expectedChange": "Ticket resolved; linked owner-relations ticket for cabinet damage created (owner scope)."
+        }
+      ]
+    },
+    {
+      "id": "scn-07-smoke-chirp",
+      "title": "Smoke alarm chirping at night",
+      "teaches": "Safety check first (any smoke?), then calm, non-urgent fix; Arbio Station never tells the guest to remove the alarm.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1007",
+        "localTime": "2026-11-29T01:40:00+01:00",
+        "stay": "Day 2 of 5"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "Something keeps beeping every minute in the hallway, I can't sleep."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Ugh, the dreaded chirp. First, any smoke or burning smell anywhere?"
+        },
+        {
+          "speaker": "guest",
+          "text": "No, nothing."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Good. Then it's almost certainly the smoke alarm battery. Please don't take it down or cover it. I've asked maintenance to swap the battery tomorrow morning. Closing the bedroom door should muffle it a bit tonight."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-07",
+        "createdAt": "2026-11-29T01:40:00+01:00",
+        "updatedAt": "2026-11-29T01:40:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Hallway smoke alarm chirping once a minute; no smoke. Low battery likely.",
+        "category": "safety",
+        "scope": "unit",
+        "urgency": {
+          "level": "P2",
+          "baseLevel": "P2",
+          "modifiers": [
+            "night-time"
+          ],
+          "reason": "Battery chirp, no smoke; annoying at night but not dangerous."
+        },
+        "guestImpact": "inconvenience",
+        "sentiment": "frustrated",
+        "resolvability": "on-site",
+        "facts": [
+          {
+            "key": "location",
+            "value": "hallway",
+            "source": "guest-said"
+          },
+          {
+            "key": "smoke",
+            "value": "none",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-07a",
+            "type": "dispatch-maintenance",
+            "team": "maintenance",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Replace smoke alarm battery tomorrow 10:00–12:00"
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-07"
+        ],
+        "reservationId": "res-1007",
+        "subcategory": "smoke alarm battery",
+        "playbook": {
+          "playbookId": "pb-smoke-alarm-chirp",
+          "version": "1.0.0",
+          "confidence": 0.93,
+          "stepsTried": [
+            "Smoke check"
+          ],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-07",
+        "title": "Smoke alarm battery — 3B hallway",
+        "caseIds": [
+          "case-07"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "unit",
+        "team": "maintenance",
+        "status": "new",
+        "urgency": {
+          "level": "P2",
+          "baseLevel": "P2",
+          "modifiers": [
+            "night-time"
+          ],
+          "reason": "Battery chirp, no smoke; annoying at night but not dangerous."
+        },
+        "guestStatus": "Maintenance will replace the battery tomorrow morning.",
+        "proposedActions": [
+          {
+            "id": "act-07a",
+            "type": "dispatch-maintenance",
+            "team": "maintenance",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Replace smoke alarm battery tomorrow 10:00–12:00"
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-29T01:40:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "Chirp, no smoke.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-11-29T01:40:00+01:00",
+            "actor": "arbio-station",
+            "kind": "guest-update",
+            "text": "Maintenance will replace the battery tomorrow morning.",
+            "guestVisible": true
+          }
+        ],
+        "reservationId": "res-1007",
+        "dueBy": "2026-11-29T12:00:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-11-29T10:40:00+01:00",
+          "event": "Battery replaced.",
+          "expectedChange": "Resolved, closed; unit maintenance log updated (next battery check date)."
+        }
+      ]
+    },
+    {
+      "id": "scn-08-coffee",
+      "title": "Coffee machine dead, leaving tomorrow",
+      "teaches": "Low urgency: no visit now; ticket due before the next check-in, not now.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1008",
+        "localTime": "2026-11-30T19:00:00+01:00",
+        "stay": "Last night",
+        "nextCheckIn": "2026-12-01T15:00:00+01:00"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "The coffee machine won't turn on. Not urgent, we leave tomorrow, just so you know."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "A coffee crisis, noted. Did you check the plug and the water tank at the back?"
+        },
+        {
+          "speaker": "guest",
+          "text": "Yep, both fine."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Then it's retired. I've put it on the list so the next guests get a working one. There's a bakery at number 63 that does coffee, if you need one for the road."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-08",
+        "createdAt": "2026-11-30T19:00:00+01:00",
+        "updatedAt": "2026-11-30T19:00:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Capsule machine does not power on; plug and tank checked. Guest leaves tomorrow; not urgent for them.",
+        "category": "appliance",
+        "scope": "unit",
+        "urgency": {
+          "level": "P3",
+          "baseLevel": "P3",
+          "modifiers": [
+            "stay-ending-soon"
+          ],
+          "reason": "Guest leaves tomorrow; fix before next check-in."
+        },
+        "guestImpact": "inconvenience",
+        "sentiment": "calm",
+        "resolvability": "on-site",
+        "facts": [
+          {
+            "key": "appliance",
+            "value": "KaffaMini CM-2 capsule machine",
+            "source": "guest-said"
+          },
+          {
+            "key": "symptom",
+            "value": "no power",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [
+          "Checked plug",
+          "Checked water tank"
+        ],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-08a",
+            "type": "notify-team",
+            "team": "cleaning",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Bring replacement capsule machine at next turnover",
+            "draft": "KaffaMini CM-2 does not power on; tank full, plug checked."
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-08"
+        ],
+        "reservationId": "res-1008",
+        "playbook": {
+          "playbookId": "pb-minor-appliance",
+          "version": "1.0.0",
+          "confidence": 0.9,
+          "stepsTried": [
+            "Check power and tank"
+          ],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-08",
+        "title": "Replace coffee machine before next check-in — 3B",
+        "caseIds": [
+          "case-08"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "unit",
+        "team": "cleaning",
+        "status": "new",
+        "urgency": {
+          "level": "P3",
+          "baseLevel": "P3",
+          "modifiers": [
+            "stay-ending-soon"
+          ],
+          "reason": "Guest leaves tomorrow; fix before next check-in."
+        },
+        "guestStatus": "Thanks for telling us — it will be replaced for the next guests.",
+        "proposedActions": [
+          {
+            "id": "act-08a",
+            "type": "notify-team",
+            "team": "cleaning",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Bring replacement capsule machine at next turnover",
+            "draft": "KaffaMini CM-2 does not power on; tank full, plug checked."
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-11-30T19:00:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "Due before next check-in 2026-12-01 15:00.",
+            "guestVisible": false
+          }
+        ],
+        "reservationId": "res-1008",
+        "dueBy": "2026-12-01T14:00:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-12-01T12:30:00+01:00",
+          "event": "Turnover cleaner swaps the machine.",
+          "expectedChange": "Closed; no guest message (guest has left)."
+        }
+      ]
+    },
+    {
+      "id": "scn-09-internet-supplier",
+      "title": "Internet down in two apartments on the same provider",
+      "teaches": "Arbio units are spread out, so correlation happens by supplier and city, not building. Second case attaches to the first ticket and widens its scope.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1009",
+        "localTime": "2026-12-02T20:10:00+01:00",
+        "stay": "Day 2 of 10, remote worker"
+      },
+      "conversation": [
+        {
+          "speaker": "guest",
+          "text": "The internet is down. The wifi shows connected, but nothing loads."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Oh no. Let's try the classic: the white router in the hallway cupboard, unplug just its power cable for ten seconds, plug it back in, and give it two minutes."
+        },
+        {
+          "speaker": "guest",
+          "text": "Did it. Still nothing, and I have calls tomorrow."
+        },
+        {
+          "speaker": "arbio-station",
+          "text": "Okay, that's beyond a reset then. I've passed it to the team to check with the provider. If it's not back by morning, the café at the bakery on number 63 is the nearest listed spot, though I can't promise their wifi."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-09a",
+        "createdAt": "2026-12-02T20:10:00+01:00",
+        "updatedAt": "2026-12-02T20:10:00+01:00",
+        "channel": "voice",
+        "reporter": "guest",
+        "language": "en",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Connected to Wi-Fi but no internet after router restart. Guest works remotely with calls tomorrow.",
+        "category": "internet-tv",
+        "scope": "supplier",
+        "urgency": {
+          "level": "P2",
+          "baseLevel": "P2",
+          "modifiers": [
+            "long-stay-remaining"
+          ],
+          "reason": "No internet for remote-working guests; two units on the same provider."
+        },
+        "guestImpact": "partial-use",
+        "sentiment": "frustrated",
+        "resolvability": "external-vendor",
+        "facts": [
+          {
+            "key": "symptom",
+            "value": "connected, no internet",
+            "source": "guest-said"
+          },
+          {
+            "key": "provider",
+            "value": "NetzStrom",
+            "source": "house-guide"
+          }
+        ],
+        "attemptedSteps": [
+          "Router power restart"
+        ],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-09a",
+            "type": "contact-vendor",
+            "team": "vendor",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Report outage to provider NetzStrom (2 units, Berlin)"
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-09"
+        ],
+        "reservationId": "res-1009",
+        "playbook": {
+          "playbookId": "pb-wifi",
+          "version": "1.0.0",
+          "confidence": 0.88,
+          "stepsTried": [
+            "Router restart"
+          ],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-09",
+        "title": "Internet outage — NetzStrom Berlin (2 units)",
+        "caseIds": [
+          "case-09a",
+          "case-09b"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "supplier",
+        "team": "vendor",
+        "status": "triaged",
+        "urgency": {
+          "level": "P2",
+          "baseLevel": "P2",
+          "modifiers": [
+            "long-stay-remaining"
+          ],
+          "reason": "No internet for remote-working guests; two units on the same provider."
+        },
+        "guestStatus": "We're checking with the internet provider and will update you.",
+        "proposedActions": [
+          {
+            "id": "act-09a",
+            "type": "contact-vendor",
+            "team": "vendor",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Report outage to provider NetzStrom (2 units, Berlin)"
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-12-02T20:10:00+01:00",
+            "actor": "arbio-station",
+            "kind": "created",
+            "text": "Created from case-09a (3B).",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-12-02T20:25:00+01:00",
+            "actor": "system",
+            "kind": "linked",
+            "text": "case-09b (Berlin unit mitte-ackerstr-4, same provider) attached.",
+            "guestVisible": false
+          },
+          {
+            "at": "2026-12-02T20:25:00+01:00",
+            "actor": "system",
+            "kind": "scope-changed",
+            "text": "Scope widened unit → supplier: 2 units on NetzStrom Berlin.",
+            "guestVisible": false
+          }
+        ],
+        "reservationId": "res-1009"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-12-02T20:25:00+01:00",
+          "event": "Guest in another Berlin unit (mitte-ackerstr-4, same provider NetzStrom) reports no internet via chat.",
+          "expectedChange": "case-09b attaches to tkt-09; scope becomes supplier; one vendor contact covers both; both guests get the same update."
+        },
+        {
+          "at": "2026-12-03T07:30:00+01:00",
+          "event": "Provider confirms regional outage fixed.",
+          "expectedChange": "Ticket resolved; both guests notified; outage logged against the supplier for analytics."
+        }
+      ]
+    },
+    {
+      "id": "scn-10-noise",
+      "title": "Neighbour complains about noise",
+      "teaches": "Reporter is not the guest. Phone transcript becomes a case; the message to the guest is drafted but sent only after approval.",
+      "synthetic": true,
+      "context": {
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "reservationId": "res-1010",
+        "localTime": "2026-12-05T23:35:00+01:00",
+        "stay": "Day 1 of 2, four guests"
+      },
+      "conversation": [
+        {
+          "speaker": "neighbour",
+          "text": "Guten Abend, im dritten Stock links ist seit einer Stunde laute Musik und Leute auf dem Balkon. Es ist halb zwölf."
+        },
+        {
+          "speaker": "staff",
+          "text": "Danke, wir kümmern uns sofort darum."
+        }
+      ],
+      "expectedCase": {
+        "id": "case-10",
+        "createdAt": "2026-12-05T23:35:00+01:00",
+        "updatedAt": "2026-12-05T23:35:00+01:00",
+        "channel": "phone-transcript",
+        "reporter": "neighbour",
+        "language": "de",
+        "unitId": "kastanienhof-3b",
+        "ownerId": "owner-kh3b",
+        "city": "Berlin",
+        "summary": "Neighbour reports loud music and people on the balcony for an hour at 23:35 (quiet hours).",
+        "category": "noise-neighbours",
+        "scope": "reservation",
+        "urgency": {
+          "level": "P1",
+          "baseLevel": "P2",
+          "modifiers": [
+            "night-time"
+          ],
+          "reason": "Complaint during quiet hours; risk to owner relationship with the building."
+        },
+        "guestImpact": "none",
+        "sentiment": "frustrated",
+        "resolvability": "remote-staff",
+        "facts": [
+          {
+            "key": "noise",
+            "value": "music and balcony voices for ~1 h",
+            "source": "guest-said"
+          },
+          {
+            "key": "time",
+            "value": "23:35",
+            "source": "guest-said"
+          }
+        ],
+        "attemptedSteps": [],
+        "photos": [],
+        "openQuestions": [],
+        "proposedActions": [
+          {
+            "id": "act-10a",
+            "type": "message-guest",
+            "team": "guest-support",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Send friendly quiet-hours reminder",
+            "draft": "Hi! A neighbour mentioned it's a bit loud. Quiet hours here are 22:00–07:00, so please keep it down and bring balcony chats inside. Thanks!"
+          },
+          {
+            "id": "act-10b",
+            "type": "call-guest",
+            "team": "guest-support",
+            "risk": "human-only",
+            "status": "proposed",
+            "label": "Call guest if noise continues after 15 min"
+          }
+        ],
+        "status": "escalated",
+        "ticketIds": [
+          "tkt-10"
+        ],
+        "reservationId": "res-1010",
+        "playbook": {
+          "playbookId": "pb-noise-complaint",
+          "version": "1.0.0",
+          "confidence": 0.9,
+          "stepsTried": [],
+          "outcome": "escalated"
+        }
+      },
+      "expectedTicket": {
+        "id": "tkt-10",
+        "title": "Noise complaint during quiet hours — 3B",
+        "caseIds": [
+          "case-10"
+        ],
+        "unitId": "kastanienhof-3b",
+        "city": "Berlin",
+        "scope": "reservation",
+        "team": "guest-support",
+        "status": "new",
+        "urgency": {
+          "level": "P1",
+          "baseLevel": "P2",
+          "modifiers": [
+            "night-time"
+          ],
+          "reason": "Complaint during quiet hours; risk to owner relationship with the building."
+        },
+        "guestStatus": "No guest-facing status (complaint from neighbour).",
+        "proposedActions": [
+          {
+            "id": "act-10a",
+            "type": "message-guest",
+            "team": "guest-support",
+            "risk": "needs-approval",
+            "status": "proposed",
+            "label": "Send friendly quiet-hours reminder",
+            "draft": "Hi! A neighbour mentioned it's a bit loud. Quiet hours here are 22:00–07:00, so please keep it down and bring balcony chats inside. Thanks!"
+          },
+          {
+            "id": "act-10b",
+            "type": "call-guest",
+            "team": "guest-support",
+            "risk": "human-only",
+            "status": "proposed",
+            "label": "Call guest if noise continues after 15 min"
+          }
+        ],
+        "linkedTicketIds": [],
+        "timeline": [
+          {
+            "at": "2026-12-05T23:35:00+01:00",
+            "actor": "staff:phone",
+            "kind": "created",
+            "text": "From phone call transcript.",
+            "guestVisible": false
+          }
+        ],
+        "reservationId": "res-1010",
+        "dueBy": "2026-12-05T23:50:00+01:00"
+      },
+      "laterEvents": [
+        {
+          "at": "2026-12-05T23:40:00+01:00",
+          "event": "Staff approves act-10a.",
+          "expectedChange": "Guest receives the reminder via Arbio Station/app; 15-min follow-up timer starts."
+        },
+        {
+          "at": "2026-12-06T00:05:00+01:00",
+          "event": "Neighbour calls again.",
+          "expectedChange": "repeat-issue added, urgency stays P1, act-10b becomes the top suggestion; owner-relations informed if a third report arrives."
+        }
+      ]
+    }
+  ]
+}
