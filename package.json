@@ -8,6 +8,7 @@
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
+    "build": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api build",
     "typecheck": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api typecheck",
     "lint": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api lint",
     "test": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api test",

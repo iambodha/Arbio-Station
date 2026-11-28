@@ -29,9 +29,15 @@ Run against Postgres (production: managed Postgres in an EU region):
 
 ```sh
 DATABASE_URL=postgres://owner@…/arbio?sslmode=require pnpm db:migrate   # as the schema owner
+pnpm build                  # at the repo root: compiles packages/tickets and apps/api to dist/
 DATABASE_URL=postgres://arbio_api@…/arbio?sslmode=require pnpm start    # as a member of arbio_app
 pnpm seed                   # provisions staff accounts (TOTP enrolled), prints credentials once
 ```
+
+`pnpm start` runs the compiled app on plain Node with Aikido Zen preloaded
+(`node --require @aikidosec/firewall/instrument dist/index.js`): the app is native ESM, so Zen
+only protects it when preloaded, and never under `tsx`. `pnpm dev` (tsx, TypeScript sources via
+the `source` export condition) is for development only and is not protected by Zen.
 
 Tests: `pnpm test` (in-process `app.request`, PGlite, real Better Auth, real data pack).
 `pnpm check` = typecheck + Biome + tests; the repo's pre-commit hook runs it.
