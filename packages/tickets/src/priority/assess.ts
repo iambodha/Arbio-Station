@@ -8,7 +8,7 @@ import type { PriorityAssessment, Reason, SourceRef } from '../domain/priority.j
 import type { Job } from '../jobs/job.js';
 import { replacementTierOf, sleepingPlaces } from '../relocation/replacement.js';
 import { findRelocationOptions, type RelocationOption } from '../relocation/window.js';
-import { addMinutes, iso, type TimeZone, toLocal } from '../shared/time.js';
+import { addMinutes, iso, maxDate, type TimeZone, toLocal } from '../shared/time.js';
 import { checkRepair, type Severity, severityOf } from './repair.js';
 import { formatLocal, formatLocalDate, plural, reason, source } from './text.js';
 
@@ -381,7 +381,8 @@ export const assessPriority = (
   const isArrival = subject === stays.arriving;
   const options = findRelocationOptions(data, {
     reservation: subject.reservation,
-    now,
+    // An arriving guest moves in at their own check-in, not now.
+    now: isArrival ? maxDate(now, subject.times.checkInAt) : now,
     until: subject.times.checkOutAt,
     startWithinHours: config.priority.relocationStartWithinHours,
     avoidBuildingIds: [...avoid],

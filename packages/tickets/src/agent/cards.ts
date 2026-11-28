@@ -396,6 +396,9 @@ const firstActionStep = (steps: readonly ProposalStep[]): ActionStep | undefined
 
 const invalid = (message: string) => err(domainError('INVALID_DECISION', message));
 
+const subjectKey = (s: DecisionCard['subject']) =>
+  s.kind === 'action' ? `action:${s.actionId}` : `proposal:${s.proposalId}`;
+
 /**
  * A human decision on a card → core commands, RecordDecision first. The decision is completed
  * for learning (actionType, correction). The core still enforces authority on every command:
@@ -414,7 +417,7 @@ export const decisionToCommands = (
     return invalid(`Decision is for card ${decision.cardId}, not ${card.id}`);
   if (decision.ticketId !== card.ticketId)
     return invalid('Decision and card name different tickets');
-  if (JSON.stringify(decision.subject) !== JSON.stringify(card.subject)) {
+  if (subjectKey(decision.subject) !== subjectKey(card.subject)) {
     return invalid('Decision and card have different subjects');
   }
   const ticket = ctx.tickets.find((t) => t.id === card.ticketId);
@@ -500,7 +503,7 @@ export const decisionToCommands = (
             type: 'ProposeAction',
             actionType: action.type,
             ...(draft.amountEur !== null ? { amountEur: draft.amountEur } : {}),
-            params: draft.params as Action['params'],
+            params: draft.params,
             reason: action.reason,
           },
         ]);

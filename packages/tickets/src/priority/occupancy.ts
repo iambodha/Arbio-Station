@@ -330,9 +330,11 @@ export const occupancyChangeReason = (change: OccupancyChange, data: ArbioDataSo
 export const buildingsWithOpenIncidents = (tickets: readonly Case[]): string[] =>
   [
     ...new Set(
-      tickets
-        .filter((t) => t.ticketKind === 'incident' && !isTerminal(t.status) && t.refs.buildingId)
-        .map((t) => t.refs.buildingId as string),
+      tickets.flatMap((t) =>
+        t.ticketKind === 'incident' && !isTerminal(t.status) && t.refs.buildingId
+          ? [t.refs.buildingId]
+          : [],
+      ),
     ),
   ].sort();
 

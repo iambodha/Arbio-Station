@@ -18,6 +18,7 @@ import {
   openGuestRepair,
   openUnitRepair,
   RHYS,
+  STUDIO11,
   TOP3,
   TOP7,
   TOP12,
@@ -239,6 +240,29 @@ describe('assessPriority: building-aware priority', () => {
     expect(a.reasons.find((r) => r.code === 'downgrade')?.text).toBe(
       'Downgrade, say it clearly: 1 bedroom(s) instead of 2.',
     );
+  });
+
+  it('nobody in the flat but a guest arriving: the window starts at their check-in', async () => {
+    const world = await makeWorld();
+    const repair = await openUnitRepair(world, { unitId: STUDIO11 });
+    // Studio 11 is empty; 1 guest arrives Sat 15:00. Balcony 21 (same building) is empty from
+    // Sun 11:00: within 24 h of the check-in, not of now.
+    const a = assessPriority(repair, world.service.data, at('2026-11-28T10:00'));
+    expect(a.priority).toBe('low');
+    expect(a.relocation).toMatchObject({
+      unitId: BALCONY21,
+      tier: 'same_building_equal_or_better',
+      from: '2026-11-29T14:00:00.000Z',
+    });
+    expect(codes(a)).toEqual([
+      'free_unit_same_building',
+      'hold_before_telling',
+      'one_option',
+      'no_downgrade',
+      'severity',
+      'arrival_within_24h',
+    ]);
+    expect(a.reasons[0]?.text).toContain('propose moving the arriving booking');
   });
 
   it('safety cases never go below their floor', async () => {
