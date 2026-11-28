@@ -49,10 +49,12 @@ export const createRuntime = async (
     pack: data,
     clock,
     logger,
+    // Guest links follow business time and the occupancy overlay: in demo mode the simulated
+    // clock and the demo station's data (new bookings, extensions); otherwise the real ones.
     guestTokens: createGuestTokens({
       secret: env.guestTokenSecret,
-      clock,
-      checkOutOf: checkOutLookupFrom(data),
+      clock: { now: () => (station.demoClock() ?? clock).now() },
+      checkOutOf: (reservationId) => checkOutLookupFrom(station.current().data)(reservationId),
     }),
   };
   return { database, deps };

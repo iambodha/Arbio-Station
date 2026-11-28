@@ -49,7 +49,7 @@ export const guestRoutes = (holder: StationHolder): Hono<AppEnv> => {
     const body = GuestIntentBodySchema.parse(raw);
     const station = holder.current();
     const result = unwrap(
-      await station.intakeIntent({
+      await station.guestIntent(guest, {
         schemaVersion: 1,
         intentId: `guest-app:${guest.reservationId}:${body.intentId}`,
         kind: body.kind,

@@ -151,12 +151,16 @@ are shown honestly ("Monday 30 November" when only the day is known).
 
 | Rule | Where | Source |
 |---|---|---|
+| A lockout (`access`) is never lowered by building-aware priority, and no assessment goes below the category floors (safety and vulnerable guests without heating stay urgent, access at least high). | `priority/repair.ts`, `decide.ts` ApplyPriorityAssessment | HWW §6, rules "How fast"; review finding |
 | A repair (unit scope, major/severe flat problem) drops to low when a suitable free unit exists in the same building, then the same property; no free unit → urgent with a guest in the flat, high with an arrival within 24 h; empty flat → after the stay. Every assessment has reasons with sources. | `priority/assess.ts` | Arbio feedback spec; HWW §7.2, §10.3 |
 | A replacement must fit guests, beds **and pets**, become empty within 24 h and stay free until check-out; the move happens after the departure cleaning. | `relocation/window.ts`, `relocation/replacement.ts`, `config.priority` | HWW §10.3 |
 | Hold before telling, one option, say any downgrade (guest template `moveOffer`). | `agent/repair-proposals.ts`, `guest-view/templates.ts` | HWW §10.4–10.5 |
-| Every occupancy change (new booking, cancellation) re-runs `assessPriority` for repairs in that building/property. | `priority/occupancy.ts`; API `Station` | Arbio feedback spec |
+| Every occupancy change (new booking, cancellation, an executed move or extension) re-runs `assessPriority` for repairs in that building/property; each change is a `OccupancyChangeRecorded` event on the station stream. | `priority/occupancy.ts`; API `Station.#afterWrite` | Arbio feedback spec |
 | Bots send intents, never actions; the guest's text is never copied into proposals. | `agent/intents.ts` | HWW §6; SECURITY.md |
-| Proposals are recorded, never executed: a person decides on a card. Only `safe_auto` actions run without a person (as the system). | API `Station.#autoExecute`, `config/actions.ts` | Arbio feedback spec "human in charge" |
+| Proposals are recorded, never executed: a person decides on a card. Without a person only `safe_auto` actions run, and `one_tap` actions a person approved (once owner consent allows); never a code-sending action. The same proposal is not recorded twice while undecided. | API `Station.#autoExecute`, `#record`, `config/actions.ts` | Arbio feedback spec "human in charge" |
+| A decision edit may change values, never a step's kind, ticket, action type, guest or template; an action is only ever for a guest of the case. | `agent/cards.ts`, `core/decide-actions.ts` | SECURITY.md (cross-guest access) |
+| Free text is cleaned before it becomes an event: guest names, emails, phones, 4–6 digit codes, every pack secret. | `core/redact.ts` (in `decide`) | Arbio feedback spec "personal data … never copied into events" |
+| One problem, one ticket: a guest's report joins the open case for the same reservation and category (e.g. the proactive lock-battery case). | API `Station.#openOrUpdate` | Arbio feedback spec "obvious ownership" |
 | Cards only for what the person may approve, most urgent first; a decision may only be made on a card in the person's own inbox, and the core re-checks authority. | `agent/cards.ts`; API `Station.decide` | Arbio feedback spec |
 | Same correction 3× → rule suggestion; ≥ 90 % unchanged over ≥ 20 decisions → autonomy suggestion; only a lead approves or promotes; backup codes, remote unlock, refunds, cancellations, flat changes and owner contact never become automatic. | `agent/learning.ts`, `config.learning` | Arbio feedback spec |
 
@@ -180,14 +184,14 @@ are shown honestly ("Monday 30 November" when only the day is known).
 
 | # | Disagreement | Our choice |
 |---|---|---|
-| D1 | **Studio 11 backup key box code:** unit notes say `2580 (changed 10/2026?)`; knowledge `kne-c0ef2ad3446e` says `1937`. | Neither: the lock detector flags the conflict (`conflicting_backup_codes`) and says to check on site before giving a code. |
+| D1 | **Studio 11 backup key box code:** the unit notes (`units.json unt-04d1cfc2733a operationalInfo.notes`, "changed 10/2026?") and knowledge `kne-c0ef2ad3446e` give two different codes. | Neither: the lock detector flags the conflict (`conflicting_backup_codes`) and `ReleaseBackupCode` refuses (`backup_code_sources_disagree`); a person checks on site. |
 | D2 | **Top 7 cleaning time:** unit notes "Cleaning takes 3h"; the last 4 finished cleanings have a median of **213 min** (139, 170, 256, 260). | Median of past jobs (fallback 3 h). With Dario at 12:00 the flat is ready ~15:33 → 15:45, after the 15:00 check-in. |
 | D3 | **Top 7 cleaner:** unit notes "Cleaner Mirela usually starts 11:00"; the plan assigns Dario (job 31961140). | The plan wins: it is what cleaners work from. |
 | D4 | **Owner consent channel:** properties.json Lindenhof "wants a call BEFORE any repair over 300 EUR"; HWW "consent in writing". | Written only (email/letter). A call is logged as a note. |
 | D5 | **PM on call:** people.json gives weekend on-call only; HWW "Nights and weekends … Property Management on call for emergencies". | HWW: on call nights and weekends. |
 | D6 | **Who checks double bookings:** HWW §10.1 Guest Experience daily; README Central Ops owns calendars. | Detector replaces the manual check; case to Central Ops; GX decides compensation. |
 | D7 | **Kanalblick 1.2 router:** knowledge `kne-4ce8284acf81` (2025) says Vodafone Station / SSID `Kanalblick-12`; job 31906841 (15.11.2026) replaced it with a FRITZ!Box, network `KB12-5G`. The automatic reply used the old entry (S09). | Not modelled; knowledge entry is outdated. Candidate for a "knowledge older than the last repair" detector. |
-| D8 | **Kanalblick building door code:** knowledge `kne-703be3faee5d` and Carlos's check-in message say `4471#`; emails.json (27.11) announces `8124#` from 01.12. | Not modelled (S05 note). Candidate detector: code change email vs. stays across the 1st. |
+| D8 | **Kanalblick building door code:** knowledge `kne-703be3faee5d` and Carlos's check-in message give the current code; emails.json (27.11) announces a new code from 01.12. | Not modelled (S05 note). Candidate detector: code change email vs. stays across the 1st. |
 | D9 | **Kanalblick Loft washing machine:** units.json `out_of_order`; the automatic reply told Carlos there is a working one. | Out-of-order detector raises priority and adds an `update_guest_info` task. |
 | D10 | **Early check-in** free or paid (HWW §2). | Not modelled: the action has no amount. Open question. |
 | D11 | **Who agrees to a move** (HWW §10: may GC start before GX agrees?). | A move to a free Arbio unit (`relocate_guest`) is one tap for Guest Communication (Arbio feedback spec). A hotel (`book_hotel`): Guest Experience on weekdays, otherwise the PM lead. |

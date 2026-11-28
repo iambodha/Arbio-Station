@@ -1,5 +1,7 @@
 import {
+  ActionTypeSchema,
   type CommandInput,
+  type LearningCommandInput,
   type Result,
   type StaffActor,
   TeamIdSchema,
@@ -10,6 +12,7 @@ import { type AppContext, type AppEnv, staffActorOf } from '../context.js';
 import {
   getBuildingView,
   getTicketTreeRow,
+  listApprovalsWaiting,
   listBuildingViews,
   listTeamQueue,
   listTicketChildren,
@@ -126,6 +129,80 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
     return c.json({ team: actor.team, entries: await listTeamQueue(holder.db(), actor.team) });
   });
 
+  // "Waiting for approval" (read table): cards my team approves; a lead sees every team's.
+  routes.get('/approvals', async (c) => {
+    const actor = staffActorOf(c);
+    const cards = await listApprovalsWaiting(
+      holder.db(),
+      actor.roles.includes('lead') ? {} : { teams: [actor.team] },
+    );
+    return c.json({ cards });
+  });
+
+  // Learning: stats and suggestions for leads; only a lead approves rules or promotes autonomy.
+  const requireLead = (c: AppContext): StaffActor => {
+    const actor = staffActorOf(c);
+    if (!actor.roles.includes('lead')) throw new ApiError(403, 'FORBIDDEN', 'Requires role: lead');
+    return actor;
+  };
+  const learning = async (c: AppContext, command: LearningCommandInput) => {
+    const r = unwrap(await holder.current().learningCommand(command));
+    const denied = r.events.find((e) => e.type === 'LearningPolicyEvaluated' && !e.payload.allowed);
+    if (denied && denied.type === 'LearningPolicyEvaluated') {
+      throw new ApiError(403, 'POLICY_DENIED', `${denied.payload.rule}: ${denied.payload.reason}`);
+    }
+    return c.json({ events: r.events.map((e) => e.type) });
+  };
+  routes.get('/learning', async (c) => {
+    requireLead(c);
+    const state = await holder.current().learningState();
+    return c.json({
+      version: state.version,
+      stats: state.stats,
+      suggestions: state.suggestions,
+      autonomySuggestions: state.autonomySuggestions,
+      policyVersions: state.policyVersions,
+      promoted: state.promoted,
+    });
+  });
+  routes.post('/learning/rules/:id/approve', async (c) => {
+    const actor = requireLead(c);
+    const body = z.strictObject({ reason: ReasonSchema.optional() }).parse(await jsonBody(c));
+    return learning(c, {
+      type: 'ApproveRuleSuggestion',
+      actor,
+      suggestionId: IdSchema.parse(c.req.param('id')),
+      ...(body.reason ? { reason: body.reason } : {}),
+    });
+  });
+  routes.post('/learning/rules/:id/reject', async (c) => {
+    const actor = requireLead(c);
+    const body = ReasonBodySchema.parse(await jsonBody(c));
+    return learning(c, {
+      type: 'RejectRuleSuggestion',
+      actor,
+      suggestionId: IdSchema.parse(c.req.param('id')),
+      reason: body.reason,
+    });
+  });
+  routes.post('/learning/autonomy/:id/dismiss', async (c) => {
+    const actor = requireLead(c);
+    const body = ReasonBodySchema.parse(await jsonBody(c));
+    return learning(c, {
+      type: 'DismissAutonomySuggestion',
+      actor,
+      suggestionId: IdSchema.parse(c.req.param('id')),
+      reason: body.reason,
+    });
+  });
+  routes.post('/learning/promote', async (c) => {
+    const actor = requireLead(c);
+    const body = z
+      .strictObject({ actionType: ActionTypeSchema, reason: ReasonSchema })
+      .parse(await jsonBody(c));
+    return learning(c, { type: 'PromoteActionType', actor, ...body });
+  });
+
   routes.get('/tickets/:id', async (c) => {
     const id = IdSchema.parse(c.req.param('id'));
     const row = await getTicketTreeRow(holder.db(), id);
@@ -150,6 +227,8 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
         readonly caseId: string;
         readonly actor: StaffActor;
         readonly body: z.infer<S>;
+        /** A validated route parameter (e.g. actionId). */
+        readonly param: (name: string) => string;
       }) => CommandInput,
     ) =>
     async (c: AppContext) => {
@@ -159,7 +238,9 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
       const events = unwrap(
         await holder
           .current()
-          .ticketCommand(ticketId, (caseId) => build({ ticketId, caseId, actor, body })),
+          .ticketCommand(ticketId, (caseId) =>
+            build({ ticketId, caseId, actor, body, param: (n) => IdSchema.parse(c.req.param(n)) }),
+          ),
       );
       assertAllowed(events);
       const row = await getTicketTreeRow(holder.db(), ticketId);
@@ -219,6 +300,20 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
       ticketId,
       reason: body.reason,
     })),
+  );
+  // A person executes an approved human_only action (one_tap ones run once approved).
+  routes.post(
+    '/tickets/:id/actions/:actionId/execute',
+    command(
+      z.strictObject({ result: z.string().trim().min(1).max(1000).optional() }),
+      ({ caseId, actor, body, param }) => ({
+        type: 'ExecuteAction',
+        caseId,
+        actor,
+        actionId: param('actionId'),
+        ...(body.result ? { result: body.result } : {}),
+      }),
+    ),
   );
   routes.post('/tickets/:id/escalate', async (c) => {
     const id = IdSchema.parse(c.req.param('id'));
