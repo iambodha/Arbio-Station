@@ -11,6 +11,7 @@
     "seed": "tsx --conditions=source --env-file-if-exists=.env src/scripts/seed.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --conditions=source --env-file-if-exists=.env src/scripts/migrate.ts",
+    "import:pack": "tsx --conditions=source --env-file-if-exists=.env src/data/import/cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

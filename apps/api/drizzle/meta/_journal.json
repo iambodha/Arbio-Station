@@ -29,6 +29,20 @@
       "when": 1795886691246,
       "tag": "0003_guest_token_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795904372218,
+      "tag": "0004_evidence_layer",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795904380523,
+      "tag": "0005_evidence_grants_and_vault",
+      "breakpoints": true
     }
   ]
 }

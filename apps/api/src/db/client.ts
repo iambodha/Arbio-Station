@@ -6,8 +6,10 @@ import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
 import { drizzle as drizzlePostgres } from 'drizzle-orm/postgres-js';
 import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import * as schema from './schema.js';
+import * as evidenceSchema from './evidence-schema.js';
+import * as coreSchema from './schema.js';
 
+const schema = { ...coreSchema, ...evidenceSchema };
 export type Schema = typeof schema;
 
 /** Drizzle handle shared by both drivers (PGlite in dev/tests, postgres.js in production). */
