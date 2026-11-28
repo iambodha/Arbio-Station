@@ -2,7 +2,7 @@
 
 HTTP API for Arbio Station: the tickets core (`packages/tickets`) on Postgres, with staff
 login (mandatory TOTP 2FA), guest links, signed intake webhooks, a hash-chained audit trail,
-live updates over SSE and demo controls. Hono + TypeScript, Drizzle ORM, PGlite for dev and
+live updates over SSE and demo controls. Express 5 + TypeScript, Drizzle ORM, PGlite for dev and
 tests (no Docker), Postgres via `DATABASE_URL` in production.
 
 Shapes the frontend and voice teams use: [`packages/tickets/CONTRACT.md`](../../packages/tickets/CONTRACT.md).
@@ -39,7 +39,7 @@ pnpm seed                   # provisions staff accounts (TOTP enrolled), prints 
 only protects it when preloaded, and never under `tsx`. `pnpm dev` (tsx, TypeScript sources via
 the `source` export condition) is for development only and is not protected by Zen.
 
-Tests: `pnpm test` (in-process `app.request`, PGlite, real Better Auth, real data pack).
+Tests: `pnpm test` (in-process `app.listen(0)` + fetch, PGlite, real Better Auth, real data pack).
 `pnpm check` = typecheck + Biome + tests; the repo's pre-commit hook runs it.
 
 ## Environment
