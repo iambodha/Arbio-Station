@@ -288,6 +288,8 @@ export const CaseSchema = z.object({
   title: z.string(),
   category: CategorySchema,
   priority: PrioritySchema,
+  /** Human-readable reasons of the latest priority change (PriorityChanged.reasons); [] before. */
+  priorityReasons: z.array(z.string()).default([]),
   scope: ScopeSchema,
   refs: CaseRefsSchema,
   affectedReservations: z.array(AffectedReservationSchema),

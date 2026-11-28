@@ -216,6 +216,8 @@ export const INTAKE_KINDS = [
   'occupancy_change',
   'job_change',
   'detector',
+  /** A guest token issued to the voice server for a verified conversation (audit receipt). */
+  'guest_token',
 ] as const;
 
 export const intakeLog = pgTable(
@@ -232,7 +234,7 @@ export const intakeLog = pgTable(
     unique('intake_log_key_unique').on(t.key),
     check(
       'intake_log_kind_check',
-      sql`${t.kind} in ('guest_case', 'intent', 'external_event', 'occupancy_change', 'job_change', 'detector')`,
+      sql`${t.kind} in ('guest_case', 'intent', 'external_event', 'occupancy_change', 'job_change', 'detector', 'guest_token')`,
     ),
   ],
 );

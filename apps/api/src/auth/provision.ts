@@ -173,3 +173,21 @@ export const formatCredentials = (accounts: readonly ProvisionedAccount[]): stri
   }
   return `${lines.join('\n')}\n`;
 };
+
+/** Machine-readable demo credentials (DEMO_CREDENTIALS_FILE, local demo / e2e only). */
+export const credentialsJson = (accounts: readonly ProvisionedAccount[]): string =>
+  `${JSON.stringify(
+    {
+      accounts: accounts.map((a) => ({
+        staffId: a.spec.staffId,
+        team: a.spec.team,
+        role: a.spec.role,
+        senior: a.spec.senior,
+        email: a.spec.email,
+        password: a.password,
+        totpSecret: a.totpSecret,
+      })),
+    },
+    null,
+    2,
+  )}\n`;

@@ -4,13 +4,14 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
 import type { Auth } from './auth/better-auth.js';
-import { type GuestTokens, requireGuest } from './auth/guest-token.js';
+import { checkInLookupFrom, type GuestTokens, requireGuest } from './auth/guest-token.js';
 import { authRoutes } from './auth/routes.js';
 import { requireStaff, requireStaffRole, staffIdentityOf } from './auth/staff.js';
 import { type AppContext, type AppEnv, staffActorOf } from './context.js';
 import type { Db } from './db/client.js';
+import { recordIntake } from './db/intake-log.js';
 import type { Env } from './env.js';
-import { createErrorHandler, notFoundHandler } from './errors.js';
+import { ApiError, createErrorHandler, notFoundHandler } from './errors.js';
 import type { Logger } from './logging/logger.js';
 import { type BodyLimits, DEFAULT_BODY_LIMITS, requestSizeLimit } from './security/body-limit.js';
 import { createClientIpResolver } from './security/client-ip.js';
@@ -76,6 +77,24 @@ export interface RouteKit {
 const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 const GuestLinkBodySchema = z.strictObject({ reservationId: ReservationIdSchema });
+
+/**
+ * POST /intake/guest-token (signed): the voice server asks for a guest token for a conversation
+ * it verified. Only these two verification kinds exist; an unconfirmed phone match gets nothing.
+ */
+const VoiceGuestTokenBodySchema = z.strictObject({
+  reservationId: ReservationIdSchema,
+  verification: z.enum(['web_guest_token', 'phone_booking_ref_confirmed']),
+  /** Voice session id, for the audit receipt only. */
+  conversationId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,100}$/)
+    .optional(),
+});
+/** Voice tokens live for one call, not the whole stay. */
+export const VOICE_GUEST_TOKEN_TTL_MS = 60 * 60 * 1000;
+/** And only around the stay: from one day before check-in (check-out + 24 h is the end). */
+const VOICE_GUEST_TOKEN_BEFORE_ARRIVAL_MS = 24 * 60 * 60 * 1000;
 
 /** Request id (X-Request-Id) and one structured access-log line per request. */
 const requestContext =
@@ -154,6 +173,7 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   app.use('/auth/two-factor/*', limit('twoFactor'));
   app.use('/auth/*', limit('auth'));
   app.use('/guest/*', limit('guest'));
+  app.use('/intake/guest-token', limit('guestToken'));
 
   if (deps.zen) {
     app.use('*', identifyForZen(deps, deps.zen));
@@ -161,7 +181,7 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   }
 
   // Public.
-  app.get('/health', (c) => c.json({ status: 'ok' }));
+  app.get('/health', (c) => c.json({ status: 'ok', demoMode: env.demoMode }));
 
   // Staff auth (Better Auth, allowlisted endpoints only).
   app.route('/auth', authRoutes(auth, clientIp));
@@ -205,6 +225,46 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
 
   // Signed webhooks.
   app.use('/intake/*', kit.requireWebhook);
+  // A short-lived guest token for a conversation the voice server verified (INTEGRATION.md §4).
+  // Audited as an insert-only intake_log receipt (link id, never the token); never logged.
+  app.post('/intake/guest-token', async (c) => {
+    const raw = c.get('rawBody');
+    let parsed: unknown = {};
+    try {
+      parsed = JSON.parse(typeof raw === 'string' ? raw : '') as unknown;
+    } catch {
+      throw new ApiError(400, 'BAD_REQUEST', 'Body is not valid JSON');
+    }
+    const body = VoiceGuestTokenBodySchema.parse(parsed);
+    const issued = await deps.guestTokens.issue(body.reservationId, {
+      maxTtlMs: VOICE_GUEST_TOKEN_TTL_MS,
+      ...(deps.pack
+        ? {
+            checkInOf: checkInLookupFrom(deps.pack),
+            notBeforeArrivalMs: VOICE_GUEST_TOKEN_BEFORE_ARRIVAL_MS,
+          }
+        : {}),
+    });
+    await recordIntake(deps.station?.db() ?? db, {
+      key: `guest-token:${issued.jti}`,
+      kind: 'guest_token',
+      ticketId: null,
+      payload: {
+        reservationId: issued.reservationId,
+        verification: body.verification,
+        linkId: issued.jti,
+        conversationId: body.conversationId ?? null,
+        expiresAt: issued.expiresAt.toISOString(),
+      },
+      receivedAt: clock.now().toISOString(),
+    });
+    logger.info('voice guest token issued', {
+      reservationId: issued.reservationId,
+      verification: body.verification,
+      linkId: issued.jti,
+    });
+    return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
+  });
   if (station) app.route('/intake', intakeRoutes(station));
 
   // Guests (token scoped to one reservation).

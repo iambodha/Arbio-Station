@@ -55,6 +55,11 @@ const RawEnvSchema = z.object({
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   /** Data pack directory (check-out times for guest tokens). */
   ARBIO_DATA_DIR: z.string().min(1).optional(),
+  /**
+   * DEMO_MODE only: also write the demo staff credentials (JSON, file mode 0600) to this path at
+   * boot, so `pnpm e2e` can sign in. Never set it outside a local demo.
+   */
+  DEMO_CREDENTIALS_FILE: z.string().min(1).optional(),
 });
 
 export interface Env {
@@ -73,6 +78,7 @@ export interface Env {
   readonly trustProxy: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly arbioDataDir: string | null;
+  readonly demoCredentialsFile: string | null;
 }
 
 export class EnvError extends Error {
@@ -82,7 +88,8 @@ export class EnvError extends Error {
   }
 }
 
-const DEV_ORIGINS = ['http://localhost:5173', 'http://localhost:3000'];
+/** Dev default: Bipo console (5173), web app guest + staff (5174), legacy (3000). */
+const DEV_ORIGINS = ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'];
 
 /** Parses an env record (defaults to process.env). Throws EnvError listing every problem. */
 export const loadEnv = (
@@ -131,6 +138,12 @@ export const loadEnv = (
       'BETTER_AUTH_SECRET, GUEST_TOKEN_SECRET and INTAKE_WEBHOOK_SECRET must all be different',
     );
   }
+  if (raw.DEMO_CREDENTIALS_FILE && !raw.DEMO_MODE) {
+    problems.push('DEMO_CREDENTIALS_FILE: only allowed with DEMO_MODE=true');
+  }
+  if (raw.DEMO_CREDENTIALS_FILE && isProduction) {
+    problems.push('DEMO_CREDENTIALS_FILE: not allowed in production');
+  }
   if (problems.length > 0) throw new EnvError(problems);
 
   return {
@@ -149,5 +162,6 @@ export const loadEnv = (
     trustProxy: raw.TRUST_PROXY,
     logLevel: raw.LOG_LEVEL,
     arbioDataDir: raw.ARBIO_DATA_DIR ?? null,
+    demoCredentialsFile: raw.DEMO_CREDENTIALS_FILE ?? null,
   };
 };

@@ -54,13 +54,14 @@ Tests: `pnpm test` (in-process `app.request`, PGlite, real Better Auth, real dat
 | `GUEST_TOKEN_SECRET` | required | ≥ 32 bytes; guest links (jose HS256) |
 | `INTAKE_WEBHOOK_SECRET` | required | ≥ 32 bytes; HMAC for `/intake/*` |
 | `BETTER_AUTH_URL` | `http://localhost:8787` | public base URL (https in production) |
-| `ALLOWED_ORIGINS` | dev: `http://localhost:5173,http://localhost:3000`; production: none | browser origins (staff UI, guest app), exact match; required in production |
+| `ALLOWED_ORIGINS` | dev: `http://localhost:5173,http://localhost:5174,http://localhost:3000`; production: none | browser origins (staff UI, guest app), exact match; required in production |
 | `AIKIDO_BLOCK` | `false` | Aikido Zen blocking mode (set in the real process environment) |
 | `AIKIDO_TOKEN` | unset | Zen cloud features (rate limits, reporting) |
 | `DEMO_MODE` | `false` | demo controls, a separate in-memory demo station at the snapshot, demo staff |
 | `TRUST_PROXY` | `false` | behind one reverse proxy: client IP = last `X-Forwarded-For` hop |
 | `LOG_LEVEL` | `info` | `debug \| info \| warn \| error` |
 | `ARBIO_DATA_DIR` | `../../arbio_data/data` | Arbio's data pack (read-only) |
+| `DEMO_CREDENTIALS_FILE` | unset | `DEMO_MODE` only (refused otherwise and in production): also write the demo staff credentials as JSON (mode 0600) to this path at boot, for `pnpm e2e` |
 
 ## Endpoints
 
@@ -70,7 +71,7 @@ Errors are always `{ error: { code, message, issues? } }` (no stack traces, no i
 
 | Method + path | Auth | What |
 |---|---|---|
-| `GET /health` | public | liveness |
+| `GET /health` | public | liveness: `{ status: 'ok', demoMode: boolean }` |
 | `POST /auth/sign-in/email` | public (5/min) | password step; enrolled users get a TOTP challenge, not a session |
 | `POST /auth/two-factor/verify-totp` | challenge cookie | TOTP step → the only 2FA-verified session |
 | `POST /auth/two-factor/enable`, `/get-totp-uri` | session | TOTP enrolment |
@@ -94,6 +95,7 @@ Errors are always `{ error: { code, message, issues? } }` (no stack traces, no i
 | `POST /intake/guest-case` | signed | extraction → open or update a case, assess priority, record proposals |
 | `POST /intake/intent` | signed | voice/chat bot intent → facts + a proposal |
 | `POST /intake/external-event` | signed | technician note, email, device event, partner update, new booking, cancellation |
+| `POST /intake/guest-token` | signed (20/min) | voice server: `{ reservationId, verification: 'web_guest_token' \| 'phone_booking_ref_confirmed', conversationId? }` → 201 `{ token, expiresAt }`; at most 1 h, only from check-in − 1 day to check-out + 24 h; audited (see below) |
 | `GET /guest/status` | guest | own guest views (templates only) + `backupCodeReady` |
 | `POST /guest/intents` | guest | `{ intentId, kind, ticketId?, details? }`; reservation from the token |
 | `POST /guest/backup-code` | guest | the backup code a person approved; booking window only; refused when sources disagree |
@@ -102,6 +104,43 @@ Errors are always `{ error: { code, message, issues? } }` (no stack traces, no i
 
 Intake is idempotent per `extractionId` / `intentId` / `eventId`: a repeat answers 200 with
 `duplicate: true`. New input answers 202 `{ ticketId, duplicate: false, proposalIds }`.
+
+### Voice guest tokens (`POST /intake/guest-token`)
+
+The voice server (apps/voice, holder of `INTAKE_WEBHOOK_SECRET`) verifies a conversation
+(INTEGRATION.md §4: the guest app passed its own guest token, or a phone caller confirmed the
+booking reference) and then asks for a guest token to read `/guest/status` back. Narrow on
+purpose: strict body (only the two verification kinds; `phone_match_unconfirmed` and any extra
+key → 400), the token lives at most one hour, only around the stay, and it has exactly the
+guest scope (own status, intents, backup code on screen only). Every issue writes an
+insert-only `intake_log` receipt (kind `guest_token`: reservation, verification kind, link id,
+conversation id, expiry; never the token) and one log line without the token.
+
+### Demo staff and `pnpm e2e`
+
+With `DEMO_MODE=true` and an in-memory database the API provisions demo staff (one member per
+team, every lead and senior) with random passwords and TOTP secrets and prints them once to
+stdout. With `DEMO_CREDENTIALS_FILE=<path>` it also writes them as JSON (0600). TOTP secrets
+stay random (Better Auth generates and encrypts them); the file is what makes e2e reproducible.
+
+```sh
+pnpm e2e:local     # boots the API on :8788 (DEMO_MODE, fresh random secrets), runs e2e, stops it
+# or against an API you started yourself (DEMO_MODE=true DEMO_CREDENTIALS_FILE=... pnpm dev:api):
+INTAKE_WEBHOOK_SECRET=... E2E_API_URL=http://localhost:8787 \
+  E2E_CREDENTIALS_FILE=apps/api/.env.demo-credentials.json pnpm e2e
+```
+
+The e2e (scripts/e2e.ts, via `@arbio-station/api-client`) proves INTEGRATION.md §6: demo reset
+(lead, 2FA) → guest link → signed S04 guest case → ticket tree → escalate to the building
+incident → a card in the right team's inbox → that team's member confirms → guest status
+changed → SSE `event` notices arrived. PASS/FAIL per step, exit 1 on failure.
+
+### Deploy
+
+`docker build -t arbio-api .` at the repo root (Node 24, pnpm, compiles tickets + api, prod
+dependencies only, user `node`, `node --require @aikidosec/firewall/instrument dist/index.js`).
+Set `NODE_ENV=production`, `DATABASE_URL`, `BETTER_AUTH_URL` (https), `ALLOWED_ORIGINS` and the
+three secrets; run `pnpm db:migrate` as the schema owner first.
 
 ### Signing a webhook
 

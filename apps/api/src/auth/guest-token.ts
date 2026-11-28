@@ -22,6 +22,14 @@ export const GUEST_TOKEN_GRACE_MS = 24 * 60 * 60 * 1000;
 /** Check-out instant of a reservation, or undefined if unknown. */
 export type CheckOutLookup = (reservationId: string) => Date | undefined;
 
+/** Check-in times from the data pack (or any ArbioDataSource). */
+export const checkInLookupFrom =
+  (data: ArbioDataSource): CheckOutLookup =>
+  (reservationId) => {
+    const reservation = data.reservation(reservationId);
+    return reservation ? data.reservationTimes(reservation).checkInAt : undefined;
+  };
+
 /** Check-out times from the data pack (or any ArbioDataSource). */
 export const checkOutLookupFrom =
   (data: ArbioDataSource): CheckOutLookup =>
@@ -49,7 +57,18 @@ export interface IssuedGuestToken extends GuestClaims {
 }
 
 export interface GuestTokens {
-  issue(reservationId: string): Promise<IssuedGuestToken>;
+  /**
+   * Valid until check-out + 24 h, or earlier with `maxTtlMs` (voice tokens are short-lived).
+   * `notBeforeArrivalMs`: refuse when now is earlier than check-in minus this (voice: 1 day).
+   */
+  issue(
+    reservationId: string,
+    options?: {
+      readonly maxTtlMs?: number;
+      readonly checkInOf?: CheckOutLookup;
+      readonly notBeforeArrivalMs?: number;
+    },
+  ): Promise<IssuedGuestToken>;
   /** Verifies signature, issuer, audience, expiry and scope; throws a 401 ApiError. */
   verify(token: string): Promise<GuestClaims>;
 }
@@ -64,17 +83,28 @@ const ClaimsSchema = z.object({
 export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
   const key = new TextEncoder().encode(config.secret);
   return {
-    issue: async (reservationId) => {
+    issue: async (reservationId, options = {}) => {
       const id = ReservationIdSchema.safeParse(reservationId);
       const checkOut = id.success ? config.checkOutOf(id.data) : undefined;
       if (!id.success || !checkOut) {
         throw new ApiError(404, 'NOT_FOUND', 'Unknown reservation');
       }
       const now = config.clock.now();
-      const expiresAt = new Date(checkOut.getTime() + GUEST_TOKEN_GRACE_MS);
-      if (expiresAt.getTime() <= now.getTime()) {
+      const stayEnd = checkOut.getTime() + GUEST_TOKEN_GRACE_MS;
+      if (stayEnd <= now.getTime()) {
         throw new ApiError(403, 'FORBIDDEN', 'This stay has ended');
       }
+      if (options.checkInOf && options.notBeforeArrivalMs !== undefined) {
+        const checkIn = options.checkInOf(id.data);
+        if (!checkIn || now.getTime() < checkIn.getTime() - options.notBeforeArrivalMs) {
+          throw new ApiError(403, 'FORBIDDEN', 'This stay has not started yet');
+        }
+      }
+      const expiresAt = new Date(
+        options.maxTtlMs === undefined
+          ? stayEnd
+          : Math.min(stayEnd, now.getTime() + options.maxTtlMs),
+      );
       const jti = randomUUID();
       const token = await new SignJWT({ scope: 'guest' })
         .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })

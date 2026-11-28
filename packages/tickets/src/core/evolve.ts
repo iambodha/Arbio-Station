@@ -143,6 +143,7 @@ const opened = (e: Extract<CaseEvent, { type: 'CaseOpened' }>): Case => {
     escalations: [],
     fix: { reportedAt: null, reportedBy: null, confirmedAt: null, confirmedBy: null },
     firedTimers: [],
+    priorityReasons: [],
     guestFacingStatus: 'received',
     createdAt: e.occurredAt,
     updatedAt: e.occurredAt,
@@ -171,7 +172,12 @@ const apply = (c: Case, e: CaseEvent): Case => {
         ],
       };
     case 'PriorityChanged':
-      return { ...c, priority: e.payload.to, dueAt: e.payload.dueAt };
+      return {
+        ...c,
+        priority: e.payload.to,
+        priorityReasons: [...e.payload.reasons],
+        dueAt: e.payload.dueAt,
+      };
     case 'SubticketOpened':
       return {
         ...c,

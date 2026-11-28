@@ -16,6 +16,8 @@ export const TicketSummarySchema = z.object({
   ticketKind: TicketKindSchema,
   title: z.string(),
   priority: PrioritySchema,
+  /** Why it has this priority (latest PriorityChanged reasons; [] when never re-assessed). */
+  priorityReasons: z.array(z.string()).default([]),
   status: z.union([CaseStatusSchema, SubticketStatusSchema]),
   owningTeam: TeamIdSchema,
   assignee: z.string().nullable(),
