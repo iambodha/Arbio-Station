@@ -2,8 +2,9 @@ import type { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { AppDeps } from '../src/app.js';
-import type { AppEnv } from '../src/context.js';
+import { type AppEnv, guestActorOf, staffActorOf } from '../src/context.js';
 import { ApiErrorBodySchema } from '../src/errors.js';
+import { SIGNATURE_HEADER, signWebhook, TIMESTAMP_HEADER } from '../src/security/hmac.js';
 import { createTestApp, ORIGIN, provision, signInWithTotp, type TestApp } from './helpers/app.js';
 
 const DISALLOWED = 'https://evil.example';
@@ -212,6 +213,33 @@ describe('Aikido Zen wiring', () => {
     expect(seen[0]).toBe('anonymous');
     expect(seen.at(-1)).toMatch(/^staff:[A-Za-z0-9]+$/);
     expect(seen.join(' ')).not.toContain(account.spec.email);
+  });
+});
+
+describe('integration mount points (extend + RouteKit)', () => {
+  it('routes added later under /intake, /guest and with kit.requireStaff are guarded', async () => {
+    const test = await make({
+      extend: (app, kit) => {
+        app.post('/intake/guest-case', (c) => c.json({ raw: c.get('rawBody') }));
+        app.get('/guest/status', (c) => c.json(guestActorOf(c)));
+        app.get('/inbox', kit.requireStaff, (c) => c.json(staffActorOf(c)));
+      },
+    });
+    const body = '{"extractionId":"ext-1"}';
+    const unsigned = await test.app.request('/intake/guest-case', { method: 'POST', body });
+    expect(unsigned.status).toBe(401);
+    const ts = Math.floor(Date.now() / 1000);
+    const signedRes = await test.app.request('/intake/guest-case', {
+      method: 'POST',
+      body,
+      headers: {
+        [TIMESTAMP_HEADER]: String(ts),
+        [SIGNATURE_HEADER]: signWebhook(test.deps.env.intakeWebhookSecret, ts, body),
+      },
+    });
+    expect(await signedRes.json()).toEqual({ raw: body });
+    expect((await test.app.request('/guest/status')).status).toBe(401);
+    expect((await test.app.request('/inbox')).status).toBe(401);
   });
 });
 
