@@ -1,0 +1,184 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC LINDENHOF STUDIO 11 HOUSE GUIDE FIXTURE — Berlin-Prenzlauer Berg unit unt-04d1cfc2733a; authoritative backup keybox code 2580",
+  "documents": [
+    {
+      "id": "fixture-house-guide-lindenhof-studio-11-v1",
+      "title": "House guide — Lindenhof Studio 11 (Berlin-Prenzlauer Berg)",
+      "unitId": "unt-04d1cfc2733a",
+      "version": "fixture-house-guide/2026-11-lindenhof-studio-11-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-lindenhof-studio-11-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-and-apartment-identity",
+          "page": 1,
+          "heading": {
+            "en": "Welcome to Lindenhof Studio 11",
+            "de": "Willkommen im Lindenhof Studio 11",
+            "fr": "Bienvenue au Lindenhof Studio 11"
+          },
+          "text": {
+            "en": "Welcome to Lindenhof Studio 11, Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Bright 31 m² studio on the 1st floor of the front building (Vorderhaus), door on the left, street view. Sleeps up to 2 with a double bed (140x200 cm), small kitchen, and shower room. No pets allowed.",
+            "de": "Willkommen im Lindenhof Studio 11, Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Helles 31 m² Studio im Vorderhaus, 1. Stock links zur Straße. Bis zu 2 Gäste mit Doppelbett (140x200 cm), kleiner Küche und Duschbad. Haustiere sind nicht erlaubt.",
+            "fr": "Bienvenue au Lindenhof Studio 11, Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Studio lumineux de 31 m² au 1er étage du bâtiment avant (Vorderhaus), porte à gauche, côté rue. Jusqu'à 2 personnes : lit double (140x200 cm), kitchenette et salle de douche. Animaux interdits."
+          },
+          "keywords": ["welcome", "lindenhof", "studio 11", "address", "adresse", "lindenhofer", "10437", "berlin", "prenzlauer berg", "vorderhaus", "front building", "1st floor", "first floor", "studio", "double bed"]
+        },
+        {
+          "id": "check-in-gate-and-smart-lock",
+          "page": 2,
+          "heading": {
+            "en": "Check-in, courtyard gate and smart lock",
+            "de": "Check-in, Hoftor und Smart Lock",
+            "fr": "Arrivée, portail de la cour et serrure connectée"
+          },
+          "text": {
+            "en": "Self check-in from 15:00 with one personal PIN (late arrival supported). 1) Courtyard gate next to the bakery: PIN on left keypad + key symbol. 2) Front building (Vorderhaus), first door left in courtyard: open daytime; 22:00–06:00 use PIN. 3) Apartment 11: enter PIN on door keypad + check mark.",
+            "de": "Self-Check-in ab 15:00 Uhr mit einem persönlichen PIN (späte Anreise möglich). 1) Hoftor neben der Bäckerei: PIN links + Schlüsselsymbol. 2) Vorderhaus (erste Tür links im Hof): tagsüber offen, 22:00–06:00 Uhr PIN nutzen. 3) Wohnung 11: PIN am Tastenfeld neben der Tür + Häkchen.",
+            "fr": "Arrivée autonome dès 15h00 avec un code PIN personnel (arrivée tardive possible). 1) Portail près de la boulangerie : code à gauche + touche clé. 2) Bâtiment avant (1re porte à gauche dans la cour) : ouverte le jour, code de 22h00 à 06h00. 3) Appartement 11 : code près de la porte + coche."
+          },
+          "keywords": ["check-in", "checkin", "arrival", "late arrival", "15:00", "gate", "hoftor", "vorderhaus", "front building", "keypad", "pin", "code", "smart lock", "door", "entrée", "digicode", "serrure"]
+        },
+        {
+          "id": "backup-key-box-access",
+          "page": 2,
+          "heading": {
+            "en": "Backup key box and code (if keypad does not open)",
+            "de": "Ersatz-Schlüsselbox und Code (falls Keypad nicht öffnet)",
+            "fr": "Boîte à clés de secours et code (si le clavier ne répond pas)"
+          },
+          "text": {
+            "en": "Only if the Studio 11 keypad blinks red or does not unlock the door: use the backup Burg-Wächter KeySafe 20 key box in the courtyard bike room (left side). Set the code to 2580 to retrieve the physical apartment key. Let Arbio support know if you used it and return it at checkout.",
+            "de": "Nur falls das Tastenfeld von Studio 11 rot blinkt oder nicht öffnet: Nutze die Burg-Wächter KeySafe 20 Ersatz-Schlüsselbox im Fahrradraum im Innenhof (linke Seite). Stelle den Code 2580 ein, um den physischen Wohnungsschlüssel zu entnehmen. Bitte Support informieren und beim Check-out zurücklegen.",
+            "fr": "Uniquement si le clavier du Studio 11 clignote rouge ou n'ouvre pas : utilisez la boîte à clés de secours Burg-Wächter KeySafe 20 dans le local vélos de la cour (côté gauche). Composez le code 2580 pour prendre la clé physique. Prévenez l'assistance Arbio et remettez la clé au départ."
+          },
+          "keywords": ["backup key", "keybox", "key box", "key safe", "keysafe", "2580", "code", "bike room", "blinks red", "locked out", "keypad not working", "schlüsselbox", "ersatzschlüssel", "fahrradraum", "rot blinkt", "boîte à clés", "clé de secours", "clignote rouge"],
+          "disclosure": {
+            "classification": "authenticated-reservation-information",
+            "maySpeak": true,
+            "mayDisplay": true,
+            "staffPrivate": false
+          }
+        },
+        {
+          "id": "wifi-network-and-password",
+          "page": 3,
+          "heading": {
+            "en": "Wi-Fi network and router",
+            "de": "WLAN-Netzwerk und Router",
+            "fr": "Réseau Wi-Fi et routeur"
+          },
+          "text": {
+            "en": "Wi-Fi network (SSID): Lindenhof-11. Password: Kastanie-2203. The router is on the shelf next to the TV. If the connection drops, unplug power for 30 seconds and plug it back in; do not press the factory reset button.",
+            "de": "WLAN-Netzwerk (SSID): Lindenhof-11. Passwort: Kastanie-2203. Der Router steht auf dem Regal neben dem Fernseher. Bei Problemen Stromkabel 30 Sekunden trennen und wieder einstecken; keinen Werkreset drücken.",
+            "fr": "Réseau Wi-Fi (SSID) : Lindenhof-11. Mot de passe : Kastanie-2203. Le routeur se trouve sur l'étagère à côté de la télévision. En cas de coupure, débranchez 30 secondes puis rebranchez ; n'appuyez pas sur la réinitialisation d'usine."
+          },
+          "keywords": ["wifi", "wi-fi", "wlan", "internet", "password", "passwort", "mot de passe", "ssid", "router", "routeur", "lindenhof-11", "kastanie-2203"]
+        },
+        {
+          "id": "heating-and-hot-water-central-system",
+          "page": 4,
+          "heading": {
+            "en": "Central heating and hot water (front building)",
+            "de": "Zentralheizung und Warmwasser (Vorderhaus)",
+            "fr": "Chauffage central et eau chaude (bâtiment avant)"
+          },
+          "text": {
+            "en": "Studio 11 is served by the front building's central heating and hot water. Because pipes are long, let the shower or tap run for 1 minute to warm up, and check that the radiator valve is open. If water or radiators stay cold after several minutes, contact Arbio support.",
+            "de": "Studio 11 wird über die zentrale Heizung und Warmwasserversorgung des Vorderhauses versorgt. Lass das Wasser wegen der langen Leitungen ca. 1 Minute laufen und prüfe das Heizkörperventil. Bleiben Wasser oder Heizung danach kalt, kontaktiere bitte den Arbio-Support.",
+            "fr": "Le Studio 11 est relié au chauffage central et à l'eau chaude du bâtiment avant. Laissez couler l'eau environ 1 minute pour qu'elle chauffe et vérifiez la vanne du radiateur. Si l'eau ou le chauffage reste froid ensuite, contactez l'assistance Arbio."
+          },
+          "keywords": ["heating", "hot water", "cold water", "shower", "radiator", "central heating", "vorderhaus", "heizung", "warmwasser", "dusche", "heizkörper", "zentralheizung", "chauffage", "eau chaude", "douche", "radiateur"]
+        },
+        {
+          "id": "pets-and-quiet-hours-house-rules",
+          "page": 5,
+          "heading": {
+            "en": "No-pets rule and quiet hours",
+            "de": "Haustierverbot und Ruhezeiten",
+            "fr": "Interdiction des animaux et heures calmes"
+          },
+          "text": {
+            "en": "Pets are strictly not allowed in Studio 11 or anywhere in Lindenhof (building lease rule). Quiet hours are 22:00 to 06:00 daily and all day on Sundays; please keep noise low in the studio, stairwell, and courtyard. No smoking inside.",
+            "de": "Haustiere sind in Studio 11 und im gesamten Lindenhof strikt nicht erlaubt (Gebäuderegel). Ruhezeiten gelten täglich von 22:00 bis 06:00 Uhr sowie ganztägig am Sonntag; bitte leise sein. Rauchen ist drinnen verboten.",
+            "fr": "Les animaux sont strictement interdits dans le Studio 11 et dans tout l'immeuble Lindenhof (règlement de l'immeuble). Heures calmes : 22h00 à 06h00 tous les jours et tout le dimanche. Interdiction de fumer."
+          },
+          "keywords": ["pets", "no pets", "dog", "haustiere", "hund", "nicht erlaubt", "animaux", "chien", "interdit", "quiet hours", "22:00", "06:00", "ruhezeiten", "heures calmes", "house rules"]
+        },
+        {
+          "id": "trash-recycling-and-checkout",
+          "page": 6,
+          "heading": {
+            "en": "Trash, recycling and checkout",
+            "de": "Mülltrennung und Check-out",
+            "fr": "Tri des déchets et départ"
+          },
+          "text": {
+            "en": "Check-out is until 11:00 (late check-out requires confirmation). Door codes expire at check-out; return any used backup key to the bike-room key box. Courtyard bins (right, behind bike stands): Yellow packaging, Blue paper, Brown food waste, Black residual waste. Glass: corner of Kollwitzstraße.",
+            "de": "Check-out bis 11:00 Uhr (später Check-out nur nach Bestätigung). Türcodes laufen ab; ein genutzter Ersatzschlüssel kommt zurück in die Schlüsselbox im Fahrradraum. Mülltonnen im Hof rechts: Gelb Verpackung, Blau Papier, Braun Biomüll, Schwarz Restmüll. Glas: Ecke Kollwitzstraße.",
+            "fr": "Départ jusqu'à 11h00 (départ tardif sur confirmation). Les codes expirent ; remettez toute clé de secours dans la boîte du local vélos. Bacs dans la cour à droite : jaune emballages, bleu papier, marron biodéchets, noir ordures ménagères. Verre : coin Kollwitzstraße."
+          },
+          "keywords": ["checkout", "check-out", "11:00", "departure", "trash", "recycling", "bins", "müll", "mülltrennung", "kollwitzstraße", "départ", "poubelle", "tri"]
+        },
+        {
+          "id": "appliances-laundry-and-safety",
+          "page": 7,
+          "heading": {
+            "en": "Coffee machine, hair dryer, laundry and safety",
+            "de": "Kaffeemaschine, Föhn, Wäsche und Sicherheit",
+            "fr": "Machine à café, sèche-cheveux, laverie et sécurité"
+          },
+          "text": {
+            "en": "Kitchenette has a Krups Nespresso machine with coffee capsules and first-aid kit (drawer under sink). Hair dryer is in the bathroom cabinet. No washing machine—nearest laundromat Waschcafé is 400 m away. Fuse box: hallway above door. Smoke detector: hallway ceiling. Emergency: 112.",
+            "de": "Küche: Krups Nespresso-Maschine mit Kapseln und Erste-Hilfe-Set (Schublade unter der Spüle). Föhn im Badezimmerschrank. Keine Waschmaschine – Waschsalon Waschcafé 400 m entfernt. Sicherungskasten im Flur über der Tür. Rauchmelder Flurdecke. Notruf 112.",
+            "fr": "Kitchenette : machine Nespresso Krups avec capsules et trousse de secours (sous l'évier). Sèche-cheveux dans l'armoire de salle de bain. Pas de lave-linge (laverie Waschcafé à 400 m). Tableau électrique au-dessus de la porte. Détecteur de fumée au plafond. Urgences : 112."
+          },
+          "keywords": ["nespresso", "coffee", "krups", "hair dryer", "hairdryer", "föhn", "sèche-cheveux", "laundry", "washing machine", "waschcafé", "fuse box", "sicherungskasten", "first aid", "smoke detector", "112", "shower"]
+        },
+        {
+          "id": "berlin-sunday-shopping-and-local-tips",
+          "page": 8,
+          "heading": {
+            "en": "Berlin Sunday shopping, bakery and pharmacies",
+            "de": "Sonntagseinkauf in Berlin, Bäckerei und Apotheken",
+            "fr": "Commerces ouverts le dimanche, boulangerie et pharmacies"
+          },
+          "text": {
+            "en": "Most Berlin shops close on Sundays and public holidays. Open options: Spätis (corner shops), supermarkets at Hauptbahnhof, Ostbahnhof and Friedrichstraße stations, Bäckerei Kornfeld next door (opens 06:30, Sundays until 13:00), and daily Notdienstapotheke emergency pharmacies. Mauerpark Sunday flea market is nearby.",
+            "de": "Sonntags und feiertags sind Geschäfte in Berlin meist geschlossen. Offen haben Spätis, Supermärkte an Hauptbahnhof, Ostbahnhof und Friedrichstraße, Bäckerei Kornfeld nebenan (ab 06:30, sonntags bis 13:00) sowie Notdienstapotheken. Der Mauerpark-Flohmarkt am Sonntag ist nahe.",
+            "fr": "La plupart des commerces ferment le dimanche à Berlin. Ouverts : les Spätis, les supermarchés de Hauptbahnhof, Ostbahnhof et Friedrichstraße, Bäckerei Kornfeld à côté (dès 06h30, dimanche jusqu'à 13h00) et la pharmacie de garde (Notdienstapotheke). Marché aux puces à Mauerpark."
+          },
+          "keywords": ["sunday", "sundays", "späti", "spati", "supermarket", "hauptbahnhof", "ostbahnhof", "friedrichstraße", "bakery", "kornfeld", "pharmacy", "notdienstapotheke", "mauerpark", "sonntag", "dimanche"]
+        },
+        {
+          "id": "transport-parking-and-luggage",
+          "page": 8,
+          "heading": {
+            "en": "Local transport, parking and luggage storage",
+            "de": "Nahverkehr, Parken und Gepäckaufbewahrung",
+            "fr": "Transports, stationnement et consigne à bagages"
+          },
+          "text": {
+            "en": "Tram M10 stops 2 minutes away (direct to Hauptbahnhof and Warschauer Straße). BER Airport is 35–45 minutes by FEX or S9 train (taxi ~55–70 EUR). No on-site parking; paid street parking (Parkzone 50) Mon–Sat 09:00–20:00. No luggage storage in the building—use Hauptbahnhof lockers or Bags & More on Kastanienallee.",
+            "de": "Tram M10 hält 2 Minuten entfernt (Hauptbahnhof und Warschauer Straße). Flughafen BER ca. 35–45 Min. mit FEX/S9 (Taxi ca. 55–70 EUR). Kein Parkplatz am Haus; Parkzone 50 Mo–Sa 09–20 Uhr. Keine Gepäckaufbewahrung im Haus – Schließfächer Hauptbahnhof oder Bags & More, Kastanienallee.",
+            "fr": "Tram M10 à 2 min (Hauptbahnhof et Warschauer Straße). Aéroport BER en 35–45 min par FEX/S9 (taxi ~55–70 EUR). Pas de parking privé (Parkzone 50 lun–sam 9h–20h). Pas de consigne dans l'immeuble : casiers à Hauptbahnhof ou Bags & More sur Kastanienallee."
+          },
+          "keywords": ["tram", "m10", "transport", "airport", "ber", "parking", "parkzone", "luggage", "bags & more", "kastanienallee", "nahverkehr", "parken", "gepäck", "stationnement", "bagages"]
+        }
+      ]
+    }
+  ]
+}

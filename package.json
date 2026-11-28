@@ -9,9 +9,12 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
     "build": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api build",
-    "typecheck": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api typecheck",
-    "lint": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api lint",
-    "test": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api test",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "typecheck": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api --filter @arbio-station/voice --filter @arbio-station/web typecheck",
+    "lint": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api --filter @arbio-station/voice --filter @arbio-station/web lint",
+    "test": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api --filter @arbio-station/voice --filter @arbio-station/web test",
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "dev:api": "pnpm --filter @arbio-station/api dev",
+    "dev:voice": "pnpm --filter @arbio-station/voice dev:server",
+    "dev:web": "pnpm --filter @arbio-station/web dev"
   }
 }

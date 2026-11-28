@@ -1,5 +1,6 @@
 # Secrets
 secrets/
+.secrets/
 .env
 .env.*
 !.env.example
@@ -13,4 +14,12 @@ dist/
 coverage/
 .pglite/
 *.log
+# Dependencies and build output
+.data/
+.arbio-station-context/
+playwright-report/
+test-results/
+.superpowers/
+# Generated staff case files
+docs/cases/
 .claude/worktrees/

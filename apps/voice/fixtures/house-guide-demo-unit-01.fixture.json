@@ -1,0 +1,154 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC DEMO FIXTURE — no real guest, property, credential or reservation data",
+  "documents": [
+    {
+      "id": "fixture-house-guide-demo-unit-01-v1",
+      "title": "SYNTHETIC house guide — Demo Unit 01",
+      "unitId": "demo-unit-01",
+      "version": "fixture-house-guide/2026-11-demo-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-27T00:00:00.000Z",
+      "reviewedAt": "2026-11-27T00:00:00.000Z",
+      "effectiveFrom": "2026-11-27",
+      "reviewDate": "2026-11-27",
+      "contentHash": "fixture-demo-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-scope",
+          "page": 1,
+          "heading": {
+            "en": "Synthetic fixture scope",
+            "de": "Umfang der synthetischen Testdaten",
+            "fr": "Portée des données synthétiques"
+          },
+          "text": {
+            "en": "This synthetic guide belongs only to demo-unit-01. It is not a real apartment guide and must not be used for another unit.",
+            "de": "Diese synthetische Anleitung gilt nur für demo-unit-01. Sie ist keine echte Wohnungsanleitung und darf nicht für eine andere Einheit verwendet werden.",
+            "fr": "Ce guide synthétique appartient uniquement à demo-unit-01. Ce n'est pas un vrai guide d'appartement et il ne doit pas être utilisé pour un autre logement."
+          },
+          "keywords": ["scope", "demo unit", "unit", "apartment guide", "anleitung", "guide", "synthetic"],
+          "disclosure": {
+            "classification": "general-guest-guidance",
+            "maySpeak": true,
+            "mayDisplay": true,
+            "staffPrivate": false
+          }
+        },
+        {
+          "id": "wifi-demo-credentials",
+          "page": 2,
+          "heading": {
+            "en": "Demo Wi-Fi information",
+            "de": "Demo-WLAN-Informationen",
+            "fr": "Informations Wi-Fi de démonstration"
+          },
+          "text": {
+            "en": "The synthetic demo network is ARBIO_STATION-DEMO-NO-REAL-ACCESS and the synthetic demo passphrase is demo-only-not-a-real-password. These mock values cannot connect to a real property network. Share them only when reservation-scoped disclosure is permitted.",
+            "de": "Das synthetische Demo-Netzwerk ist ARBIO_STATION-DEMO-NO-REAL-ACCESS und das synthetische Demo-Passwort ist demo-only-not-a-real-password. Diese Testwerte können nicht mit einem echten Objektnetzwerk verbunden werden. Sie dürfen nur geteilt werden, wenn die buchungsbezogene Freigabe erlaubt ist.",
+            "fr": "Le réseau synthétique de démonstration est ARBIO_STATION-DEMO-NO-REAL-ACCESS et le mot de passe synthétique est demo-only-not-a-real-password. Ces valeurs fictives ne peuvent pas se connecter à un vrai réseau. Elles ne peuvent être partagées que si la diffusion liée à la réservation est autorisée."
+          },
+          "keywords": ["wifi", "wi-fi", "internet", "wlan", "password", "passphrase", "passwort", "mot de passe", "network"],
+          "disclosure": {
+            "classification": "authenticated-reservation-information",
+            "maySpeak": false,
+            "mayDisplay": false,
+            "staffPrivate": false
+          }
+        },
+        {
+          "id": "waste-and-recycling",
+          "page": 3,
+          "heading": {
+            "en": "Waste and recycling",
+            "de": "Abfall und Recycling",
+            "fr": "Déchets et recyclage"
+          },
+          "text": {
+            "en": "The synthetic guide says the kitchen bin is under the sink and the recycling container is in the hallway cupboard. Do not leave waste in shared corridors.",
+            "de": "Die synthetische Anleitung sagt, dass der Küchenabfallbehälter unter der Spüle und der Recyclingbehälter im Flurschrank ist. Abfall darf nicht in gemeinsamen Fluren gelassen werden.",
+            "fr": "Le guide synthétique indique que la poubelle de cuisine est sous l'évier et que le bac de recyclage est dans le placard du couloir. Ne laissez pas de déchets dans les couloirs communs."
+          },
+          "keywords": ["bin", "bins", "waste", "trash", "recycling", "müll", "abfall", "poubelle", "recyclage", "kitchen"],
+          "disclosure": {
+            "classification": "general-guest-guidance",
+            "maySpeak": true,
+            "mayDisplay": true,
+            "staffPrivate": false
+          }
+        },
+        {
+          "id": "spare-blankets",
+          "page": 4,
+          "heading": {
+            "en": "Spare blankets",
+            "de": "Ersatzdecken",
+            "fr": "Couvertures supplémentaires"
+          },
+          "text": {
+            "en": "Spare blankets are on the top shelf of the bedroom wardrobe.",
+            "de": "Ersatzdecken liegen im obersten Fach des Schlafzimmerschranks.",
+            "fr": "Les couvertures supplémentaires se trouvent sur l'étagère du haut de l'armoire de la chambre."
+          },
+          "keywords": ["blanket", "blankets", "spare", "decke", "decken", "ersatzdecken", "couverture", "couvertures", "wardrobe", "schrank", "armoire", "bedroom"],
+          "disclosure": {
+            "classification": "general-guest-guidance",
+            "maySpeak": true,
+            "mayDisplay": true,
+            "staffPrivate": false
+          }
+        },
+        {
+          "id": "checkout-rule",
+          "page": 5,
+          "heading": {
+            "en": "Departure and checkout",
+            "de": "Abreise und Check-out",
+            "fr": "Départ et check-out"
+          },
+          "text": {
+            "en": "The standard checkout time in this synthetic guide is 11:00. A later departure is only a request unless a separate authorised confirmation explicitly approves it.",
+            "de": "Die normale Check-out-Zeit in dieser synthetischen Anleitung ist 11:00. Eine spätere Abreise ist nur eine Anfrage, es sei denn, eine separate autorisierte Bestätigung genehmigt dies ausdrücklich.",
+            "fr": "L'heure de départ standard dans ce guide synthétique est 11:00. Un départ plus tardif est seulement une demande, sauf si une confirmation autorisée distincte l'approuve explicitement."
+          },
+          "keywords": ["checkout", "check-out", "departure", "late checkout", "leave", "abreise", "check out", "départ", "partir"],
+          "disclosure": {
+            "classification": "general-guest-guidance",
+            "maySpeak": true,
+            "mayDisplay": true,
+            "staffPrivate": false
+          }
+        },
+        {
+          "id": "bedroom-heating-control",
+          "page": 6,
+          "heading": {
+            "en": "Bedroom heating control",
+            "de": "Heizungsregler im Schlafzimmer",
+            "fr": "Commande de chauffage de la chambre"
+          },
+          "text": {
+            "en": "The synthetic guide says the bedroom radiator has a numbered control on its side. A higher number normally allows more heat. Do not disassemble the valve or radiator; report loss of heat instead.",
+            "de": "Die synthetische Anleitung sagt, dass der Heizkörper im Schlafzimmer seitlich einen nummerierten Regler hat. Eine höhere Zahl lässt normalerweise mehr Wärme zu. Ventil oder Heizkörper dürfen nicht auseinandergebaut werden; ein Wärmeverlust soll stattdessen gemeldet werden.",
+            "fr": "Le guide synthétique indique que le radiateur de la chambre possède une commande numérotée sur le côté. Un chiffre plus élevé permet normalement plus de chaleur. Ne démontez ni la vanne ni le radiateur; signalez plutôt une perte de chaleur."
+          },
+          "keywords": ["heating", "heater", "radiator", "thermostat", "control", "bedroom", "cold", "warm", "heizung", "heizkörper", "thermostat", "schlafzimmer", "kalt", "chauffage", "radiateur", "chambre", "froid"],
+          "disclosure": {
+            "classification": "general-guest-guidance",
+            "maySpeak": true,
+            "mayDisplay": true,
+            "staffPrivate": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Issue · stage display</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Inter+Tight:wght@300;400&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--lime:#DDF299;--ink:#121212;--g20:#939393;--g60:#E2E2E2;--amber:#E0A030;--red:#E5484D}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,sans-serif;background:#DCDCD8;color:var(--ink);padding:32px 24px 80px}
+.intro{max-width:1180px;margin:0 auto 26px}
+.intro h1{font-family:"Inter Tight";font-weight:300;font-size:32px;letter-spacing:-.02em}
+.intro p{color:#444;margin-top:8px;font-size:14px;line-height:1.55;max-width:780px}
+.row{display:flex;gap:34px;justify-content:center;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:12px;align-items:center;cursor:pointer}
+.col.selected .phone{outline:3px solid #000;outline-offset:5px}
+.tag{font-size:14px;font-weight:500}
+.cap{font-size:12.5px;color:#555;width:340px;line-height:1.45;text-align:center}
+.phone{width:340px;height:720px;background:#fff;border-radius:34px;border:7px solid #111;overflow:hidden;padding:20px 22px;position:relative;box-shadow:0 20px 50px #0002}
+.back{font-size:13px;color:#888}
+.title{font-family:"Inter Tight";font-weight:300;font-size:30px;letter-spacing:-.03em;line-height:1.08;margin-top:18px}
+.meta{font-size:12.5px;color:#888;margin-top:6px}
+.who{font-size:13.5px;margin-top:2px}
+.ask{background:var(--lime);border-radius:18px;padding:14px 16px;margin-top:22px;font-size:14px;line-height:1.35}
+.ask .r{display:flex;gap:12px;align-items:center;margin-top:10px}
+.btn{font:500 10.5px "JetBrains Mono";letter-spacing:.06em;text-transform:uppercase;padding:10px 14px;border-radius:999px;background:#000;color:#fff}
+.lnk{font-size:12.5px;text-decoration:underline;text-decoration-color:#0004;text-underline-offset:3px}
+.sec{font-size:12.5px;color:#888;margin:24px 0 10px}
+.upd{font-size:13px;line-height:1.45;margin-bottom:10px}
+.upd i{font-style:normal;color:#888;margin-right:8px;font-size:12px}
+/* H: horizontal */
+.hs{margin-top:26px}
+.hs .track{display:flex;align-items:center}
+.hs .n{width:12px;height:12px;border-radius:50%;background:#000;flex:none}
+.hs .n.cur{background:var(--amber);box-shadow:0 0 0 5px #E0A03033}
+.hs .n.todo{background:#fff;border:1.5px solid #bbb}
+.hs .seg{flex:1;height:1.5px;background:#000}.hs .seg.todo{background:#ddd}
+.hs .lab{display:flex;justify-content:space-between;font-size:11px;color:#999;margin-top:8px}
+.hs .lab b{color:#000;font-weight:500}
+.hs .now{font-size:15px;margin-top:14px}.hs .now b{font-weight:500}
+/* V: vertical */
+.vs{margin-top:22px;position:relative;padding-left:22px}
+.vs::before{content:"";position:absolute;left:5px;top:6px;bottom:8px;width:1.5px;background:#ddd}
+.vs .s{position:relative;margin-bottom:13px;font-size:13.5px;color:#aaa}
+.vs .s::before{content:"";position:absolute;left:-22px;top:4px;width:11px;height:11px;border-radius:50%;background:#fff;border:1.5px solid #ccc}
+.vs .s.d{color:#000}.vs .s.d::before{background:#000;border-color:#000}
+.vs .s.c{color:#000;font-weight:500}.vs .s.c::before{background:var(--amber);border-color:var(--amber);box-shadow:0 0 0 4px #E0A03033}
+.vs .s small{display:block;font-weight:400;color:#888;font-size:12px;margin-top:2px}
+/* B: big words */
+.bw{margin-top:30px}
+.bw .k{font-size:12.5px;color:#888}
+.bw .big{font-family:"Inter Tight";font-weight:300;font-size:40px;letter-spacing:-.035em;line-height:1.02;margin-top:6px}
+.bw .bars{display:flex;gap:4px;margin-top:16px}
+.bw .bars div{flex:1;height:3px;background:#e5e5e5;border-radius:2px}
+.bw .bars .d{background:#000}.bw .bars .c{background:var(--amber)}
+.bw .step{font-size:12px;color:#888;margin-top:8px}
+.bw .next{font-size:14.5px;margin-top:16px;line-height:1.4}
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>How should the guest see where their issue is?</h1>
+  <p>Anna's heating issue, opened from Home or the Issues tab. All three use the minimal style you picked. The stages are <i>Reported, Understood, In progress, Scheduled, On the way, Fixed?, Resolved</i>, plus <i>Waiting on you</i> whenever we need an answer (that's the lime block). Each one shows who owns the issue in plain words and what happens next, with a time. <b>Click one.</b></p>
+</div>
+<div class="row">
+
+<div class="col" data-choice="h" onclick="toggleSelect(this)">
+  <div class="tag">H · Line of dots</div>
+  <div class="phone">
+    <div class="back">‹ Issues</div>
+    <div class="title">No heating or hot water</div>
+    <div class="meta">Reported Sat 07:12</div>
+    <div class="hs">
+      <div class="track"><span class="n"></span><span class="seg"></span><span class="n"></span><span class="seg"></span><span class="n cur"></span><span class="seg todo"></span><span class="n todo"></span><span class="seg todo"></span><span class="n todo"></span></div>
+      <div class="lab"><span>Reported</span><span><b>In progress</b></span><span>Fixed</span></div>
+      <div class="now"><b>Our maintenance team</b> is booking a technician.</div>
+    </div>
+    <div class="ask">Can a technician come in today at 16:00?<div class="r"><span class="btn">Allow</span><span class="lnk">I'll be home</span><span class="lnk">Not today</span></div></div>
+    <div class="sec">Updates</div>
+    <div class="upd"><i>09:40</i>Technician found for today 16:00.</div>
+    <div class="upd"><i>09:04</i>Electric heater is in the hallway cupboard.</div>
+    <div class="upd"><i>07:12</i>You reported it. Boiler shows F.28.</div>
+  </div>
+  <div class="cap">Compact. Shows where you are at a glance, with the full detail below. Closest to a delivery tracker.</div>
+</div>
+
+<div class="col" data-choice="v" onclick="toggleSelect(this)">
+  <div class="tag">V · Vertical list</div>
+  <div class="phone">
+    <div class="back">‹ Issues</div>
+    <div class="title">No heating or hot water</div>
+    <div class="who">Our maintenance team</div>
+    <div class="vs">
+      <div class="s d">Reported<small>Sat 07:12 · boiler shows F.28</small></div>
+      <div class="s d">Understood<small>09:04 · heater in hallway cupboard</small></div>
+      <div class="s c">Waiting on you<small>Technician can come today 16:00</small></div>
+      <div class="s">Technician visit</div>
+      <div class="s">Fixed? You confirm</div>
+      <div class="s">Resolved</div>
+    </div>
+    <div class="ask">Can a technician come in today at 16:00?<div class="r"><span class="btn">Allow</span><span class="lnk">I'll be home</span><span class="lnk">Not today</span></div></div>
+  </div>
+  <div class="cap">The stages and the updates are one list, so there's no separate feed. Easy to read, but taller.</div>
+</div>
+
+<div class="col" data-choice="b" onclick="toggleSelect(this)">
+  <div class="tag">B · Big words</div>
+  <div class="phone">
+    <div class="back">‹ Issues</div>
+    <div class="meta" style="margin-top:18px">No heating or hot water · reported 07:12</div>
+    <div class="bw">
+      <div class="k">Right now</div>
+      <div class="big">We need your answer.</div>
+      <div class="bars"><div class="d"></div><div class="d"></div><div class="c"></div><div></div><div></div><div></div></div>
+      <div class="step">Step 3 of 6 · our maintenance team</div>
+    </div>
+    <div class="ask">Can a technician come in today at 16:00?<div class="r"><span class="btn">Allow</span><span class="lnk">I'll be home</span><span class="lnk">Not today</span></div></div>
+    <div class="sec">Updates</div>
+    <div class="upd"><i>09:40</i>Technician found for today 16:00.</div>
+    <div class="upd"><i>09:04</i>Electric heater is in the hallway cupboard.</div>
+  </div>
+  <div class="cap">The current stage, written large. Matches the Home greeting. The steps are reduced to a thin bar.</div>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,48 @@
+import type { AreaMessages } from './i18n';
+
+export default {
+  en: {
+    'history.title': 'History',
+    'history.filter': 'Filter',
+    'history.filter.all': 'All',
+    'history.filter.issues': 'Issues',
+    'history.filter.requests': 'Requests',
+    'history.filter.codes': 'Codes',
+    'history.filter.notices': 'Notices',
+    'history.filter.conversations': 'Conversations',
+    'history.empty': 'Nothing here yet',
+  },
+  de: {
+    'history.title': 'Verlauf',
+    'history.filter': 'Filter',
+    'history.filter.all': 'Alle',
+    'history.filter.issues': 'Probleme',
+    'history.filter.requests': 'Anfragen',
+    'history.filter.codes': 'Codes',
+    'history.filter.notices': 'Hinweise',
+    'history.filter.conversations': 'Gespräche',
+    'history.empty': 'Noch nichts hier',
+  },
+  it: {
+    'history.title': 'Cronologia',
+    'history.filter': 'Filtro',
+    'history.filter.all': 'Tutto',
+    'history.filter.issues': 'Problemi',
+    'history.filter.requests': 'Richieste',
+    'history.filter.codes': 'Codici',
+    'history.filter.notices': 'Avvisi',
+    'history.filter.conversations': 'Conversazioni',
+    'history.empty': 'Ancora niente qui',
+  },
+  fr: {
+    'history.title': 'Historique',
+    'history.filter': 'Filtre',
+    'history.filter.all': 'Tout',
+    'history.filter.issues': 'Problèmes',
+    'history.filter.requests': 'Demandes',
+    'history.filter.codes': 'Codes',
+    'history.filter.notices': 'Avis',
+    'history.filter.conversations': 'Conversations',
+    'history.empty': 'Rien ici pour le moment',
+  },
+} satisfies AreaMessages;
