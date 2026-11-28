@@ -1,5 +1,8 @@
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/ark.css';
+import App from './App';
+import { initTheme } from './ui/Shell';
 
-// Temporary: replaced by the router in a later task.
-createRoot(document.getElementById('root')!).render(<h1 className="ark-t-display-40">Arbio</h1>);
+initTheme();
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
