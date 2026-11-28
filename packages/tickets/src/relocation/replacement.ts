@@ -35,6 +35,31 @@ const BED_PLACES: Readonly<Record<string, number>> = {
 export const sleepingPlaces = (unit: UnitRecord): number =>
   unit.profile.beds.reduce((sum, b) => sum + (BED_PLACES[b.type] ?? 1), 0);
 
+export const tierRank = (tier: ReplacementTier): number => TIER_ORDER.indexOf(tier);
+
+/**
+ * HOW_WE_WORK §10.3 tier of `unit` as a replacement for `origin`, or null when it is not a
+ * candidate at all (same unit, or same building but smaller: "equal or better" is required).
+ */
+export const replacementTierOf = (
+  data: ArbioDataSource,
+  originUnitId: string,
+  unitId: string,
+): ReplacementTier | null => {
+  if (originUnitId === unitId) return null;
+  const origin = data.resolveUnit(originUnitId);
+  const target = data.resolveUnit(unitId);
+  if (!origin || !target || origin.cityName !== target.cityName) return null;
+  const sameBuilding = target.building.resourceId === origin.building.resourceId;
+  const sameType = target.unit.profile.unitType === origin.unit.profile.unitType;
+  const equalOrBetter = target.unit.bedrooms >= origin.unit.bedrooms;
+  if (sameBuilding) {
+    if (!equalOrBetter) return null;
+    return sameType ? 'same_building_same_type' : 'same_building_equal_or_better';
+  }
+  return target.property.resourceId === origin.property.resourceId ? 'same_property' : 'same_city';
+};
+
 /**
  * HOW_WE_WORK §10.3: same building and same type, same building and equal or better, nearby
  * (we read: same property) and the same category, anywhere in the city. It must fit the same
