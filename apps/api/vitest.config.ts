@@ -11,5 +11,7 @@ export default defineConfig({
     environment: 'node',
     env: { TZ: 'UTC', NODE_ENV: 'test' },
     testTimeout: 20_000,
+    hookTimeout: 120_000,
+    maxWorkers: 2,
   },
 });

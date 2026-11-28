@@ -39,7 +39,8 @@ describe('SessionStore', () => {
     const file = join(dir, 'core', 'sessions', `${record.id}.json`);
     const body = readFileSync(file, 'utf8');
     for (const token of Object.values(tokens)) expect(body).not.toContain(token);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows does not expose POSIX permission bits; token secrecy is checked above on every OS.
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     // Reload validates and still authenticates via digest.
     const reloaded = new SessionStore({ persistence: new JsonFilePersistence(dir, { debounceMs: 1 }), unitId: UNIT });
     expect(reloaded.authenticate(record.id, tokens.human)).toBe('human');

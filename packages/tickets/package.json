@@ -23,7 +23,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "engines": {
-    "node": "24.x"
+    "node": ">=22.7"
   },
   "dependencies": {
     "zod": "4.6.7"

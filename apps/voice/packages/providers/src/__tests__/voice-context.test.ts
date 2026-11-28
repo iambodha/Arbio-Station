@@ -40,6 +40,10 @@ import { pcmToBase64 } from '../audio.js';
 
 const DUMMY_GOOGLE_KEY = 'AIzaSyDummyContextTestKey0123456789';
 
+// Node 22 has Event but no global CloseEvent. Keep the simulated SDK close portable.
+const closeEvent = (init: CloseEventInit): CloseEvent =>
+  Object.assign(new Event('close'), { code: 1000, reason: '', wasClean: false, ...init });
+
 function makeConfig(overrides: Partial<ProviderConfig> = {}): ProviderConfig {
   return {
     googleApiKey: DUMMY_GOOGLE_KEY,
@@ -967,7 +971,7 @@ describe('Voice context lookup contract, ProviderConfig wiring & Live lifecycle'
         },
       })
     );
-    wire2.onclose?.(new CloseEvent('close', { code: 1006, reason: 'network drop' }));
+    wire2.onclose?.(closeEvent({ code: 1006, reason: 'network drop' }));
     conn2.provideContext?.('stale-ws-close', okResult);
     expect(toolResponses).toHaveLength(1);
     await conn2.close();
@@ -1347,7 +1351,7 @@ describe('Voice context lookup contract, ProviderConfig wiring & Live lifecycle'
       },
     });
 
-    unexpectedWire.onclose?.(new CloseEvent('close', { code: 1006, reason: '' }));
+    unexpectedWire.onclose?.(closeEvent({ code: 1006, reason: '' }));
     expect(unexpected.healths.some((u) => u.state === 'failed')).toBe(true);
     expect(unexpected.errors.map((e) => e.code)).toContain('VOICE_DISCONNECTED');
     await conn1.close();
@@ -1362,7 +1366,7 @@ describe('Voice context lookup contract, ProviderConfig wiring & Live lifecycle'
           sendRealtimeInput: () => undefined,
           sendClientContent: () => undefined,
           close: () => {
-            deliberateWire.onclose?.(new CloseEvent('close', { code: 1000, reason: 'client close' }));
+            deliberateWire.onclose?.(closeEvent({ code: 1000, reason: 'client close' }));
           },
         };
       },

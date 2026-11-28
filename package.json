@@ -4,14 +4,14 @@
   "type": "module",
   "packageManager": "pnpm@10.30.3",
   "engines": {
-    "node": "24.x"
+    "node": ">=22.7"
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
-    "build": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api-client --filter @arbio-station/api build",
-    "typecheck": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api-client --filter @arbio-station/api --filter @arbio-station/voice --filter @arbio-station/web typecheck",
-    "lint": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api-client --filter @arbio-station/api --filter @arbio-station/voice --filter @arbio-station/web lint",
-    "test": "pnpm -r --filter @arbio-station/tickets --filter @arbio-station/api-client --filter @arbio-station/api --filter @arbio-station/voice --filter @arbio-station/web test",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "dev:api": "pnpm --filter @arbio-station/api dev",
     "dev:voice": "pnpm --filter @arbio-station/voice dev:server",
@@ -19,6 +19,10 @@
     "e2e": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/e2e.ts",
     "e2e:local": "pnpm --dir apps/api exec tsx ../../scripts/e2e-local.ts",
     "start": "pnpm --filter @arbio-station/api start",
-    "demo:login": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/demo-login.ts"
+    "demo:login": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/demo-login.ts",
+    "verify": "pnpm verify:scripts && pnpm build && pnpm typecheck && pnpm lint && pnpm test",
+    "verify:scripts": "node --check scripts/dev.mjs && node --experimental-transform-types --check scripts/check-env.ts && node --experimental-transform-types --check scripts/e2e-local.ts",
+    "dev": "node scripts/dev.mjs",
+    "check:env": "node --experimental-transform-types scripts/check-env.ts"
   }
 }

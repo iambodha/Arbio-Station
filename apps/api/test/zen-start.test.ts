@@ -6,7 +6,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 describe('Aikido Zen protects the production process', () => {
   it('the entry point imports Zen first (spec Phase 4)', () => {
     const firstCode = read('../src/index.ts')
-      .split('\n')
+      .split(/\r?\n/)
       .find((l) => l.trim() !== '' && !l.trim().startsWith('//'));
     expect(firstCode).toBe("import '@aikidosec/firewall';");
   });
