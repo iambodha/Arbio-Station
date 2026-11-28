@@ -57,11 +57,29 @@ export const clientCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('end') }).strict(),
   z.object({ type: z.literal('playback'), itemId: z.string(), delivery: z.enum(['rendered', 'partial', 'interrupted']) }).strict(),
   z.object({ type: z.literal('signal'), target: z.enum(['guest', 'human']), data: z.unknown() }).strict(),
+  /** The guest answers "Shall I send this to the Arbio team?" by tapping (docs/product/CONTRACTS.md §3b). */
+  z.object({ type: z.literal('ticket_proposal_answer'), proposalId: z.string().min(1).max(120), confirm: z.boolean() }).strict(),
   audioFrameSchema
 ]);
 export type ClientCommand = z.infer<typeof clientCommandSchema>;
+/**
+ * A ticket the agent wants to send, waiting for the guest's yes (FROZEN, CONTRACTS.md §3b).
+ * awaiting_confirmation → (yes) sending → sent (ticketId set) | failed (still retrying in the
+ * outbox: `retrying: true`) ; (no) declined. Text is guest-safe (code guard applied).
+ */
+export interface TicketProposal {
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  status: 'awaiting_confirmation' | 'sending' | 'sent' | 'failed' | 'declined';
+  ticketId: string | null;
+  retrying: boolean;
+  updatedAt: string;
+}
 export type ServerEvent =
   | { type: 'snapshot'; session: SessionSnapshot }
+  | { type: 'ticket_proposal'; proposal: TicketProposal }
   | { type: 'guidance'; guidance: Guidance }
   | { type: 'case_draft'; draft: CaseDraftSnapshot }
   | { type: 'ticket_status'; tickets: GuestTicketStatusView[] }

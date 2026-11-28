@@ -79,6 +79,19 @@ Conventions:
 | POST | `/voice/api/sessions/:sessionId/mode` | operator token of that session | `{ mode: 'ai' \| 'direct' \| 'translated' }` | | Take over (`direct`/`translated`) and hand back (`ai`). |
 | WS | `/voice/api/sessions/:sessionId/socket` | token in the first `authenticate` frame | | | Unchanged protocol (`packages/voice-protocol`). |
 
+## 3b. Confirm before a ticket (voice server ↔ guest app, WebSocket)
+
+Defined in `packages/voice-protocol` (`TicketProposal`, `ServerEvent` `ticket_proposal`, `ClientCommand` `ticket_proposal_answer`).
+
+**Server to guest.** `{ type: 'ticket_proposal', proposal }` is sent on every status change:
+- `awaiting_confirmation`: the guest app shows the card with **Send** / **Not now**, and the agent asks out loud.
+- `sending`, then `sent` (with `ticketId`, the API id) or `failed` (`retrying: true` while the outbox keeps trying).
+- `declined`.
+
+**Guest to server.** `{ type: 'ticket_proposal_answer', proposalId, confirm }` when the guest taps.
+- A spoken "yes" or "no" is handled by the agent (`answer_ticket_proposal` tool) and produces the same status events.
+- Only the guest role may answer. No ticket is created without `confirm: true`, whether tapped or spoken.
+
 ## 4. Intake (voice server → API, HMAC)
 
 | Method | Path | Body | Response | Notes |
