@@ -34,7 +34,7 @@ export interface Health {
 }
 
 export interface StaffActorView {
-  readonly type: 'staff';
+  readonly source: 'staff';
   readonly staffId: string;
   readonly team: TeamId;
   readonly roles?: readonly string[];
@@ -197,6 +197,12 @@ export interface GuestIntentInput {
   readonly details?: Record<string, unknown>;
 }
 
+export interface GuestIntentResult {
+  readonly accepted: true;
+  readonly duplicate: boolean;
+  readonly ticketId: string | null;
+}
+
 export type GuestClient = ReturnType<typeof createGuestClient>;
 
 /** Guest app (and the voice server acting for a verified guest). Reservation comes from the token. */
@@ -208,7 +214,7 @@ export const createGuestClient = (opts: HttpOptions & { readonly token: string }
   return {
     status: async () => (await http<GuestStatus>({ method: 'GET', path: '/guest/status' })).data,
     intent: async (body: GuestIntentInput) =>
-      (await http<IntakeResult>({ method: 'POST', path: '/guest/intents', body })).data,
+      (await http<GuestIntentResult>({ method: 'POST', path: '/guest/intents', body })).data,
     /**
      * The one response that carries a code. Show it to the guest on screen only: never put it
      * into an LLM prompt, a transcript, a log or storage.
