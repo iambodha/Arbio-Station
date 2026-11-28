@@ -102,14 +102,14 @@ const questions: Record<string, GuestQuestion> = {
 };
 
 const requests: StayRequest[] = [
-  { id: 'req-arjun-extend', reservationId: RSV.arjun, kind: 'extend', title: 'Stay until Mon 7 Dec', status: 'requested', price: null,
-    detail: 'We are checking if Hofgarten Classic 3 is free until 7 Dec. We will answer by 14:00 today. Invoice to Fennwick & Doyle.',
-    payload: { to: '2026-12-07', invoiceTo: 'Fennwick & Doyle' }, updatedAt: '2026-11-28T08:10:00+01:00' },
+  { id: 'req-arjun-extend', reservationId: RSV.arjun, kind: 'extend', title: 'Stay until Mon 7 Dec', status: 'unavailable', price: null,
+    detail: 'Hofgarten Classic 3 is booked from 2 Dec. Hofgarten Top 12 (desk + fibre) is free until 7 Dec. Invoice to Fennwick & Doyle.',
+    payload: { to: '2026-12-07', invoiceTo: 'Fennwick & Doyle', alternative: 'Hofgarten Top 12' }, updatedAt: '2026-11-28T11:40:00+01:00' },
   { id: 'req-laura-item', reservationId: RSV.laura, kind: 'item', title: 'Travel cot and high chair', status: 'requested', price: null,
     detail: 'We are checking availability for 2 Dec. We will answer by tomorrow 12:00.', payload: { items: ['travel cot', 'high chair'] }, updatedAt: '2026-11-28T11:00:00+01:00' },
   // price invented for the mock, hence proposed
   { id: 'req-laura-parking', reservationId: RSV.laura, kind: 'parking', title: 'Parking for a rental car', status: 'awaiting_payment', price: { amount: 18, currency: 'EUR', proposed: true },
-    detail: 'A space is available from 2 Dec. Please pay by 1 Dec, 18:00 to keep it.', payload: {}, updatedAt: '2026-11-28T11:05:00+01:00' },
+    detail: 'A space is available from 2 Dec. Please pay by 1 Dec, 18:00 to keep it.', payload: { holdUntil: '2026-12-01T18:00:00+01:00' }, updatedAt: '2026-11-28T11:05:00+01:00' },
 ];
 
 const BUILDING_FRONT_UNITS = [STUDIO11, 'unt-6afae923ccc8'];

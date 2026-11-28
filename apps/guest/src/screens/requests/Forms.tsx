@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import type { StayRequest, StayRequestKind } from '../../clients/types';
 import type { GuestStayView } from '../../domain/types';
-import { t } from '../../i18n/i18n';
+import { formatDate, t } from '../../i18n/i18n';
 import { Button } from '../../ui/Button';
 import { DemoTag } from '../../ui/DemoTag';
 import { TextLink } from '../../ui/TextLink';
-import { ALTERNATIVE, effectiveStatus, parkingInstructionsVisible, petAllowed } from './catalog';
+import { parkingInstructionsVisible } from './catalog';
 
 export type Actions = {
   busy: boolean;
@@ -18,11 +18,17 @@ const note = 'ark-t-display-14 text-[var(--ark-text-subtle)]';
 const dayAfter = (d: string) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10);
 const CHANNELS: [RegExp, string][] = [[/airbnb/i, 'https://www.airbnb.com/trips'], [/booking/i, 'https://secure.booking.com/mybooking.html']];
 
-function Pay({ r, a }: { r: StayRequest; a: Actions }) {
+const WHEN: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' };
+
+function Pay({ r, a, tz }: { r: StayRequest; a: Actions; tz: string }) {
+  const until = typeof r.payload.holdUntil === 'string' ? r.payload.holdUntil : null;
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <Button size="md" disabled={a.busy} onClick={() => a.respond(r.id, 'pay')}>{t('requests.pay')}</Button>
-      <DemoTag /><span className={note}>{t('requests.demo.pay')}</span>
+    <div className="flex flex-col gap-3">
+      {until && <p className="ark-t-display-14">{t('requests.parking.until', { time: formatDate(until, WHEN, tz) })}</p>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Button size="md" disabled={a.busy} onClick={() => a.respond(r.id, 'pay')}>{t('requests.pay')}</Button>
+        <DemoTag /><span className={note}>{t('requests.demo.pay')}</span>
+      </div>
     </div>
   );
 }
@@ -33,7 +39,8 @@ export function RowBody({ kind, stay, r, a }: { kind: StayRequestKind; stay: Gue
   const [to, setTo] = useState('');
   const [items, setItems] = useState<Record<string, number>>({ cot: 0, highchair: 0, towels: 0, bedding: 0 });
   const [inv, setInv] = useState({ company: '', address: '', vat: '' });
-  const status = r && effectiveStatus(r);
+  const status = r?.status;
+  const alternative = typeof r?.payload.alternative === 'string' ? r.payload.alternative : '';
 
   if (kind === 'change_booking') {
     const href = CHANNELS.find(([re]) => re.test(stay.channel))?.[1];
@@ -41,21 +48,24 @@ export function RowBody({ kind, stay, r, a }: { kind: StayRequestKind; stay: Gue
     return <div className="flex flex-col gap-3"><p className={note}>{t('requests.change.note')}</p>{href ? <p><TextLink href={href}>{label}</TextLink> <DemoTag /></p> : <p>{label}</p>}</div>;
   }
 
-  if (r && status !== 'declined' && !(status === 'unavailable' && kind !== 'extend')) {
+  if (r && status !== 'declined' && !(status === 'unavailable' && !alternative)) {
     // Already asked: show the answer and the next step.
     if (kind === 'parking' && parkingInstructionsVisible(r)) return <p className="ark-t-display-14">{t('requests.parking.instructions')}</p>;
-    if (status === 'awaiting_payment' || (status === 'available' && kind !== 'extend' && kind !== 'pet')) return <Pay r={r} a={a} />;
+    if (status === 'confirmed') return <p className={note}>{alternative
+      ? t('requests.extend.moved', { name: alternative, date: formatDate(stay.departure, { day: 'numeric', month: 'short' }, stay.timeZone) })
+      : t('requests.done')}</p>;
+    if (status === 'awaiting_payment' || (status === 'available' && kind !== 'extend' && kind !== 'pet')) return <Pay r={r} a={a} tz={stay.timeZone} />;
     if (status === 'available') return <div><Button disabled={a.busy} onClick={() => a.respond(r.id, 'accept')}>{t('requests.confirm')}</Button></div>;
     if (status === 'unavailable') return (
       <div className="flex flex-col gap-3">
-        <p className="ark-t-display-14">{t('requests.extend.alt', { name: ALTERNATIVE })}</p>
+        <p className="ark-t-display-14">{t('requests.extend.alt', { name: alternative })}</p>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <Button disabled={a.busy} onClick={() => a.respond(r.id, 'accept')}>{t('requests.extend.take', { name: ALTERNATIVE })}</Button>
-          <TextLink onClick={() => a.respond(r.id, 'decline')}>{t('requests.extend.no')}</TextLink>
+          <Button disabled={a.busy} onClick={() => a.respond(r.id, 'accept')}>{t('requests.extend.take', { name: alternative })}</Button>
+          <TextLink disabled={a.busy} onClick={() => a.respond(r.id, 'decline')}>{t('requests.extend.no')}</TextLink>
         </div>
       </div>
     );
-    return status === 'requested' ? <p className={note}>{r.detail}</p> : null;
+    return <p className={note}>{r.detail}</p>;
   }
 
   const sendBtn = (payload: Record<string, unknown>, label = t('requests.send'), disabled = false) =>
@@ -115,7 +125,7 @@ export function RowBody({ kind, stay, r, a }: { kind: StayRequestKind; stay: Gue
       return (
         <div className="flex flex-col gap-4">
           <p className="ark-t-display-14"><span className={note}>{t('requests.pet.rulelabel')}: </span>{stay.houseRules.pets ?? t('requests.pet.rule')}</p>
-          {status === 'declined' ? <p className="ark-t-display-14">{t('requests.pet.declined')}</p> : sendBtn({ allowed: petAllowed(stay) })}
+          {status === 'declined' ? <p className="ark-t-display-14">{t('requests.pet.declined')}</p> : sendBtn({})}
         </div>
       );
     case 'luggage':

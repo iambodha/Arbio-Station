@@ -9,7 +9,7 @@ import { ErrorState } from '../ui/ErrorState';
 import { Loading } from '../ui/Loading';
 import { StatusDot, type DotTone } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
-import { REQUEST_CATALOG, effectiveStatus, outcomeFor } from './requests/catalog';
+import { REQUEST_CATALOG } from './requests/catalog';
 import { RowBody, type Actions } from './requests/Forms';
 
 const TONE: Record<StayRequest['status'], DotTone> = {
@@ -38,7 +38,7 @@ export default function Requests() {
   };
   const actions: Actions = {
     busy,
-    send: (kind, payload) => run(() => clients.requests.create(reservationId, kind, { ...payload, outcome: outcomeFor(kind, stay, payload) })),
+    send: (kind, payload) => run(() => clients.requests.create(reservationId, kind, payload)),
     respond: (id, r) => run(() => clients.requests.respond(id, r)),
   };
 
@@ -56,9 +56,9 @@ export default function Requests() {
       <ul>
         {REQUEST_CATALOG.filter(c => c.showWhen(stay)).map(({ kind, price }) => {
           const r = latest(kind);
-          const status = r && effectiveStatus(r);
+          const status = r?.status;
           const shownPrice = (r?.price ?? price)?.amount;
-          const isOpen = open === kind || (kind === 'parking' && status === 'confirmed');
+          const isOpen = open === kind || status === 'confirmed';
           const id = `req-${kind}`;
           return (
             <li key={kind}>
@@ -71,7 +71,7 @@ export default function Requests() {
                   </h2>
                   {shownPrice !== undefined && (
                     <span className="ark-t-mono-14 shrink-0">{money(shownPrice)}
-                      {status !== 'confirmed' && <span className="ml-2 text-[var(--ark-text-subtle)]">{t('requests.proposed')}</span>}
+                      {(r?.price?.proposed ?? true) && <span className="ml-2 text-[var(--ark-text-subtle)]">{t('requests.proposed')}</span>}
                     </span>
                   )}
                 </div>
@@ -79,10 +79,10 @@ export default function Requests() {
                   <span className="flex items-center gap-2">
                     {status && <><StatusDot tone={TONE[status]} /><span>{t(`requests.status.${status}`)}</span></>}
                   </span>
-                  {kind !== 'change_booking' && !isOpen && !(status === 'confirmed') && (
+                  {kind !== 'change_booking' && !isOpen && (
                     <TextLink onClick={() => setOpen(kind)}>{t('requests.open')}</TextLink>
                   )}
-                  {isOpen && !(kind === 'parking' && status === 'confirmed') && <TextLink onClick={() => setOpen(null)}>{t('requests.hide')}</TextLink>}
+                  {isOpen && status !== 'confirmed' && <TextLink onClick={() => setOpen(null)}>{t('requests.hide')}</TextLink>}
                 </div>
                 {isOpen && <div id={id} className="mt-4"><RowBody kind={kind} stay={stay} r={r} a={actions} /></div>}
               </div>
