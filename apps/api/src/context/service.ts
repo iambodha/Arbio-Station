@@ -25,7 +25,14 @@ import {
   units,
 } from '../db/evidence-schema.js';
 import { ticketTree } from '../db/schema.js';
-import { type Audience, audienceOf, textArray, visibilityFilter } from './audience.js';
+import {
+  type Audience,
+  audienceOf,
+  sourceAccessFilter,
+  sourceExpired,
+  textArray,
+  visibilityFilter,
+} from './audience.js';
 import { EvidenceServiceError } from './errors.js';
 import { matchedTerms, tsQueryText } from './text-query.js';
 
@@ -51,8 +58,9 @@ import { matchedTerms, tsQueryText } from './text-query.js';
  *   verified:   +0.1 for evidence of a verified outcome (resolutions).
  *   pinned:     +1.0 for evidence explicitly linked to the case (evidence_links).
  *   authority:  source authority (D-010), e.g. 0.5 for automated check-in templates.
- *   freshness:  ×0.5 for stale_suspected sources (D-012, flagged in the reason); superseded
- *               ones are excluded.
+ *   freshness:  ×0.5 for stale_suspected sources and sources past their effective_until (D-012,
+ *               flagged in the reason); superseded or not-yet-effective ones are excluded by
+ *               `sourceAccessFilter`, the source predicate shared with history search.
  */
 
 export interface Anchors {
@@ -371,7 +379,9 @@ export const createContextService = (deps: ContextServiceDeps) => {
     const relational = tsq
       ? sql`((${best}) + 0.1 * ((${sum}) - (${best}))) * (case when (${text}) > 0 then 1.0 else 0.6 end)`
       : sql`((${best}) + 0.1 * ((${sum}) - (${best})))`;
-    const at = (query.at ?? now()).toISOString();
+    const atDate = query.at ?? now();
+    const at = atDate.toISOString();
+    const expired = sourceExpired(atDate);
     // Timeless records (unit facts, FAQs) get no recency credit; recent and upcoming events do.
     const recency = sql`(case when ${evidence.sourceTimestamp} is null then 0 else 0.25 * exp(-abs(extract(epoch from (${at}::timestamptz - ${evidence.sourceTimestamp}))) / 86400.0 / 30.0) end)`;
     const pinnedIds = [...pinned.keys()];
@@ -382,7 +392,7 @@ export const createContextService = (deps: ContextServiceDeps) => {
     const anchored = allAnchors.length > 0;
     // With anchors, text matches unrelated to the stay count half (a shower drain in another city).
     const textWeight = anchored ? sql`(case when (${sum}) > 0 then 0.8 else 0.4 end)` : sql`0.8`;
-    const score = sql<number>`((${relational}) + ${textWeight} * (${text}) + (${recency}) + (case when ${evidence.verifiedOutcome} then 0.1 else 0 end) + (case when ${isPinned} then 1.0 else 0 end)) * ${evidence.authority} * (case ${evidence.freshnessState} when 'stale_suspected' then 0.5 else 1.0 end)`;
+    const score = sql<number>`((${relational}) + ${textWeight} * (${text}) + (${recency}) + (case when ${evidence.verifiedOutcome} then 0.1 else 0 end) + (case when ${isPinned} then 1.0 else 0 end)) * ${evidence.authority} * (case when ${evidence.freshnessState} = 'stale_suspected' or ${expired} then 0.5 else 1.0 end)`;
 
     const sourceTypes = uniq([
       ...(query.sourceTypes ?? []),
@@ -433,12 +443,19 @@ export const createContextService = (deps: ContextServiceDeps) => {
         hitContact: tierHit('contact'),
         hitCity: tierHit('city'),
         pinned: isPinned,
+        expired,
       })
       .from(evidence)
+      .innerJoin(
+        sources,
+        and(eq(sources.tenantId, evidence.tenantId), eq(sources.id, evidence.sourceId)),
+      )
       .where(
         and(
+          // The evidence row's own copy AND its source row (the shared history filter).
           visibilityFilter(audience, evidence),
           sql`${evidence.freshnessState} <> 'superseded'`,
+          sourceAccessFilter(audience, atDate),
           sql`(${sql.join(matches, sql` or `)})`,
           ...typeFilter,
         ),
@@ -465,7 +482,10 @@ export const createContextService = (deps: ContextServiceDeps) => {
         textScore: Number(r.textScore),
         matchedTerms: q ? matchedTerms(q, `${r.title}\n${r.excerpt}`) : [],
         pinned: r.pinned,
-        freshnessState: r.freshnessState as RetrievalSignals['freshnessState'],
+        freshnessState:
+          r.expired && r.freshnessState === 'current'
+            ? 'stale_suspected'
+            : (r.freshnessState as RetrievalSignals['freshnessState']),
       };
       return {
         evidence: toEvidence(r),

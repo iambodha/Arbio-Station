@@ -6,7 +6,7 @@ import {
 } from '@arbio-station/contracts';
 import { and, eq, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { reservations, units } from '../db/evidence-schema.js';
+import { reservations, sources, units } from '../db/evidence-schema.js';
 import { EvidenceServiceError } from './errors.js';
 
 /**
@@ -45,7 +45,17 @@ export const textArray = (ids: readonly string[]): SQL =>
         sql`, `,
       )}]::text[]`;
 
-export const audienceOf = async (db: Db, ctx: RequestContext): Promise<Audience> => {
+/**
+ * `base` is the scope that admits a non-guest principal: `evidence:read` for the context engine,
+ * `history:read` for the history engine. Either way the audience (visibilities, restricted only
+ * with `evidence:read_restricted`, agent → ai_eligible only) is the same, so history search can
+ * never return more than retrieval would for the same principal.
+ */
+export const audienceOf = async (
+  db: Db,
+  ctx: RequestContext,
+  base: Extract<Scope, 'evidence:read' | 'history:read'> = 'evidence:read',
+): Promise<Audience> => {
   if (ctx.actor.kind === 'guest') {
     const reservationId = ctx.actor.reservationId;
     const [row] = await db
@@ -83,7 +93,7 @@ export const audienceOf = async (db: Db, ctx: RequestContext): Promise<Audience>
       },
     };
   }
-  requireScopes(ctx, ['evidence:read']);
+  requireScopes(ctx, [base]);
   return {
     tenantId: ctx.tenantId,
     visibilities: hasScopes(ctx, ['evidence:read_restricted'])
@@ -131,3 +141,25 @@ export const visibilityFilter = (
   }
   return sql.join(parts, sql` and `);
 };
+
+/**
+ * THE source predicate shared by context retrieval and history search (D-011, D-012): the
+ * `sources` row (joined by every reader) is visible to the audience (visibility, ai_eligible,
+ * guest scope), not superseded and already in effect at `at`. A source past its
+ * `effective_until` is still returned but ranked and flagged as possibly outdated
+ * (`sourceExpired`).
+ */
+export const sourceAccessFilter = (audience: Audience, at: Date): SQL =>
+  sql.join(
+    [
+      visibilityFilter(audience, sources),
+      sql`${sources.freshnessState} <> 'superseded'`,
+      sql`${sources.supersededBy} is null`,
+      sql`(${sources.effectiveFrom} is null or ${sources.effectiveFrom} <= ${at.toISOString()}::timestamptz)`,
+    ],
+    sql` and `,
+  );
+
+/** The joined source is no longer in effect at `at`. */
+export const sourceExpired = (at: Date): SQL<boolean> =>
+  sql<boolean>`(${sources.effectiveUntil} is not null and ${sources.effectiveUntil} <= ${at.toISOString()}::timestamptz)`;

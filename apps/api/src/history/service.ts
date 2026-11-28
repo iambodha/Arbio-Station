@@ -17,10 +17,12 @@ import { and, asc, desc, eq, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { chainOf } from '../context/hierarchy.js';
 import {
+  audienceOf,
   type CaseAnchorResolver,
   EvidenceServiceError,
   legacyTicketTreeAnchors,
   requireScopes,
+  sourceAccessFilter,
   tsQueryText,
 } from '../context/index.js';
 import { contentHash, evidenceIdOf, sourceIdOf } from '../data/import/ids.js';
@@ -83,6 +85,8 @@ export interface ConversationSearch {
   readonly guestId?: string;
   readonly cursor?: string | null;
   readonly limit?: number;
+  /** Reference time for source effective dates. Default: the service clock. */
+  readonly at?: Date;
 }
 
 export interface RecordResolutionInput {
@@ -121,6 +125,16 @@ const pageWindow = (o: { cursor?: string | null; limit?: number }) => ({
 const staffOnly = (ctx: RequestContext, scope: Parameters<typeof requireScopes>[1]) => {
   if (ctx.actor.kind === 'guest') throw new EvidenceServiceError('forbidden', 'staff only');
   requireScopes(ctx, scope);
+};
+
+/**
+ * History reads: `history:read` admits the caller; what it may see is the same evidence audience
+ * the context engine uses (restricted only with `evidence:read_restricted`, the agent only
+ * ai_eligible sources), applied to the joined `sources` row by the shared `sourceAccessFilter`.
+ */
+const historyAudience = async (db: Db, ctx: RequestContext) => {
+  staffOnly(ctx, ['history:read']);
+  return audienceOf(db, ctx, 'history:read');
 };
 
 const lineage = (recordId: string, content: unknown): SourceLineage => ({
@@ -263,7 +277,7 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
       ctx: RequestContext,
       query: ResolutionSearch,
     ): Promise<Page<HistoricalResolutionHit>> => {
-      staffOnly(ctx, ['history:read']);
+      const audience = await historyAudience(db, ctx);
       const { offset, limit } = pageWindow(query);
       let text = query.q ?? '';
       let unitId = query.unitId ?? null;
@@ -299,7 +313,8 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
       const sameDevice = query.deviceId
         ? sql<boolean>`(${h.deviceId} = ${query.deviceId})`
         : sql<boolean>`false`;
-      const at = (query.at ?? now()).toISOString();
+      const atDate = query.at ?? now();
+      const at = atDate.toISOString();
       const score = sql<number>`(greatest(
           (case when ${sameUnit} or ${sameDevice} then 0.3 else 0 end),
           (case when ${sameBuilding} then 0.15 else 0 end),
@@ -313,7 +328,10 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
       if (unitId || buildingId || propertyId || query.deviceId) {
         matches.push(sql`(${sameUnit} or ${sameBuilding} or ${sameProperty} or ${sameDevice})`);
       }
-      const where: SQL[] = [sql`${h.tenantId} = ${ctx.tenantId}`];
+      const where: SQL[] = [
+        sql`${h.tenantId} = ${ctx.tenantId}`,
+        sourceAccessFilter(audience, atDate),
+      ];
       if (query.category) where.push(sql`${h.category} = ${query.category}`);
       if (matches.length > 0) where.push(sql`(${sql.join(matches, sql` or `)})`);
       else if (!query.category) return { data: [], nextCursor: null };
@@ -327,6 +345,7 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
           sameProperty,
         })
         .from(h)
+        .innerJoin(sources, and(eq(sources.tenantId, h.tenantId), eq(sources.id, h.sourceId)))
         .where(and(...where))
         .orderBy(desc(score), asc(h.id))
         .limit(limit + 1)
@@ -361,12 +380,15 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
       ctx: RequestContext,
       query: ConversationSearch,
     ): Promise<Page<HistoricalConversationHit>> => {
-      staffOnly(ctx, ['history:read']);
+      const audience = await historyAudience(db, ctx);
       const { offset, limit } = pageWindow(query);
       const c = conversations;
       const t = conversationTurns;
       const tsq = tsQuery(tsQueryText(query.q ?? ''));
-      const filters: SQL[] = [sql`${c.tenantId} = ${ctx.tenantId}`];
+      const filters: SQL[] = [
+        sql`${c.tenantId} = ${ctx.tenantId}`,
+        sourceAccessFilter(audience, query.at ?? now()),
+      ];
       if (query.reservationId) filters.push(sql`${c.reservationId} = ${query.reservationId}`);
       if (query.guestId) filters.push(sql`${c.guestId} = ${query.guestId}`);
       if (query.unitId) filters.push(sql`${c.unitId} = ${query.unitId}`);

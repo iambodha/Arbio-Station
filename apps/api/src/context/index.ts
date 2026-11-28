@@ -1,7 +1,14 @@
 /**
  * Public interface of the context engine (W1). Route wiring (routes.ts) follows the Express port.
  */
-export { type Audience, audienceOf, requireScopes, visibilityFilter } from './audience.js';
+export {
+  type Audience,
+  audienceOf,
+  requireScopes,
+  sourceAccessFilter,
+  sourceExpired,
+  visibilityFilter,
+} from './audience.js';
 export { EvidenceServiceError } from './errors.js';
 export {
   type Anchors,
