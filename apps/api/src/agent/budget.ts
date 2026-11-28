@@ -37,8 +37,15 @@ export interface BudgetTracker {
   /** Throws if another tool/context lookup is not allowed. */
   beforeToolCall(): void;
   recordToolCall(): void;
-  /** Throws on wall-clock or cost exhaustion. */
+  /**
+   * The run is over budget: past its wall-clock deadline, or spend above the cost limit. Checked
+   * after every awaited call, success included: an over-budget result is never accepted.
+   */
+  exceeded(): BudgetDimension | null;
+  /** Throws BudgetExhaustedError when `exceeded()`. */
   check(): void;
+  /** Wall-clock time left (ms; ≤ 0 once the deadline passed). Provider timeouts are clamped to it. */
+  remainingMs(): number;
   readonly exhausted: BudgetDimension | null;
   usage(): BudgetUsage;
   usageForRun(): AgentRun['usage'];
@@ -65,12 +72,20 @@ export const createBudgetTracker = (
   };
   const tracker: BudgetTracker = {
     limits,
-    check() {
-      if (now() - started > limits.wallClockMs) stop('wall_clock');
-      if (maxCost !== null && costMicros !== null && costMicros >= maxCost) stop('cost');
+    exceeded() {
+      if (now() - started > limits.wallClockMs) return 'wall_clock';
+      if (maxCost !== null && costMicros !== null && costMicros > maxCost) return 'cost';
+      return null;
     },
+    check() {
+      const d = tracker.exceeded();
+      if (d) stop(d);
+    },
+    remainingMs: () => limits.wallClockMs - (now() - started),
     beforeModelCall() {
       tracker.check();
+      // No room left for another priced call once spend reached the limit.
+      if (maxCost !== null && costMicros !== null && costMicros >= maxCost) stop('cost');
       if (modelCalls >= limits.maxModelCalls) stop('model_calls');
     },
     recordModelCall(a) {

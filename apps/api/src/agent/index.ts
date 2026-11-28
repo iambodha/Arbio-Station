@@ -2,6 +2,7 @@
  * Public interface of the intelligence layer (`agent` module, W2). Other modules import from
  * here only. See docs/architecture/ownership.md.
  */
+export { RunCancelledError } from './abort.js';
 export {
   type AssembleHooks,
   type AssembleRequest,
@@ -58,6 +59,7 @@ export {
 export {
   type CentralPlanner,
   createCentralPlanner,
+  type GuardContext,
   type PlanResult,
   type PlanTrigger,
 } from './planner.js';

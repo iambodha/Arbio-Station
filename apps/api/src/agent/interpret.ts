@@ -1,5 +1,6 @@
 import type { ProblemFingerprint } from '@arbio-station/contracts';
 import { type LlmAttempt, type LlmGateway, LlmGatewayError } from '../llm/index.js';
+import { abortCause, throwIfAborted } from './abort.js';
 import { BudgetExhaustedError, type BudgetTracker } from './budget.js';
 import {
   type InterpretedProblem,
@@ -149,7 +150,10 @@ export const createTurnInterpreter = (deps: { readonly gateway: LlmGateway }): T
     if (!deps.gateway.status.available) {
       return degraded(`llm_unavailable: ${deps.gateway.status.reason ?? 'unconfigured'}`, []);
     }
+    const attempts: LlmAttempt[] = [];
+    const budget = opts.budget;
     try {
+      throwIfAborted(opts.signal);
       const result = await deps.gateway.generate({
         task: 'interpret_turn',
         schema: TurnInterpretationOutputSchema,
@@ -160,9 +164,16 @@ export const createTurnInterpreter = (deps: { readonly gateway: LlmGateway }): T
           language: turn.language,
         }),
         ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(budget ? { remainingMs: () => budget.remainingMs() } : {}),
         beforeAttempt: () => opts.budget?.beforeModelCall(),
-        afterAttempt: (a) => opts.budget?.recordModelCall(a),
+        afterAttempt: (a) => {
+          attempts.push(a);
+          opts.budget?.recordModelCall(a);
+        },
       });
+      // Not accepted after the deadline or over the cost limit (A-026).
+      throwIfAborted(opts.signal);
+      opts.budget?.check();
       const merged = mergeSafetyFloor(result.value, rules);
       return finish(merged.out, snapshot, turn, {
         interpreterId: `llm:${result.provider}/${result.model}`,
@@ -174,9 +185,12 @@ export const createTurnInterpreter = (deps: { readonly gateway: LlmGateway }): T
         model: { provider: result.provider, model: result.model, version: result.modelVersion },
       });
     } catch (e) {
-      if (e instanceof BudgetExhaustedError)
-        return degraded(`budget_exhausted: ${e.dimension}`, []);
-      if (e instanceof LlmGatewayError) {
+      const cause = abortCause(e, opts.signal);
+      if (cause instanceof BudgetExhaustedError) {
+        return degraded(`budget_exhausted: ${cause.dimension}`, attempts);
+      }
+      if (cause) throw cause;
+      if (e instanceof LlmGatewayError && e.code !== 'aborted') {
         return degraded(`provider_outage: ${e.lastErrorCode ?? e.code}`, e.attempts);
       }
       throw e;

@@ -41,6 +41,8 @@ export interface GenerateCall<T> {
   readonly schemaName: string;
   readonly messages: readonly LlmMessage[];
   readonly signal?: AbortSignal;
+  /** Time left in the caller's deadline (ms); each attempt's timeout is clamped to it (A-026). */
+  readonly remainingMs?: () => number;
   /** Called before every provider attempt; throw to stop (e.g. the run budget, A-026). */
   readonly beforeAttempt?: (info: { provider: LlmProviderId; model: string }) => void;
   /** Called after every attempt (success or failure) for usage accounting. */
@@ -57,7 +59,8 @@ export interface GatewayResult<T> extends StructuredResult<T> {
 export class LlmGatewayError extends Error {
   override readonly name = 'LlmGatewayError';
   constructor(
-    readonly code: 'unconfigured' | 'exhausted' | 'aborted',
+    /** `deadline`: an attempt ran into the caller's deadline (`remainingMs`); no retry. */
+    readonly code: 'unconfigured' | 'exhausted' | 'aborted' | 'deadline',
     message: string,
     readonly attempts: readonly LlmAttempt[],
     readonly lastErrorCode: LlmErrorCode | null,
@@ -127,12 +130,18 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
             throw new LlmGatewayError('aborted', 'aborted by caller', attempts, lastCode);
           }
           call.beforeAttempt?.({ provider: entry.provider.id, model });
+          const remaining = call.remainingMs?.();
+          const timeoutMs =
+            remaining === undefined
+              ? p.timeoutMs
+              : Math.max(1, Math.min(p.timeoutMs, Math.floor(remaining)));
+          const clamped = timeoutMs < p.timeoutMs;
           const started = Date.now();
           try {
             const result = await entry.provider.generateStructured(call.schema, call.messages, {
               model,
               schemaName: call.schemaName,
-              timeoutMs: p.timeoutMs,
+              timeoutMs,
               temperature: p.temperature,
               maxOutputTokens: p.maxOutputTokens,
               ...(call.signal ? { signal: call.signal } : {}),
@@ -177,6 +186,14 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
             call.afterAttempt?.(failed);
             if (e.code === 'aborted') {
               throw new LlmGatewayError('aborted', 'aborted by caller', attempts, lastCode);
+            }
+            if (e.code === 'timeout' && clamped) {
+              throw new LlmGatewayError(
+                'deadline',
+                "the caller's deadline expired during the call",
+                attempts,
+                lastCode,
+              );
             }
             if (!RETRYABLE.has(e.code)) break;
             if (attempt < p.retries) await sleep(backoff * 2 ** attempt);

@@ -1,5 +1,4 @@
 import {
-  type ActionId,
   type ActorRef,
   type AgentRun,
   type AgentRunPurpose,
@@ -21,6 +20,7 @@ import {
 } from '@arbio-station/contracts';
 import { type LlmGateway, LlmGatewayError } from '../llm/index.js';
 import { redactString } from '../logging/redact.js';
+import { abortCause, RunCancelledError, throwIfCancelled } from './abort.js';
 import type { ContextAssembler } from './assembler.js';
 import {
   BudgetExhaustedError,
@@ -36,6 +36,8 @@ import {
   clip,
   type ExecEnv,
   type FrameDraft,
+  proposeIntents,
+  recordDropped,
   toEvidenceItems,
 } from './exec.js';
 import { type IdGen, randomIds } from './ids.js';
@@ -112,6 +114,9 @@ export interface RunServiceDeps {
 }
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+
+const isTerminalFrame = (f: AgentStreamEvent) =>
+  f.type === 'run.completed' || f.type === 'run.failed';
 
 /**
  * Agent runs (O-002): one run = one planner (or copilot) invocation with a full, contract-typed
@@ -217,6 +222,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
       query: req.trigger.turn?.text ?? req.trigger.instruction ?? null,
     });
     await store.setEvidence(run.id, toEvidenceItems(snapshot));
+    throwIfCancelled(env.signal);
     let interpretation: InterpretResult | null = null;
     let trigger = req.trigger;
     if (trigger.turn && !trigger.interpretation) {
@@ -230,6 +236,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
         },
         { budget: env.budget, signal: env.signal },
       );
+      throwIfCancelled(env.signal);
       for (const a of interpretation.attempts) {
         await attemptStep(env, a, 'interpret turn', interpretation.promptTemplateId);
       }
@@ -260,6 +267,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
       trigger = { ...trigger, interpretation };
     }
     const result = await deps.planner.plan(snapshot, trigger, env.budget, { signal: env.signal });
+    throwIfCancelled(env.signal);
     for (const a of result.attempts) await attemptStep(env, a, 'plan', result.promptTemplateId);
     env.patch({
       plannerId: result.plannerId,
@@ -289,48 +297,9 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
         },
       );
     }
-    for (const d of result.report.dropped) {
-      await env.step('tool_proposed', clip(`Dropped ${d.toolId}: ${d.reason}`, 1000), {
-        refs: { toolId: catalogueTool(d.toolId) },
-        detail: { dropped: true, reason: d.reason },
-      });
-    }
-    const proposedActionIds: ActionId[] = [];
-    for (const intent of result.plan.proposedActions) {
-      env.budget.check();
-      let actionId: ActionId | null = null;
-      if (deps.actions && snapshot.case) {
-        const r = await deps.actions.propose(env.ctx, {
-          caseId: snapshot.case.id,
-          problemId: snapshot.subject.problemId,
-          runId: run.id,
-          intent,
-        });
-        actionId = r.actionId;
-        proposedActionIds.push(actionId);
-        await env.frame({
-          type: 'action.proposed',
-          data: {
-            actionId,
-            caseId: snapshot.case.id,
-            toolId: intent.toolId,
-            inputPreview: clip(redactString(JSON.stringify(intent.input)), 1000),
-          },
-        });
-      }
-      await env.step(
-        'tool_proposed',
-        clip(`Proposed ${intent.toolId}: ${intent.rationale}`, 1000),
-        {
-          refs: {
-            toolId: intent.toolId,
-            evidenceIds: intent.evidenceIds,
-            actionIds: actionId ? [actionId] : [],
-          },
-          detail: { expectedOutcome: intent.expectedOutcome, recorded: actionId !== null },
-        },
-      );
-    }
+    await recordDropped(env, result.report.dropped);
+    await proposeIntents(env, deps.actions, snapshot, result.plan.proposedActions, 'Proposed');
+    throwIfCancelled(env.signal);
     if (result.plan.evidenceNeeded.length > 0) {
       await env.step(
         'clarification',
@@ -349,7 +318,6 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
         },
       );
     }
-    run.outcome.proposedActionIds = proposedActionIds;
     return { snapshot, interpretation, plan: result, copilot: null };
   };
 
@@ -412,6 +380,12 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
       await publish(ctx, runEvent(ctx, run, 'started'));
       const controller = new AbortController();
       controllers.set(runId, controller);
+      // The wall-clock budget is a hard deadline: it aborts whatever the run is waiting on.
+      const deadline = setTimeout(
+        () => controller.abort(new BudgetExhaustedError('wall_clock')),
+        budgetLimits.wallClockMs,
+      );
+      deadline.unref?.();
       let stepSeq = 0;
       const current: AgentRun = structuredClone(run);
       const env: ExecEnv = {
@@ -442,6 +416,9 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
           await appendFrame(runId, { type: 'run.step', data: { runId, step } });
         },
         frame: (f) => appendFrame(runId, f),
+        onProposed(actionId) {
+          current.outcome.proposedActionIds.push(actionId);
+        },
         patch(p) {
           Object.assign(current, p);
           if (current.degradedReason) current.degradedReason = redactString(current.degradedReason);
@@ -455,6 +432,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
         override: { plan: AgentRun['outcome']['plan']; summary: string } | null = null,
       ): Promise<RunResult> => {
         controllers.delete(runId);
+        clearTimeout(deadline);
         const final = AgentRunSchema.parse({
           ...current,
           status,
@@ -464,10 +442,8 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
           outcome: {
             summary: override?.summary ?? (status === 'completed' ? summaryOf(result) : null),
             plan: override?.plan ?? result.plan?.plan ?? null,
-            proposedActionIds: [
-              ...current.outcome.proposedActionIds,
-              ...(result.copilot?.proposedActionIds ?? []),
-            ],
+            // Everything the tools/policy port recorded, including before a cancel or stop.
+            proposedActionIds: current.outcome.proposedActionIds,
             error,
           },
         });
@@ -489,6 +465,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
                 previous: req.copilot.previous,
                 conversationId: req.copilot.conversationId,
                 actions: deps.actions ?? null,
+                planner: deps.planner,
               }).then((r) => {
                 if (r.degraded) {
                   env.patch({
@@ -508,18 +485,24 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
                 return { snapshot: r.snapshot, interpretation: null, plan: null, copilot: r };
               })
             : await executePlan(env, req, current);
+          // A run cancelled at any point before here ends `cancelled`, never `completed`.
+          throwIfCancelled(controller.signal);
           return await finish('completed', result, null);
         } catch (e) {
-          if (controller.signal.aborted || (e instanceof LlmGatewayError && e.code === 'aborted')) {
+          const cause = abortCause(e, controller.signal);
+          if (
+            cause instanceof RunCancelledError ||
+            (!cause && e instanceof LlmGatewayError && e.code === 'aborted')
+          ) {
             return finish('cancelled', empty, { code: 'cancelled', message: 'run cancelled' });
           }
-          if (e instanceof BudgetExhaustedError) {
-            await env.step('budget', `Budget exhausted (${e.dimension}); run stopped`, {
-              detail: { dimension: e.dimension },
+          if (cause instanceof BudgetExhaustedError) {
+            await env.step('budget', `Budget exhausted (${cause.dimension}); run stopped`, {
+              detail: { dimension: cause.dimension },
             });
             return finish('completed', empty, null, {
-              plan: budgetHandoffPlan(e.dimension),
-              summary: `Needs human (budget_exhausted): ${e.dimension} budget reached.`,
+              plan: budgetHandoffPlan(cause.dimension),
+              summary: `Needs human (budget_exhausted): ${cause.dimension} budget reached.`,
             });
           }
           const message = clip(redactString(e instanceof Error ? e.message : String(e)), 1000);
@@ -564,7 +547,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
             for (const f of backlog.slice(start)) {
               seen.add(f.id);
               yield f;
-              if (f.type === 'run.completed' || f.type === 'run.failed') return;
+              if (isTerminalFrame(f)) return;
             }
             for (const f of backlog) seen.add(f.id);
             while (true) {
@@ -574,7 +557,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
                 seen.add(f.id);
                 if (cursor && f.id <= cursor) continue;
                 yield f;
-                if (f.type === 'run.completed' || f.type === 'run.failed') return;
+                if (isTerminalFrame(f)) return;
               }
               await new Promise<void>((r) => {
                 wake = r;
@@ -595,14 +578,11 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
       if (!run) throw new AgentError('NOT_FOUND', 'run not found');
       if (TERMINAL.has(run.status))
         throw new AgentError('CONFLICT', `run is already ${run.status}`);
-      controllers.get(runId)?.abort();
+      controllers.get(runId)?.abort(new RunCancelledError());
       return run;
     },
   };
 };
-
-const catalogueTool = (toolId: string): string | null =>
-  /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(toolId) ? toolId : null;
 
 const budgetHandoffPlan = (dimension: string): AgentRun['outcome']['plan'] => ({
   problemUpdate: null,

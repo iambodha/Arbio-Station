@@ -10,18 +10,25 @@ import {
   type ToolCallIntent,
 } from '@arbio-station/contracts';
 import { z } from 'zod';
-import { LlmGatewayError } from '../llm/index.js';
-import { redactString } from '../logging/redact.js';
+import { type LlmAttempt, LlmGatewayError } from '../llm/index.js';
+import { abortCause, throwIfAborted, throwIfCancelled } from './abort.js';
 import type { ContextAssembler } from './assembler.js';
 import { BudgetExhaustedError } from './budget.js';
-import { assembleForRun, attemptStep, type ExecEnv, toEvidenceItems } from './exec.js';
+import {
+  assembleForRun,
+  attemptStep,
+  type ExecEnv,
+  proposeIntents,
+  recordDropped,
+  toEvidenceItems,
+} from './exec.js';
 import {
   ClaimSchema,
   type GuardReport,
-  guardPlan,
   PlannerIntentSchema,
   type PlannerOutput,
 } from './plan-guard.js';
+import type { CentralPlanner } from './planner.js';
 import type { ActionProposalPort, SnapshotSubject } from './ports.js';
 import { buildCopilotMessages, PROMPT_TEMPLATES } from './prompts.js';
 import type { RunStore } from './run-store.js';
@@ -109,6 +116,8 @@ export interface CopilotRequest {
   readonly previous: readonly { readonly speaker: string; readonly text: string }[];
   readonly conversationId: ConversationId;
   readonly actions: ActionProposalPort | null;
+  /** The central planner: copilot proposals go through ITS guard (validator included). */
+  readonly planner: Pick<CentralPlanner, 'guard'>;
 }
 
 export const runCopilot = async (
@@ -124,6 +133,7 @@ export const runCopilot = async (
     query: req.question,
   });
   await store.setEvidence(env.runId, toEvidenceItems(snapshot));
+  throwIfCancelled(env.signal);
 
   let output: CopilotOutput;
   let degraded = false;
@@ -135,42 +145,54 @@ export const runCopilot = async (
     degradedReason = `llm_unavailable: ${env.gateway.status.reason ?? 'unconfigured'}`;
     output = rulesCopilotAnswer(snapshot, degradedReason);
   } else {
+    const attempts: LlmAttempt[] = [];
+    let stoppedBy: BudgetExhaustedError['dimension'] | null = null;
     try {
+      throwIfAborted(env.signal);
       const result = await env.gateway.generate({
         task: 'copilot_answer',
         schema: CopilotOutputSchema,
         schemaName: 'CopilotAnswer',
         messages: buildCopilotMessages(snapshot, req.question, req.previous),
         signal: env.signal,
+        remainingMs: () => env.budget.remainingMs(),
         beforeAttempt: () => env.budget.beforeModelCall(),
-        afterAttempt: (a) => env.budget.recordModelCall(a),
+        afterAttempt: (a) => {
+          attempts.push(a);
+          env.budget.recordModelCall(a);
+        },
       });
-      for (const a of result.attempts) {
-        await attemptStep(env, a, 'copilot', PROMPT_TEMPLATES.copilot);
-      }
+      // Not accepted after the deadline or over the cost limit (A-026).
+      throwIfAborted(env.signal);
+      env.budget.check();
       output = result.value;
       model = { provider: result.provider, model: result.model, version: result.modelVersion };
       promptTemplateId = result.promptTemplateId;
     } catch (e) {
-      if (e instanceof BudgetExhaustedError) {
-        degraded = false;
+      const cause = abortCause(e, env.signal);
+      if (cause instanceof BudgetExhaustedError) {
+        stoppedBy = cause.dimension;
         output = {
-          answer: `I stopped: this copilot run reached its ${e.dimension.replace('_', ' ')} budget.`,
+          answer: `I stopped: this copilot run reached its ${cause.dimension.replace('_', ' ')} budget.`,
           claims: [],
           proposedActions: [],
           evidenceNeeded: [],
         };
-        await env.step('budget', `Budget exhausted (${e.dimension})`, {
-          detail: { dimension: e.dimension },
-        });
+      } else if (cause) {
+        throw cause;
       } else if (e instanceof LlmGatewayError && e.code !== 'aborted') {
-        for (const a of e.attempts) await attemptStep(env, a, 'copilot', PROMPT_TEMPLATES.copilot);
         degraded = true;
         degradedReason = `provider_outage: ${e.lastErrorCode ?? e.code}`;
         output = rulesCopilotAnswer(snapshot, degradedReason);
       } else {
         throw e;
       }
+    }
+    for (const a of attempts) await attemptStep(env, a, 'copilot', PROMPT_TEMPLATES.copilot);
+    if (stoppedBy) {
+      await env.step('budget', `Budget exhausted (${stoppedBy})`, {
+        detail: { dimension: stoppedBy },
+      });
     }
   }
   if (degraded) {
@@ -191,7 +213,7 @@ export const runCopilot = async (
     guestReply: null,
     claims: output.claims,
   };
-  const { plan, report } = guardPlan(asPlan, snapshot);
+  const { plan, report } = req.planner.guard(snapshot, asPlan);
   const evidenceById = new Map(snapshot.evidence.map((e) => [e.evidenceId as string, e]));
   const citations = [
     ...new Map(
@@ -207,46 +229,15 @@ export const runCopilot = async (
   ];
   const answer = sanitizeText(output.answer).text;
 
-  const proposedActionIds: ActionId[] = [];
-  for (const intent of plan.proposedActions) {
-    let actionId: ActionId | null = null;
-    if (req.actions && snapshot.case) {
-      actionId = (
-        await req.actions.propose(env.ctx, {
-          caseId: snapshot.case.id,
-          problemId: snapshot.subject.problemId,
-          runId: env.runId,
-          intent,
-        })
-      ).actionId;
-      proposedActionIds.push(actionId);
-      await env.frame({
-        type: 'action.proposed',
-        data: {
-          actionId,
-          caseId: snapshot.case.id,
-          toolId: intent.toolId,
-          inputPreview: redactString(JSON.stringify(intent.input)).slice(0, 1000),
-        },
-      });
-    }
-    await env.step(
-      'tool_proposed',
-      `Copilot proposed ${intent.toolId}: ${intent.rationale}`.slice(0, 1000),
-      {
-        refs: {
-          toolId: intent.toolId,
-          evidenceIds: intent.evidenceIds,
-          actionIds: actionId ? [actionId] : [],
-        },
-      },
-    );
-  }
-  for (const d of report.dropped) {
-    await env.step('tool_proposed', `Dropped ${d.toolId}: ${d.reason}`.slice(0, 1000), {
-      detail: { dropped: true, reason: d.reason },
-    });
-  }
+  const proposedActionIds = await proposeIntents(
+    env,
+    req.actions,
+    snapshot,
+    plan.proposedActions,
+    'Copilot proposed',
+  );
+  await recordDropped(env, report.dropped);
+  throwIfCancelled(env.signal);
 
   const turnId = env.ids('trn');
   const at = env.now();

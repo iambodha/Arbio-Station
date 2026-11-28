@@ -9,12 +9,14 @@ import {
   type RequestContext,
   type ReservationId,
 } from '@arbio-station/contracts';
+import { raceAbort, throwIfAborted } from './abort.js';
 import type {
   CaseReadPort,
   CaseRecord,
   ContextPort,
   EvidenceQuery,
   HistoryPort,
+  PortCallOptions,
   SnapshotSubject,
   StayRecord,
   StructuredFact,
@@ -54,6 +56,11 @@ export interface AssembleHooks {
   /** Called before each port lookup; throw to stop (run budget, A-026). */
   readonly beforeLookup?: (op: string) => void;
   readonly onLookup?: (trace: LookupTrace) => void;
+  /**
+   * The run's signal (cancel / wall-clock deadline). Passed to every port and raced against
+   * every lookup: a hung port cannot keep a cancelled or expired run alive.
+   */
+  readonly signal?: AbortSignal;
 }
 
 export interface AssemblerDeps {
@@ -128,10 +135,12 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
 
   return {
     async assembleContext(ctx, req, hooks = {}) {
+      const portOpts: PortCallOptions = hooks.signal ? { signal: hooks.signal } : {};
       const timed = async <T>(op: string, count: (t: T) => number, f: () => Promise<T>) => {
+        throwIfAborted(hooks.signal);
         hooks.beforeLookup?.(op);
         const started = Date.now();
-        const out = await f();
+        const out = await raceAbort(f(), hooks.signal);
         hooks.onLookup?.({ op, count: count(out), latencyMs: Date.now() - started });
         return out;
       };
@@ -162,14 +171,14 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
         record = await timed(
           'cases.loadCase',
           (r) => (r ? 1 : 0),
-          () => deps.cases.loadCase(ctx, { caseId }),
+          () => deps.cases.loadCase(ctx, { caseId }, portOpts),
         );
       } else if ('problemId' in subject && subject.problemId) {
         const problemId: ProblemId = subject.problemId;
         record = await timed(
           'cases.loadCase',
           (r) => (r ? 1 : 0),
-          () => deps.cases.loadCase(ctx, { problemId }),
+          () => deps.cases.loadCase(ctx, { problemId }, portOpts),
         );
       }
       if (record && record.case.tenantId !== ctx.tenantId) record = null;
@@ -184,7 +193,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
       const stay: StayRecord = await timed(
         'context.stay',
         (s) => (s.reservation ? 1 : 0) + (s.unit ? 1 : 0),
-        () => deps.context.stay(ctx, { reservationId, unitId }),
+        () => deps.context.stay(ctx, { reservationId, unitId }, portOpts),
       );
       const problems = record?.problems ?? [];
       const primary = problems.find((p) => p.id === problemId) ?? problems[0] ?? null;
@@ -214,7 +223,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
       const ranked = await timed(
         'context.rankEvidence',
         (r) => r.length,
-        () => deps.context.rankEvidence(ctx, query),
+        () => deps.context.rankEvidence(ctx, query, portOpts),
       );
       const evidence: SnapshotEvidence[] = [];
       for (const item of [...ranked].sort((a, b) => a.rank - b.rank)) {
@@ -239,7 +248,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
         const resolutions = await timed(
           'history.searchResolutions',
           (r) => r.length,
-          () => deps.history.searchResolutions(ctx, historyQuery),
+          () => deps.history.searchResolutions(ctx, historyQuery, portOpts),
         );
         for (const h of resolutions.slice(0, limits.resolutions)) {
           const bad = injected(
@@ -269,7 +278,11 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
           'history.searchConversations',
           (r) => r.length,
           () =>
-            deps.history.searchConversations(ctx, { ...historyQuery, limit: limits.conversations }),
+            deps.history.searchConversations(
+              ctx,
+              { ...historyQuery, limit: limits.conversations },
+              portOpts,
+            ),
         );
         for (const h of conversations.slice(0, limits.conversations)) {
           const bad = injected(h.excerpt, h.summary, h.relevanceReason);
@@ -295,7 +308,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
         ? await timed(
             'context.facts',
             (r) => r.length,
-            async () => (await deps.context.facts?.(ctx, query)) ?? [],
+            async () => (await deps.context.facts?.(ctx, query, portOpts)) ?? [],
           )
         : [];
       const reservation = stay.reservation;

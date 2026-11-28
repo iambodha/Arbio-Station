@@ -1,9 +1,11 @@
 import type { AgentRun, Plan } from '@arbio-station/contracts';
 import { type LlmAttempt, type LlmGateway, LlmGatewayError } from '../llm/index.js';
+import { abortCause, throwIfAborted } from './abort.js';
 import { type BudgetDimension, BudgetExhaustedError, type BudgetTracker } from './budget.js';
 import { rulesContextOf } from './interpret.js';
 import { type InterpretationLike, interpretTurnRules } from './interpretation.js';
 import {
+  type GuardedPlan,
   type GuardReport,
   guardPlan,
   type PlannerOutput,
@@ -52,6 +54,19 @@ export interface CentralPlanner {
     budget: BudgetTracker,
     opts?: { readonly signal?: AbortSignal },
   ): Promise<PlanResult>;
+  /**
+   * THE proposal-validation path: `guardPlan` with this planner's configured ToolInputValidator
+   * and confidence policy. `plan()` uses it for LLM and rules output; the case copilot uses it
+   * for its proposals, so every proposal source is validated identically (A-001, SEC-010).
+   */
+  guard(snapshot: ContextSnapshot, raw: PlannerOutput, context?: GuardContext): GuardedPlan;
+}
+
+export interface GuardContext {
+  /** The trigger being planned on (its turn is citable; an injected turn blocks side effects). */
+  readonly trigger?: PlanTrigger | null;
+  /** The turn interpretation found a safety risk. */
+  readonly safetyRisk?: boolean;
 }
 
 export interface PlannerDeps {
@@ -78,8 +93,21 @@ const budgetPlan = (dimension: BudgetDimension): PlannerOutput => ({
  * output; on any provider failure or unusable output, rules@1 runs and the result is visibly
  * `degraded`. Every output (LLM or rules) passes `guardPlan`. It proposes only.
  */
-export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => ({
-  async plan(snapshot, trigger, budget, opts = {}) {
+export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => {
+  const guardWith: CentralPlanner['guard'] = (snapshot, raw, context = {}) => {
+    const turn = context.trigger?.turn ?? null;
+    return guardPlan(raw, snapshot, {
+      ...(deps.validator ? { validator: deps.validator } : {}),
+      ...(deps.confidenceThreshold !== undefined
+        ? { confidenceThreshold: deps.confidenceThreshold }
+        : {}),
+      safetyRisk: context.safetyRisk ?? false,
+      extraCitable: turn?.turnId ? [turn.turnId] : [],
+      triggerFlagged: turn ? looksLikeInjection(turn.text) : false,
+    });
+  };
+
+  const plan: CentralPlanner['plan'] = async (snapshot, trigger, budget, opts = {}) => {
     const interpretation =
       trigger.interpretation ??
       (trigger.turn
@@ -89,14 +117,9 @@ export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => ({
           )
         : null);
     const guard = (raw: PlannerOutput) =>
-      guardPlan(raw, snapshot, {
-        ...(deps.validator ? { validator: deps.validator } : {}),
-        ...(deps.confidenceThreshold !== undefined
-          ? { confidenceThreshold: deps.confidenceThreshold }
-          : {}),
+      guardWith(snapshot, raw, {
+        trigger,
         safetyRisk: interpretation?.problems.some((p) => p.safetyRisk) ?? false,
-        extraCitable: trigger.turn?.turnId ? [trigger.turn.turnId] : [],
-        triggerFlagged: trigger.turn ? looksLikeInjection(trigger.turn.text) : false,
       });
     const rules = (reason: string, attempts: readonly LlmAttempt[]): PlanResult => {
       const { plan, report } = guard(
@@ -136,14 +159,18 @@ export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => ({
     };
 
     try {
+      throwIfAborted(opts.signal);
       budget.check();
     } catch (e) {
-      if (e instanceof BudgetExhaustedError) return exhausted(e.dimension, []);
-      throw e;
+      const cause = abortCause(e, opts.signal);
+      if (cause instanceof BudgetExhaustedError) return exhausted(cause.dimension, []);
+      throw cause ?? e;
     }
     if (!deps.gateway.status.available) {
       return rules(`llm_unavailable: ${deps.gateway.status.reason ?? 'unconfigured'}`, []);
     }
+    /** Every attempt, as it happens: kept for the trace even when the budget stops the call. */
+    const attempts: LlmAttempt[] = [];
     try {
       const result = await deps.gateway.generate({
         task: 'plan',
@@ -155,9 +182,17 @@ export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => ({
           triggerKind: trigger.kind,
         }),
         ...(opts.signal ? { signal: opts.signal } : {}),
+        remainingMs: () => budget.remainingMs(),
         beforeAttempt: () => budget.beforeModelCall(),
-        afterAttempt: (a) => budget.recordModelCall(a),
+        afterAttempt: (a) => {
+          attempts.push(a);
+          budget.recordModelCall(a);
+        },
       });
+      // A result that arrived after the deadline or pushed spend over the limit is not
+      // accepted, however good it looks (A-026).
+      throwIfAborted(opts.signal);
+      budget.check();
       const { plan, report } = guard(result.value);
       return {
         plan,
@@ -171,9 +206,13 @@ export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => ({
         budgetExhausted: null,
       };
     } catch (e) {
-      if (e instanceof BudgetExhaustedError) return exhausted(e.dimension, []);
+      const cause = abortCause(e, opts.signal);
+      if (cause instanceof BudgetExhaustedError) return exhausted(cause.dimension, attempts);
+      if (cause) throw cause;
       if (e instanceof LlmGatewayError) {
         if (e.code === 'aborted') throw e;
+        const over = budget.exceeded();
+        if (over) return exhausted(over, e.attempts);
         const reason =
           e.lastErrorCode === 'invalid_output'
             ? 'invalid_model_output: the model output did not match the Plan schema'
@@ -182,7 +221,9 @@ export const createCentralPlanner = (deps: PlannerDeps): CentralPlanner => ({
       }
       throw e;
     }
-  },
-});
+  };
+
+  return { plan, guard: guardWith };
+};
 
 export { PROMPT_TEMPLATES };

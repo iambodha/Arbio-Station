@@ -31,6 +31,15 @@ import type {
  * source, before anything reaches model context.
  */
 
+/**
+ * Per-call options for read ports. `signal` fires when the run is cancelled or its wall-clock
+ * budget runs out: implementations should abort the query. The assembler stops waiting either
+ * way, so an implementation that ignores it can delay nothing but its own work.
+ */
+export interface PortCallOptions {
+  readonly signal?: AbortSignal;
+}
+
 /** What a snapshot is about. `reservationId` alone = a turn not yet correlated to a case. */
 export type SnapshotSubject =
   | { readonly caseId: CaseId; readonly problemId?: ProblemId | null }
@@ -55,6 +64,7 @@ export interface CaseReadPort {
   loadCase(
     ctx: RequestContext,
     ref: { readonly caseId: CaseId } | { readonly problemId: ProblemId },
+    opts?: PortCallOptions,
   ): Promise<CaseRecord | null>;
 }
 
@@ -91,10 +101,19 @@ export interface ContextPort {
   stay(
     ctx: RequestContext,
     ref: { readonly reservationId: ReservationId | null; readonly unitId: UnitId | null },
+    opts?: PortCallOptions,
   ): Promise<StayRecord>;
-  rankEvidence(ctx: RequestContext, query: EvidenceQuery): Promise<readonly EvidenceItem[]>;
+  rankEvidence(
+    ctx: RequestContext,
+    query: EvidenceQuery,
+    opts?: PortCallOptions,
+  ): Promise<readonly EvidenceItem[]>;
   /** Optional structured facts (reservation times, vendor ETAs, ...) for A-025. */
-  facts?(ctx: RequestContext, query: EvidenceQuery): Promise<readonly StructuredFact[]>;
+  facts?(
+    ctx: RequestContext,
+    query: EvidenceQuery,
+    opts?: PortCallOptions,
+  ): Promise<readonly StructuredFact[]>;
 }
 
 export interface HistoryQuery {
@@ -110,10 +129,12 @@ export interface HistoryPort {
   searchResolutions(
     ctx: RequestContext,
     query: HistoryQuery,
+    opts?: PortCallOptions,
   ): Promise<readonly HistoricalResolutionHit[]>;
   searchConversations(
     ctx: RequestContext,
     query: HistoryQuery,
+    opts?: PortCallOptions,
   ): Promise<readonly HistoricalConversationHit[]>;
 }
 

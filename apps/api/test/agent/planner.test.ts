@@ -215,7 +215,7 @@ describe('budget (A-026)', () => {
     expect(r.plan.proposedActions).toEqual([]);
   });
 
-  it('stops on cost: the first call spends the budget, retries are refused', async () => {
+  it('stops on cost before any call when the cost budget is zero (post-call: review.test.ts #5)', async () => {
     const { gateway } = fakeGateway(() => ({ not: 'a plan' }));
     const snap = await snapshotOf();
     const tracker = createBudgetTracker({
