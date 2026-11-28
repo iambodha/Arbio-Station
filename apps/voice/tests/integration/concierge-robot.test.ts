@@ -7,7 +7,7 @@ import {
   type LiveConnectConfig,
   type LiveSendToolResponseParameters
 } from '@google/genai';
-import type { ServerEvent, SessionCreated, SourceReference } from '@arbio-station/contracts';
+import type { ServerEvent, SessionCreated, SourceReference } from '@arbio-station/voice-contracts';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders } from '../../packages/core/src/testing/fakes';
 import { connectVoice } from '../../packages/providers/src/voice';

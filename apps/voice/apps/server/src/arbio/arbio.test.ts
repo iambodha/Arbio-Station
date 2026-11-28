@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { hmacSha256Hex } from '@arbio-station/api-client';
 import { GuestCaseInputSchema, IntentSchema } from '@arbio-station/tickets';
-import type { CaseIntakePayload } from '@arbio-station/contracts';
+import type { CaseIntakePayload } from '@arbio-station/voice-contracts';
 import { describe, expect, it } from 'vitest';
 import { createArbioBridge, requestGuestToken, speakableStatus, toGuestCaseInput, voiceTitle } from './bridge.ts';
 import { containsKnownCode, redactCodes, redactCodesDeep, registerCodesFromSmartLocks } from './codeGuard.ts';

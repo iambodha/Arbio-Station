@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ServerEvent } from '@arbio-station/contracts';
+import type { ServerEvent } from '@arbio-station/voice-contracts';
 import { uint8ArrayToBase64 } from './pcm';
 import { cancellationDelivery, validatePlaybackEvent } from './playback';
 

@@ -9,7 +9,7 @@ import {
   type ConflictWarning,
   type GuestCase,
   type SubTicketDraft
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   InvalidActionStateError,
   KbQualityGateError,

@@ -12,7 +12,7 @@ import {
   shouldSendCapturedAudio,
   translatedModeAvailable
 } from './routing';
-import type { SessionSnapshot } from '@arbio-station/contracts';
+import type { SessionSnapshot } from '@arbio-station/voice-contracts';
 
 describe('role authorization boundaries', () => {
   it('keeps mode control exclusive to the operator inspector', () => {

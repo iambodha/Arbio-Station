@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import type { TranscriptItem, SupervisorResult } from '@arbio-station/contracts';
+import type { TranscriptItem, SupervisorResult } from '@arbio-station/voice-contracts';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64 } from '../../packages/core/src/testing/fakes';
 import { connectTranscription } from '../../packages/providers/src/transcription';

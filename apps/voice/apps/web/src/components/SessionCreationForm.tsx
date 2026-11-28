@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { Language, ProviderHealth, SessionSnapshot } from '@arbio-station/contracts';
+import type { Language, ProviderHealth, SessionSnapshot } from '@arbio-station/voice-contracts';
 import { fetchHealth, fetchUnits } from '../lib/api';
 import type { UnitCatalogItem } from '../lib/protocol';
 

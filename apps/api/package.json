@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@aikidosec/firewall": "1.9.1",
+    "@arbio-station/contracts": "workspace:*",
     "@arbio-station/tickets": "workspace:*",
     "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "2.1.11",
@@ -39,6 +40,7 @@
     "drizzle-kit": "0.31.11",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
   }
 }

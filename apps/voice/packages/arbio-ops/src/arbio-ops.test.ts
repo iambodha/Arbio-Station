@@ -2,7 +2,7 @@ import {
   buildingOccupancySchema,
   conflictWarningSchema,
   proactiveSignalSchema
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import { describe, expect, it } from 'vitest';
 import {
   ArbioOpsStore,

@@ -1,6 +1,6 @@
 import { mkdir, open, type FileHandle } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import type { ProviderCallbacks, VoiceConnection } from '@arbio-station/contracts';
+import type { ProviderCallbacks, VoiceConnection } from '@arbio-station/voice-contracts';
 import { isSafeId, type ProviderPort, type RuntimeSink } from '@arbio-station/core';
 
 /**

@@ -18,7 +18,7 @@ import {
   type SubTicketDraft,
   type TicketStatus,
   type UrgencyLevel
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import { findCorrelatedTicket, isTicketOpen } from './correlator.js';
 import { buildAutoKbProposalFromTicket, draftKbUpdateFromTicket } from './kb-loop.js';
 import { replayNextSituationEvent } from './replay.js';

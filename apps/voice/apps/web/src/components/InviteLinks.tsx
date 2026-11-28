@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
-import type { Role } from '@arbio-station/contracts';
+import type { Role } from '@arbio-station/voice-contracts';
 
 async function copyText(value: string): Promise<boolean> {
   try {

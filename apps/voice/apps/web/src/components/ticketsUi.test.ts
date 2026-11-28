@@ -7,7 +7,7 @@ import type {
   KbUpdateDraft,
   ParentTicket,
   ProactiveSignal
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   decodeServerEventFrame,
   parseActionApproveResponse,

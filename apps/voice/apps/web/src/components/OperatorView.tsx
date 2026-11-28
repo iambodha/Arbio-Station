@@ -1,5 +1,5 @@
 import { PhoneOff } from 'lucide-react';
-import type { Role } from '@arbio-station/contracts';
+import type { Role } from '@arbio-station/voice-contracts';
 import type { SessionController } from '../lib/useSessionController';
 import type { AccessReady } from '../lib/auth';
 import { canManageDocuments, translatedModeAvailable } from '../lib/routing';

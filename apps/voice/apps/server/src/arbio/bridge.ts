@@ -20,7 +20,7 @@ import {
   type IntakeResult,
   type IntentInput,
 } from '@arbio-station/api-client';
-import type { CaseCategory, CaseIntakePayload, UrgencyLevel } from '@arbio-station/contracts';
+import type { CaseCategory, CaseIntakePayload, UrgencyLevel } from '@arbio-station/voice-contracts';
 import { redactCodes } from './codeGuard.ts';
 import type { ConversationLink } from './reservations.ts';
 

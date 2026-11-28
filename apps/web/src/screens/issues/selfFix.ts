@@ -1,4 +1,4 @@
-import type { CaseCategory } from '@arbio-station/contracts';
+import type { CaseCategory } from '@arbio-station/voice-contracts';
 import type { GuestStayView } from '../../domain/types';
 import { t } from '../../i18n/i18n';
 

@@ -8,7 +8,7 @@ import {
   type Team,
   type UrgencyLevel,
   type UrgencyModifier
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   SLA_MINUTES_BY_URGENCY,
   TICKET_LIMITS,

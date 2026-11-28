@@ -1,4 +1,4 @@
-import type { Role, SessionSnapshot } from '@arbio-station/contracts';
+import type { Role, SessionSnapshot } from '@arbio-station/voice-contracts';
 import type { PlaybackController } from '../media/playback';
 import { generatedOutputItemIds } from './postStopSuppression';
 

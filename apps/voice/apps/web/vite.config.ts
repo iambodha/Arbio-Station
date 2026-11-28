@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   root: import.meta.dirname,
   resolve: {
-    alias: { '@arbio-station/contracts': fileURLToPath(new URL('../../packages/contracts/src/index.ts', import.meta.url)) }
+    alias: { '@arbio-station/voice-contracts': fileURLToPath(new URL('../../packages/contracts/src/index.ts', import.meta.url)) }
   },
   server: {
     host: '127.0.0.1',

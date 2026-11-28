@@ -13,7 +13,7 @@ import type {
   TriageProvenance,
   UrgencyLevel,
   UrgencyModifier,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import type {
   BabyTeamKey,
   CaseFact,

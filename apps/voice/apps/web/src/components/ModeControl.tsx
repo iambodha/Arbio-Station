@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ConversationMode } from '@arbio-station/contracts';
+import type { ConversationMode } from '@arbio-station/voice-contracts';
 
 const modes: { value: ConversationMode; label: string; description: string }[] = [
   { value: 'ai', label: 'Arbio Station AI', description: 'Arbio Station speaks with the guest' },
