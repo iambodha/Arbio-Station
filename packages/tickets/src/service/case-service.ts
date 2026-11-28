@@ -2,7 +2,9 @@ import { type CoreConfig, defaultConfig } from '../config/index.js';
 import type { DecideContext } from '../core/context.js';
 import { decide } from '../core/decide.js';
 import { replay } from '../core/evolve.js';
+import { sameData } from '../core/same.js';
 import { tick } from '../core/tick.js';
+import { childCaseRef, parentSummaryOf } from '../core/tree.js';
 import type { ArbioDataSource } from '../data/source.js';
 import { detectCleaningConflicts } from '../detectors/cleaning-conflict.js';
 import type { Case } from '../domain/case.js';
@@ -17,7 +19,11 @@ import { type DomainError, domainError } from '../domain/errors.js';
 import type { CaseEvent } from '../domain/events.js';
 import { GuestCaseInputSchema } from '../domain/guest-case.js';
 import { isTerminal } from '../domain/status.js';
-import { assessBuildingScope, proposeBuildingIncident } from '../incidents/candidates.js';
+import {
+  assessBuildingScope,
+  proposeBuildingIncident,
+  proposeIncidentChildCase,
+} from '../incidents/candidates.js';
 import { planCleaningForReservationChange } from '../jobs/cleaning-rules.js';
 import { StandardJobTypeSchema } from '../jobs/job.js';
 import type { InMemoryJobPlan, JobChange } from '../jobs/job-plan.js';
@@ -40,9 +46,32 @@ export interface CaseResult {
   readonly events: readonly CaseEvent[];
 }
 
+/** A building incident and one of its live child cases. */
+export interface IncidentLink {
+  readonly incident: Case;
+  readonly child: Case;
+  /** Proactive child cases opened for other affected guests (e.g. an arriving guest). */
+  readonly proactiveChildIds: readonly string[];
+}
+
+interface ApplyOptions {
+  /** Process-manager depth: child ↔ parent syncs stop after MAX_SYNC_DEPTH hops. */
+  readonly depth?: number;
+  /** Stamped on events a system follow-up writes for an action a human approved. */
+  readonly approvedBy?: string | null;
+}
+
+/** Syncs are idempotent and converge in two hops; this only guards against a bug looping. */
+const MAX_SYNC_DEPTH = 6;
+
 /**
  * Application service: load → decide → append, plus the side effects that cross aggregates
  * (cleaning plan, incidents). No HTTP, no database: ports are injected.
+ *
+ * It is also the process manager of the ticket tree: after every change to a child case it
+ * writes SyncChildTicket on the parent incident, and after every change to an incident it
+ * writes SyncParentTicket on each live child. Both are no-ops when nothing changed, so the
+ * syncs cannot loop.
  */
 export class CaseService {
   readonly #deps: CaseServiceDeps;
@@ -91,19 +120,60 @@ export class CaseService {
     return this.#apply(parsed.data);
   }
 
-  async #apply(command: Command): Promise<Result<CaseResult, DomainError>> {
+  async #apply(
+    command: Command,
+    opts: ApplyOptions = {},
+  ): Promise<Result<CaseResult, DomainError>> {
     const history = await this.#deps.store.load(command.caseId);
     const state = replay(history);
     const decision = decide(command, state, this.#ctx());
     if (!decision.ok) return decision;
-    const appended = await this.#append(command.caseId, state?.version ?? 0, decision.value);
+    const approvedBy = opts.approvedBy ?? null;
+    const events = approvedBy
+      ? decision.value.map((e) => (e.approvedBy ? e : { ...e, approvedBy }))
+      : decision.value;
+    const appended = await this.#append(command.caseId, state?.version ?? 0, events);
     if (!appended.ok) return appended;
-    const followUps = await this.#afterEvents(command.caseId, decision.value);
+    if (events.length === 0) return ok({ case: appended.value, events });
+    const followUps = await this.#afterEvents(command.caseId, events);
     if (!followUps.ok) return followUps;
-    return ok({
-      case: followUps.value ?? appended.value,
-      events: decision.value,
-    });
+    const synced = await this.#propagate(command.caseId, opts.depth ?? 0);
+    if (!synced.ok) return synced;
+    return ok({ case: (await this.get(command.caseId)) ?? appended.value, events });
+  }
+
+  /**
+   * Ticket tree process manager. Child → parent: a fresh ChildRef on the incident. Parent →
+   * children: a fresh ParentSummary on every live child. Skipped when the copy is current.
+   */
+  async #propagate(caseId: string, depth: number): Promise<Result<void, DomainError>> {
+    if (depth >= MAX_SYNC_DEPTH) return ok(undefined);
+    const c = await this.get(caseId);
+    if (!c) return ok(undefined);
+    if (c.parentId) {
+      const parent = await this.get(c.parentId);
+      const ref = childCaseRef(c);
+      const stored = parent?.childCases.find((x) => x.id === c.id);
+      if (parent?.childCaseIds.includes(c.id) && !(stored && sameData(stored, ref))) {
+        const r = await this.#apply(
+          { type: 'SyncChildTicket', caseId: parent.id, actor: SYSTEM_ACTOR, child: ref },
+          { depth: depth + 1 },
+        );
+        if (!r.ok) return r;
+      }
+    }
+    for (const childId of c.childCaseIds) {
+      const [parent, child] = [await this.get(caseId), await this.get(childId)];
+      if (!parent || !child || child.parentId !== parent.id || child.status === 'merged') continue;
+      const summary = parentSummaryOf(parent);
+      if (child.parent && sameData(child.parent, summary)) continue;
+      const r = await this.#apply(
+        { type: 'SyncParentTicket', caseId: child.id, actor: SYSTEM_ACTOR, parent: summary },
+        { depth: depth + 1 },
+      );
+      if (!r.ok) return r;
+    }
+    return ok(undefined);
   }
 
   async #append(
@@ -127,7 +197,7 @@ export class CaseService {
     let reservationChanged = false;
     for (const e of events) {
       if (e.type === 'ActionExecuted') {
-        const created = await this.#createJobFromAction(caseId, e.payload.actionId);
+        const created = await this.#createJobFromAction(caseId, e.payload.actionId, e.approvedBy);
         if (!created.ok) return created;
         latest = created.value ?? latest;
       }
@@ -154,10 +224,14 @@ export class CaseService {
     return ok(latest);
   }
 
-  /** create_job actions put a job into the cleaning and repair plan and link it to the case. */
+  /**
+   * create_job actions put a job into the cleaning and repair plan and link it to the case.
+   * The follow-up events carry the human who approved the action (approvedBy).
+   */
   async #createJobFromAction(
     caseId: string,
     actionId: string,
+    approvedBy: string | null,
   ): Promise<Result<Case | null, DomainError>> {
     const c = await this.get(caseId);
     const action = c?.actions.find((a) => a.id === actionId);
@@ -183,14 +257,17 @@ export class CaseService {
       ...(typeof p.scheduledTime === 'string' ? { scheduledTime: p.scheduledTime } : {}),
     });
     if (!created.ok) return created;
-    const linked = await this.#apply({
-      type: 'LinkJob',
-      caseId,
-      actor: SYSTEM_ACTOR,
-      jobId: created.value.job.jobId,
-    });
+    const linked = await this.#apply(
+      { type: 'LinkJob', caseId, actor: SYSTEM_ACTOR, jobId: created.value.job.jobId },
+      { approvedBy },
+    );
     if (!linked.ok) return linked;
-    return this.#recordJobChange(caseId, created.value, `Created from action ${actionId}`);
+    return this.#recordJobChange(
+      caseId,
+      created.value,
+      `Created from action ${actionId}`,
+      approvedBy,
+    );
   }
 
   async #applyCleaningStep(
@@ -217,7 +294,12 @@ export class CaseService {
     }
   }
 
-  async #recordJobChange(caseId: string, change: JobChange, note: string) {
+  async #recordJobChange(
+    caseId: string,
+    change: JobChange,
+    note: string,
+    approvedBy: string | null = null,
+  ) {
     const e = change.event;
     const kind =
       e.type === 'JobCreated'
@@ -229,16 +311,19 @@ export class CaseService {
             : e.type === 'JobFinished'
               ? 'finished'
               : 'reassigned';
-    const result = await this.#apply({
-      type: 'RecordJobChange',
-      caseId,
-      actor: SYSTEM_ACTOR,
-      jobId: change.job.jobId,
-      change: kind,
-      scheduledDate: change.job.scheduledDate,
-      scheduledTime: change.job.scheduledTime,
-      note,
-    });
+    const result = await this.#apply(
+      {
+        type: 'RecordJobChange',
+        caseId,
+        actor: SYSTEM_ACTOR,
+        jobId: change.job.jobId,
+        change: kind,
+        scheduledDate: change.job.scheduledDate,
+        scheduledTime: change.job.scheduledTime,
+        note,
+      },
+      { approvedBy },
+    );
     return result.ok ? ok(result.value.case) : result;
   }
 
@@ -299,8 +384,9 @@ export class CaseService {
   }
 
   /**
-   * Merges a unit case into a building incident: the incident checks the merge rule
-   * (same building, shared system, same category), then the child is marked merged.
+   * TRUE DUPLICATES ONLY. Merges a case into a building incident: the incident checks the
+   * merge rule (same building, shared system, same category), then the case becomes terminal
+   * 'merged'. A guest's own problem under an incident is a live child: use attachToIncident.
    */
   async mergeIntoIncident(
     childId: string,
@@ -334,15 +420,59 @@ export class CaseService {
   }
 
   /**
+   * Makes a case a LIVE child of a building incident. The incident checks the rule (same
+   * building, shared system, same category) and records the child; the child records its
+   * parent and stays open with its own owner and nextActor. The process manager then keeps
+   * both copies (ChildRef, ParentSummary) current.
+   */
+  async attachToIncident(
+    childId: string,
+    incidentId: string,
+    actor: Actor,
+  ): Promise<Result<{ readonly incident: Case; readonly child: Case }, DomainError>> {
+    const child = await this.get(childId);
+    if (!child) return err(domainError('CASE_NOT_FOUND', childId));
+    if (!(await this.get(incidentId))) return err(domainError('CASE_NOT_FOUND', incidentId));
+    const attached = await this.#apply({
+      type: 'AttachChildCase',
+      caseId: incidentId,
+      actor,
+      childCaseId: childId,
+      childCategory: child.category,
+      reservations: [...child.affectedReservations],
+      unitIds: [...child.refs.unitIds],
+      conversationIds: [...child.linkedConversationIds],
+    });
+    if (!attached.ok) return attached;
+    const linked = await this.#apply({
+      type: 'AttachToIncident',
+      caseId: childId,
+      actor,
+      incidentId,
+    });
+    if (!linked.ok) return linked;
+    const [incident, latest] = [await this.get(incidentId), await this.get(childId)];
+    if (!incident || !latest) return err(domainError('CASE_NOT_FOUND', incidentId));
+    return ok({ incident, child: latest });
+  }
+
+  /**
    * HOW_WE_WORK §11.2: if the problem is the building, not the flat, open (or join) the
-   * building incident and link every guest in the building now or arriving soon.
+   * building incident. The reporting case becomes a live child; every other guest in the
+   * building now or arriving soon gets a proactive live child case (Guest Communication), so
+   * each guest is told what applies to them. A proactive child for the same guest becomes a
+   * duplicate of the guest's own report and is merged.
    */
   async escalateToBuildingIncident(
     caseId: string,
     actor: Actor,
-  ): Promise<Result<{ readonly incident: Case; readonly child: Case }, DomainError>> {
+  ): Promise<Result<IncidentLink, DomainError>> {
     const c = await this.get(caseId);
     if (!c) return err(domainError('CASE_NOT_FOUND', caseId));
+    if (c.parentId && c.status !== 'merged') {
+      const incident = await this.get(c.parentId);
+      if (incident) return ok({ incident, child: c, proactiveChildIds: [] });
+    }
     const assessment = assessBuildingScope(c, this.#deps.data, this.#config);
     if (!assessment) {
       return err(
@@ -372,7 +502,72 @@ export class CaseService {
       if (!opened.ok) return opened;
       incidentId = opened.value.case.id;
     }
-    return this.mergeIntoIncident(caseId, incidentId, actor);
+    const attached = await this.attachToIncident(caseId, incidentId, actor);
+    if (!attached.ok) return attached;
+    const merged = await this.#mergeProactiveDuplicates(incidentId, attached.value.child, actor);
+    if (!merged.ok) return merged;
+    const proactive = await this.#openProactiveChildren(incidentId, actor);
+    if (!proactive.ok) return proactive;
+    const [incident, child] = [await this.get(incidentId), await this.get(caseId)];
+    if (!incident || !child) return err(domainError('CASE_NOT_FOUND', incidentId));
+    return ok({ incident, child, proactiveChildIds: proactive.value });
+  }
+
+  async #liveChildren(incident: Case): Promise<readonly Case[]> {
+    const children = await Promise.all(incident.childCaseIds.map((id) => this.get(id)));
+    return children.filter(
+      (x): x is Case => x !== null && x.parentId === incident.id && x.status !== 'merged',
+    );
+  }
+
+  /** A guest's own report replaces the proactive child opened for them earlier (duplicate). */
+  async #mergeProactiveDuplicates(
+    incidentId: string,
+    report: Case,
+    actor: Actor,
+  ): Promise<Result<void, DomainError>> {
+    const incident = await this.get(incidentId);
+    if (!incident) return err(domainError('CASE_NOT_FOUND', incidentId));
+    const mine = new Set(report.refs.reservationIds);
+    for (const child of await this.#liveChildren(incident)) {
+      const duplicate =
+        child.id !== report.id &&
+        child.origin.detector === 'building_incident_child' &&
+        !isTerminal(child.status) &&
+        child.refs.reservationIds.some((r) => mine.has(r));
+      if (!duplicate) continue;
+      const r = await this.#apply({
+        type: 'MergeIntoIncident',
+        caseId: child.id,
+        actor,
+        incidentId,
+      });
+      if (!r.ok) return r;
+    }
+    return ok(undefined);
+  }
+
+  /** Every affected guest without a live child case gets a proactive one. */
+  async #openProactiveChildren(
+    incidentId: string,
+    actor: Actor,
+  ): Promise<Result<readonly string[], DomainError>> {
+    const incident = await this.get(incidentId);
+    if (!incident) return err(domainError('CASE_NOT_FOUND', incidentId));
+    const covered = new Set(
+      (await this.#liveChildren(incident)).flatMap((ch) => ch.refs.reservationIds),
+    );
+    const opened: string[] = [];
+    for (const guest of incident.affectedReservations) {
+      if (covered.has(guest.reservationId)) continue;
+      const proposal = proposeIncidentChildCase(incident, guest, this.#deps.data);
+      const child = await this.openProactive(proposal, actor);
+      if (!child.ok) return child;
+      const attached = await this.attachToIncident(child.value.case.id, incidentId, actor);
+      if (!attached.ok) return attached;
+      opened.push(child.value.case.id);
+    }
+    return ok(opened);
   }
 
   /**
@@ -506,16 +701,23 @@ export class CaseService {
     return ok(touched);
   }
 
-  /** Runs time-based rules on every case that is not closed, cancelled or merged. */
+  /**
+   * Runs time-based rules on every case that is not closed, cancelled or merged, then keeps
+   * the ticket tree in sync. Each case is re-read right before its tick, because syncs from
+   * an earlier case in the loop may have changed it.
+   */
   async tickAll(): Promise<readonly CaseEvent[]> {
     const now = this.#deps.clock.now();
     const produced: CaseEvent[] = [];
-    for (const c of await this.list()) {
-      if (isTerminal(c.status)) continue;
+    for (const id of await this.#deps.store.streamIds()) {
+      const c = await this.get(id);
+      if (!c || isTerminal(c.status)) continue;
       const events = tick(now, c, this.#deps.data, { ids: this.#deps.ids, config: this.#config });
       if (events.length === 0) continue;
       const appended = await this.#deps.store.append(c.id, c.version, events);
-      if (appended.ok) produced.push(...events);
+      if (!appended.ok) continue;
+      produced.push(...events);
+      await this.#propagate(c.id, 0);
     }
     return produced;
   }

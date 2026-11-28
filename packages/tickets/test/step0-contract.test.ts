@@ -187,7 +187,7 @@ describe('step 0 shared foundation', () => {
     expect(decided.case.decisions).toHaveLength(1);
   });
 
-  it('ownership commands are stubs until lane A lands', async () => {
+  it('ownership commands are implemented (lane A): a claim makes the claimer the next actor', async () => {
     const world = await makeWorld();
     const c = await openAnna(world);
     const r = await world.service.execute({
@@ -196,7 +196,8 @@ describe('step 0 shared foundation', () => {
       actor: lena,
       ticketId: c.id,
     });
-    expect(r.ok ? 'ok' : r.error.code).toBe('NOT_IMPLEMENTED');
+    expect(r.ok && r.value.case.assignee).toBe('lena.hartmann');
+    expect(r.ok && r.value.case.nextActor).toMatchObject({ kind: 'person', id: 'lena.hartmann' });
   });
 
   it('validates untrusted planner output', () => {

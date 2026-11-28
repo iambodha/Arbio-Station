@@ -78,9 +78,15 @@ export const needsGuestConfirmation = (c: Case): boolean =>
 
 /**
  * Guests who must be told before the case may close: everyone who reported it and
- * everyone we have already told something on this case.
+ * everyone we have already told something on this case. An incident with live child cases
+ * delegates this to them: each guest is told on their own child case, and the incident
+ * cannot close while a child case is open (open_child_cases).
  */
 export const guestsWhoMustBeTold = (c: Case): readonly string[] => {
+  const liveChildren = c.childCases.some(
+    (ch) => ch.ticketKind === 'case' && ch.status !== 'merged',
+  );
+  if (c.ticketKind === 'incident' && liveChildren) return [];
   const told = new Set(c.guestNotices.map((n) => n.reservationId));
   return c.affectedReservations
     .filter((r) => r.relation === 'reporter' || told.has(r.reservationId))

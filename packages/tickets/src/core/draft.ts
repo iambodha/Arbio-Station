@@ -12,6 +12,7 @@ import { evolve } from './evolve.js';
  */
 export class Draft {
   #state: Case | null;
+  #approvedBy: string | null = null;
   readonly events: CaseEvent[] = [];
 
   constructor(
@@ -30,6 +31,21 @@ export class Draft {
   get state(): Case {
     if (!this.#state) throw new Error(`Case ${this.caseId} does not exist yet`);
     return this.#state;
+  }
+
+  /**
+   * Runs `fn` with `approvedBy` stamped on every event it emits (unless an emit names its own).
+   * Used when a bot/system executes what a human approved: the action and its consequences
+   * all carry that human's staffId.
+   */
+  approvedBy<R>(staffId: string | null, fn: () => R): R {
+    const previous = this.#approvedBy;
+    this.#approvedBy = staffId;
+    try {
+      return fn();
+    } finally {
+      this.#approvedBy = previous;
+    }
   }
 
   emit<T extends CaseEventType>(
@@ -55,7 +71,7 @@ export class Draft {
       actorId: actorIdOf(actor),
       sessionId,
       mfaVerified,
-      approvedBy: opts.approvedBy ?? null,
+      approvedBy: opts.approvedBy ?? this.#approvedBy ?? null,
       occurredAt: this.occurredAt,
       timerKey: opts.timerKey ?? null,
     } as unknown as CaseEvent;

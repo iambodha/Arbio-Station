@@ -111,16 +111,19 @@ describe('tick: building emergency (HOW_WE_WORK §11)', () => {
       ),
     ).case;
     const { incident } = must(await world.service.escalateToBuildingIncident(sarah.id, lena));
-    return { world, incident };
+    return { world, incident, sarah };
   };
 
   it('first message within 5 min, call again after 15 min, PM lead decides after 60 min', async () => {
-    const { world, incident } = await incidentWithoutPlan();
+    const { world, incident, sarah } = await incidentWithoutPlan();
     expect(incident.isBuildingEmergency).toBe(true);
     world.clock.advanceMinutes(5);
-    expect(types(await world.service.tickAll())).toEqual(['GuestUpdateDue']);
+    const at5 = await world.service.tickAll();
+    // Guest updates live on the guest's own (live child) case; escalations on the incident.
+    expect(types(at5.filter((e) => e.caseId === sarah.id))).toContain('GuestUpdateDue');
+    expect(types(at5.filter((e) => e.caseId === incident.id))).toEqual([]);
     world.clock.advanceMinutes(10);
-    const at15 = await world.service.tickAll();
+    const at15 = (await world.service.tickAll()).filter((e) => e.caseId === incident.id);
     expect(types(at15)).toEqual(['EscalationStepReached', 'SubticketOpened']);
     world.clock.advanceMinutes(45);
     const at60 = await world.service.tickAll();
@@ -246,11 +249,23 @@ describe('tick: owner consent and routing', () => {
       },
     });
     const events = await world.service.tickAll();
-    const handover = events.find((e) => e.type === 'TaskHandedOver');
-    expect(handover?.type === 'TaskHandedOver' && handover.payload).toMatchObject({
+    expect(types(events)).not.toContain('TaskHandedOver');
+    const handover = events.find((e) => e.type === 'HandoverRequested');
+    expect(handover?.type === 'HandoverRequested' && handover.payload.handover).toMatchObject({
       fromTeam: 'guest_experience',
       toTeam: 'guest_comm_de_at',
     });
+    // Pending until Guest Communication accepts it.
+    const pending = (await world.service.get(c.id)) as Case;
+    const task = pending.subtickets[0];
+    expect(task?.owningTeam).toBe('guest_experience');
+    const accepted = await run(world, {
+      type: 'AcceptHandover',
+      caseId: c.id,
+      actor: lena,
+      ticketId: task?.id ?? '',
+    });
+    expect(accepted.case.subtickets[0]?.owningTeam).toBe('guest_comm_de_at');
   });
 
   it('tick is a pure function of (now, state): calling it twice at the same instant adds nothing', async () => {

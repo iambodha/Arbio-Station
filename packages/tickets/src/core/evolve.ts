@@ -1,11 +1,14 @@
 import type { AffectedReservation, Case, Subticket } from '../domain/case.js';
 import type { CaseEvent } from '../domain/events.js';
+import { decodeBlockReason } from './blockers.js';
 import { deriveGuestFacingStatus, deriveWaitingOn } from './queries.js';
 import {
   deriveBlockingChild,
   deriveChildren,
   deriveNextActor,
   deriveSubticketNextActor,
+  handoverEscalationStep,
+  shiftEndStep,
 } from './tree.js';
 
 /**
@@ -49,7 +52,7 @@ const onTicket = (
     : { ...c, subtickets: c.subtickets.map((t) => (t.id === ticketId ? sub(t) : t)) };
 
 const finalize = (c: Case, e: CaseEvent): Case => {
-  const subtickets = c.subtickets.map((t) => ({ ...t, nextActor: deriveSubticketNextActor(t) }));
+  const subtickets = c.subtickets.map((t) => ({ ...t, nextActor: deriveSubticketNextActor(t, c) }));
   const next: Case = {
     ...c,
     subtickets,
@@ -163,13 +166,23 @@ const apply = (c: Case, e: CaseEvent): Case => {
             ? uniq([...c.linkedJobIds, e.payload.subticket.jobId])
             : c.linkedJobIds,
       };
-    case 'SubticketStatusChanged':
+    case 'SubticketStatusChanged': {
+      const to = e.payload.to;
+      const decoded = to === 'blocked' ? decodeBlockReason(e.payload.reason) : null;
       return {
         ...c,
         subtickets: c.subtickets.map((t) =>
-          t.id === e.payload.subticketId ? { ...t, status: e.payload.to } : t,
+          t.id === e.payload.subticketId
+            ? {
+                ...t,
+                status: to,
+                // Leaving "blocked" (start, unblock) clears the blocker.
+                blockedBy: to === 'blocked' ? (decoded?.blocker ?? t.blockedBy) : null,
+              }
+            : t,
         ),
       };
+    }
     case 'TicketClaimed':
       return onTicket(
         c,
@@ -224,8 +237,8 @@ const apply = (c: Case, e: CaseEvent): Case => {
         (r) => ({ ...r, pendingHandover: null }),
         (t) => ({ ...t, pendingHandover: null }),
       );
-    case 'HandoverEscalated':
-      return onTicket(
+    case 'HandoverEscalated': {
+      const escalated = onTicket(
         c,
         e.payload.ticketId,
         (r) =>
@@ -237,7 +250,32 @@ const apply = (c: Case, e: CaseEvent): Case => {
             ? { ...t, pendingHandover: { ...t.pendingHandover, escalatedAt: e.occurredAt } }
             : t,
       );
+      return {
+        ...escalated,
+        escalations: [
+          ...escalated.escalations,
+          {
+            step: handoverEscalationStep(e.payload.escalatedTo),
+            at: e.occurredAt,
+            ref: e.payload.handoverId,
+            reason: e.payload.escalatedTo.reason,
+          },
+        ],
+      };
+    }
     case 'ShiftEndPrompted':
+      return {
+        ...c,
+        escalations: [
+          ...c.escalations,
+          {
+            step: shiftEndStep(e.payload.assignee),
+            at: e.payload.offDutyAt,
+            ref: e.payload.ticketId,
+            reason: `Shift of ${e.payload.assignee} ends: hand over`,
+          },
+        ],
+      };
     case 'AccessCodeReleased':
       return c;
     case 'AttachedToIncident':
@@ -286,7 +324,13 @@ const apply = (c: Case, e: CaseEvent): Case => {
         ...c,
         subtickets: c.subtickets.map((t) =>
           t.id === e.payload.subticketId
-            ? { ...t, status: 'done', completedAt: e.occurredAt, outcome: e.payload.outcome }
+            ? {
+                ...t,
+                status: 'done',
+                blockedBy: null,
+                completedAt: e.occurredAt,
+                outcome: e.payload.outcome,
+              }
             : t,
         ),
       };
@@ -295,7 +339,13 @@ const apply = (c: Case, e: CaseEvent): Case => {
         ...c,
         subtickets: c.subtickets.map((t) =>
           t.id === e.payload.subticketId
-            ? { ...t, status: 'cancelled', completedAt: e.occurredAt, outcome: e.payload.reason }
+            ? {
+                ...t,
+                status: 'cancelled',
+                blockedBy: null,
+                completedAt: e.occurredAt,
+                outcome: e.payload.reason,
+              }
             : t,
         ),
       };
@@ -407,17 +457,13 @@ const apply = (c: Case, e: CaseEvent): Case => {
       };
     }
     case 'OwnerConsentOverridden':
+      // Subtickets blocked by this consent are unblocked by decide (SubticketStatusChanged).
       return {
         ...c,
         ownerConsents: c.ownerConsents.map((x) =>
           x.id === e.payload.consentId
             ? { ...x, status: 'overridden', decidedAt: e.occurredAt }
             : x,
-        ),
-        subtickets: c.subtickets.map((t) =>
-          t.blockedBy?.kind === 'owner_consent' && t.blockedBy.ref === e.payload.consentId
-            ? { ...t, blockedBy: null }
-            : t,
         ),
       };
     case 'ConversationLinked':
