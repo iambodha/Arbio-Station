@@ -6,6 +6,7 @@ import {
   ReservationIdSchema,
 } from '@arbio-station/tickets';
 import express, { type Express, type RequestHandler } from 'express';
+import helmet from 'helmet';
 import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
 import type { Auth } from './auth/better-auth.js';
@@ -23,7 +24,7 @@ import { headerOf, requestPath } from './http/request.js';
 import type { Logger } from './logging/logger.js';
 import { type BodyLimits, DEFAULT_BODY_LIMITS, requestSizeLimit } from './security/body-limit.js';
 import { type ClientIpResolver, createClientIpResolver } from './security/client-ip.js';
-import { noStore, securityHeaders } from './security/headers.js';
+import { HELMET_OPTIONS, noStore, permissionsPolicy } from './security/headers.js';
 import {
   createMemoryReplayCache,
   type ReplayCache,
@@ -163,7 +164,7 @@ const identifyForZen =
 /**
  * Builds the API (Express 5). Everything is injected (db, auth, bus, clock, env, logger) so
  * tests run in-process against app.listen(0). Middleware order matters and is fixed here:
- * request id/log → security headers → no-store → origin allowlist + CORS → body size limit
+ * request id/log → security headers (helmet) → no-store → origin allowlist + CORS → body size limit
  * (reads the body once: raw text for HMAC, req.body for Better Auth/Zen) → local rate limits →
  * (Zen identify + Zen) → routes → 404 → error handler.
  */
@@ -194,7 +195,7 @@ export const createApp = (deps: AppDeps): Express => {
   app.set('strict routing', true);
 
   app.use(requestContext(logger, clock));
-  app.use(securityHeaders());
+  app.use(helmet(HELMET_OPTIONS), permissionsPolicy());
   app.use(noStore());
   app.use(originGuard(env.allowedOrigins));
   app.use(corsPolicy(env.allowedOrigins));

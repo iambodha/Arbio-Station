@@ -1,14 +1,18 @@
 import type { RequestHandler } from 'express';
+import type { HelmetOptions } from 'helmet';
 import { onHeaders } from '../http/headers.js';
 
 /**
  * Security headers for a JSON API: nothing may be framed, sniffed, embedded or cached.
  * HSTS is sent always; browsers ignore it on plain http (local dev).
- * (The same set Hono's secureHeaders produced with our options, incl. its defaults.)
+ * Produced by helmet (app.ts: `app.use(helmet(HELMET_OPTIONS), permissionsPolicy())`); this is
+ * the resulting set, pinned by test/hardening.test.ts. It is the set the Hono shell sent, except
+ * that helmet serialises CSP directives with ";" instead of "; " (same policy per CSP3:
+ * `serialized-policy = directive *( OWS ";" [ OWS directive ] )`).
  */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
-    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none'",
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-site',
   'Origin-Agent-Cluster': '?1',
@@ -23,12 +27,40 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'X-XSS-Protection': '0',
 };
 
-/** Sets them on every response (overriding a handler's value) and drops X-Powered-By. */
-export const securityHeaders = (): RequestHandler => (_req, res, next) => {
-  onHeaders(res, () => {
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
-    res.removeHeader('X-Powered-By');
-  });
+/**
+ * helmet 8 configured for exactly SECURITY_HEADERS (minus Permissions-Policy, which helmet does
+ * not set). Every helmet header is named, so a helmet default change cannot slip in unnoticed.
+ */
+export const HELMET_OPTIONS: Readonly<HelmetOptions> = {
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+  crossOriginOpenerPolicy: { policy: 'same-origin' },
+  crossOriginResourcePolicy: { policy: 'same-site' },
+  originAgentCluster: true,
+  referrerPolicy: { policy: 'no-referrer' },
+  strictTransportSecurity: { maxAge: 63_072_000, includeSubDomains: true, preload: false },
+  xContentTypeOptions: true,
+  xDnsPrefetchControl: { allow: false },
+  xDownloadOptions: true,
+  xFrameOptions: { action: 'deny' },
+  xPermittedCrossDomainPolicies: { permittedPolicies: 'none' },
+  xPoweredBy: true,
+  xXssProtection: true,
+};
+
+const PERMISSIONS_POLICY = SECURITY_HEADERS['Permissions-Policy'] as string;
+
+/** Permissions-Policy (no helmet option): no camera, microphone or geolocation. */
+export const permissionsPolicy = (): RequestHandler => (_req, res, next) => {
+  res.setHeader('Permissions-Policy', PERMISSIONS_POLICY);
   next();
 };
 

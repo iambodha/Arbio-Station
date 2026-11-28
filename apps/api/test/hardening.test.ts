@@ -6,6 +6,7 @@ import { guestActorOf, staffActorOf } from '../src/context.js';
 import { ApiErrorBodySchema } from '../src/errors.js';
 import { jsonBodyOf, rawBodyOf } from '../src/http/body.js';
 import { requestPath } from '../src/http/request.js';
+import { SECURITY_HEADERS } from '../src/security/headers.js';
 import { SIGNATURE_HEADER, signWebhook, TIMESTAMP_HEADER } from '../src/security/hmac.js';
 import { createTestApp, ORIGIN, provision, signInWithTotp, type TestApp } from './helpers/app.js';
 import { streamedBody } from './helpers/http.js';
@@ -40,6 +41,58 @@ describe('security headers', () => {
       expect(h.get('cache-control')).toBe('no-store');
       expect(h.get('x-request-id')).toMatch(/^[A-Za-z0-9-]{8,64}$/);
       expect(h.get('x-powered-by')).toBeNull();
+    }
+  });
+
+  /** The exact set the custom middleware sent before helmet (pre-helmet CSP: "; " separators). */
+  const EXPECTED = {
+    'content-security-policy':
+      "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none'",
+    'cross-origin-opener-policy': 'same-origin',
+    'cross-origin-resource-policy': 'same-site',
+    'origin-agent-cluster': '?1',
+    'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+    'referrer-policy': 'no-referrer',
+    'strict-transport-security': 'max-age=63072000; includeSubDomains',
+    'x-content-type-options': 'nosniff',
+    'x-dns-prefetch-control': 'off',
+    'x-download-options': 'noopen',
+    'x-frame-options': 'DENY',
+    'x-permitted-cross-domain-policies': 'none',
+    'x-xss-protection': '0',
+  };
+  const PRE_HELMET_CSP =
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  const directives = (csp: string) =>
+    csp
+      .split(';')
+      .map((d) => d.trim())
+      .filter(Boolean);
+  const SECURITY_NAMES = [
+    ...Object.keys(EXPECTED),
+    'cross-origin-embedder-policy',
+    'x-powered-by',
+    'content-security-policy-report-only',
+  ];
+
+  it('helmet sends exactly the pre-helmet security header set on /health, a /v1 401 and a 404', async () => {
+    expect(directives(EXPECTED['content-security-policy'])).toEqual(directives(PRE_HELMET_CSP));
+    expect(Object.keys(SECURITY_HEADERS).map((k) => k.toLowerCase())).toEqual(
+      Object.keys(EXPECTED),
+    );
+    expect(Object.values(SECURITY_HEADERS)).toEqual(Object.values(EXPECTED));
+    const { request } = await make();
+    for (const [path, status] of [
+      ['/health', 200],
+      ['/v1/system/runtime', 401],
+      ['/does-not-exist', 404],
+    ] as const) {
+      const res = await request(path);
+      expect(res.status).toBe(status);
+      const security = Object.fromEntries(
+        [...res.headers.entries()].filter(([k]) => SECURITY_NAMES.includes(k)),
+      );
+      expect(security, path).toEqual(EXPECTED);
     }
   });
 });
