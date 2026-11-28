@@ -58,7 +58,7 @@ const lines = (
   }
   if (c.waitingReason === 'cleaning' && when)
     return { headline: fill(t.readyAt, v), nextStep: t.readyNext };
-  if (me.relation === 'arriving' && c.scope === 'building') {
+  if (me.relation === 'arriving' && (c.scope === 'building' || c.parentId !== null)) {
     return {
       headline: fill(t.arrivingBuilding, v),
       nextStep: when ? `${fill(t.expectedBack, v)} ${t.arrivingNext}` : t.arrivingNext,
@@ -97,10 +97,28 @@ const lines = (
 };
 
 /**
+ * A live child case of an incident, as its guest should see it: the child's own status, and
+ * the incident's waiting reason and ETA when the child has none of its own (honest: the guest
+ * waits for the building). Only enums and times cross over; nothing else of the incident.
+ */
+const withParentWait = (c: Case): Case => {
+  const p = c.parent;
+  if (!p || c.parentId === null || c.status === 'merged') return c;
+  if (c.waitingReason !== null || c.expectedResolutionAt !== null) return c;
+  return {
+    ...c,
+    waitingReason: p.waitingReason,
+    expectedResolutionAt: p.expectedResolutionAt,
+    expectedResolutionPrecision: p.expectedResolutionPrecision,
+  };
+};
+
+/**
  * What one guest sees about one case: plain-language status, next step, an honest time window.
- * Pass the incident for a merged child case: the guest then sees the incident, but only
- * what applies to them (in the flat vs arriving). Returns null when the guest should see
- * nothing (not their case, or Guest Communication has not told them yet).
+ * A live child case shows the incident's waiting reason and ETA, only what applies to that
+ * guest (in the flat vs arriving). For a merged duplicate pass its incident: the guest then
+ * sees the incident. Returns null when the guest should see nothing (not their case, or Guest
+ * Communication has not told them yet).
  */
 export const toGuestView = (
   c: Case,
@@ -108,7 +126,9 @@ export const toGuestView = (
   ctx: { readonly data: ArbioDataSource; readonly incident?: Case | null },
 ): GuestView | null => {
   const source =
-    c.status === 'merged' && ctx.incident && ctx.incident.id === c.parentId ? ctx.incident : c;
+    c.status === 'merged' && ctx.incident && ctx.incident.id === c.parentId
+      ? ctx.incident
+      : withParentWait(c);
   const me =
     source.affectedReservations.find((r) => r.reservationId === reservationId) ??
     c.affectedReservations.find((r) => r.reservationId === reservationId);

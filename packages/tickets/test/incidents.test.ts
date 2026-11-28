@@ -65,11 +65,22 @@ describe('building scope and merging (shared building + shared system + same cat
   it('a new report joins an open incident; children stay linked so each guest can be updated', async () => {
     const world = await makeWorld();
     const sarah = await open(world, SARAH);
-    const { incident } = must(await world.service.escalateToBuildingIncident(sarah.id, lena));
+    const first = must(await world.service.escalateToBuildingIncident(sarah.id, lena));
+    const incident = first.incident;
+    // Daniel arrives tonight in the same building: he gets a proactive live child case.
+    expect(first.proactiveChildIds).toHaveLength(1);
     const daniel = await open(world, DANIEL);
     const joined = must(await world.service.escalateToBuildingIncident(daniel.id, lena));
     expect(joined.incident.id).toBe(incident.id);
-    expect(joined.incident.childCaseIds).toEqual([sarah.id, daniel.id]);
+    // His own report replaces the proactive child (a true duplicate, merged).
+    const proactive = (await world.service.get(first.proactiveChildIds[0] ?? '')) as Case;
+    expect(proactive.status).toBe('merged');
+    expect(joined.incident.childCases.filter((ch) => ch.open).map((ch) => ch.id)).toEqual([
+      sarah.id,
+      daniel.id,
+    ]);
+    expect(joined.child.status).not.toBe('merged');
+    expect(joined.child.parentId).toBe(incident.id);
     expect(
       joined.incident.affectedReservations.find((r) => r.reservationId === DANIEL.reservationId)
         ?.relation,

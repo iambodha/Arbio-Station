@@ -1,10 +1,11 @@
 import type { Action, Case } from '../domain/case.js';
 import type { CommandOf } from '../domain/commands.js';
-import { actorIdOf, approverLabel } from '../domain/common.js';
+import { type Actor, actorIdOf, approverLabel } from '../domain/common.js';
 import { type DomainError, domainError } from '../domain/errors.js';
 import { isTerminal } from '../domain/status.js';
 import { iso, minutesBetween } from '../shared/time.js';
 import type { HandlerContext } from './context.js';
+import { releaseBlocked } from './decide-tree.js';
 import type { Draft } from './draft.js';
 import {
   approvalCoverage,
@@ -278,8 +279,16 @@ export const rejectAction = (cmd: CommandOf<'RejectAction'>, draft: Draft): Doma
   }
   allow(draft, 'reject_action', action, 'rejected', cmd.reason);
   draft.emit('ActionRejected', { actionId: action.id, reason: cmd.reason });
+  releaseBlocked(draft, { kind: 'action', ref: action.id }, `Action ${action.id} was rejected`);
   return syncApprovalStatus(draft);
 };
+
+/**
+ * The human whose approval lets an agent or the system run this action: the latest approver
+ * (for FinOps + senior, the one who completed it). Staff executing it themselves → null.
+ */
+export const approvingHuman = (action: Action, actor: Actor): string | null =>
+  isStaff(actor) ? null : (action.approvals.at(-1)?.actorId ?? null);
 
 export const executeAction = (
   cmd: CommandOf<'ExecuteAction'>,
@@ -330,8 +339,20 @@ export const executeAction = (
         : 'Owner consent was not requested yet (Property Management only)',
     );
   }
+  return draft.approvedBy(approvingHuman(action, actor), () =>
+    executeApproved(draft, action, cmd.result ?? null),
+  );
+};
+
+/** Execution and its consequences; every event carries the approving human (if any). */
+const executeApproved = (
+  draft: Draft,
+  action: Action,
+  result: string | null,
+): DomainError | null => {
   allow(draft, 'execute_action', action, `tier:${action.tier}`, 'All gates passed');
-  draft.emit('ActionExecuted', { actionId: action.id, result: cmd.result ?? null });
+  draft.emit('ActionExecuted', { actionId: action.id, result });
+  releaseBlocked(draft, { kind: 'action', ref: action.id }, `Action ${action.id} was executed`);
 
   const p = action.params;
   switch (action.type) {
@@ -493,6 +514,11 @@ export const recordOwnerReply = (
       'written_consent_unlocks',
       `Written consent by ${cmd.channel}`,
     );
+    releaseBlocked(
+      draft,
+      { kind: 'owner_consent', ref: consent.id },
+      `Owner consent ${consent.id} granted in writing`,
+    );
   }
   if (cmd.reply === 'declined') {
     allow(
@@ -559,5 +585,10 @@ export const overrideOwnerConsent = (
   }
   allow(draft, 'override_owner_consent', action, 'pm_lead_decides_after_60_min', cmd.reason);
   draft.emit('OwnerConsentOverridden', { consentId: consent.id, reason: cmd.reason });
+  releaseBlocked(
+    draft,
+    { kind: 'owner_consent', ref: consent.id },
+    `The PM lead decided without the owner (${consent.id})`,
+  );
   return syncApprovalStatus(draft);
 };

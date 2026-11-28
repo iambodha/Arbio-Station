@@ -4,10 +4,12 @@ import type { Case } from '../domain/case.js';
 import { SYSTEM_ACTOR } from '../domain/common.js';
 import type { CaseEvent } from '../domain/events.js';
 import { isTerminal } from '../domain/status.js';
+import type { NextActor, PendingHandover } from '../domain/tree.js';
 import type { IdGenerator } from '../shared/ids.js';
 import { addMinutes, iso, minutesBetween, toLocal } from '../shared/time.js';
 import { canTakeWork, nextRegularStart } from './availability.js';
 import { buildSubticket } from './decide.js';
+import { requestHandover } from './decide-tree.js';
 import { Draft } from './draft.js';
 import { compensationLimitOf } from './policy.js';
 import {
@@ -17,7 +19,8 @@ import {
   pendingApprovals,
   regionTeamOf,
 } from './queries.js';
-import { isOpenSubticket } from './tree.js';
+import { isOnDuty, shiftEndToPrompt } from './shift.js';
+import { hasLiveChildCases, isOpenSubticket } from './tree.js';
 
 export interface TickOptions {
   readonly ids: IdGenerator;
@@ -55,10 +58,24 @@ export const tick = (
   ownerConsentEscalation(draft, ctx, fire);
   approverRouting(draft, ctx, fire);
   taskRouting(draft, ctx, fire);
+  handoverEscalation(draft, ctx, fire);
+  shiftEnd(draft, ctx, fire);
   return draft.events;
 };
 
 type Fire = (key: string, effect: (key: string) => void) => void;
+
+interface OwnedTicket {
+  readonly id: string;
+  readonly assignee: string | null;
+  readonly pendingHandover: PendingHandover | null;
+}
+
+/** The root ticket and its open subtickets: everything ownership rules look at. */
+const ownedTickets = (c: Case): readonly OwnedTicket[] => [
+  { id: c.id, assignee: c.assignee, pendingHandover: c.pendingHandover },
+  ...c.subtickets.filter(isOpenSubticket),
+];
 
 /** HOW_WE_WORK "How fast": first response due soon / breached. */
 const caseSla = (draft: Draft, ctx: TickContext, fire: Fire) => {
@@ -102,14 +119,38 @@ const taskSla = (draft: Draft, ctx: TickContext, fire: Fire) => {
 };
 
 /**
+ * A live child case of a building-emergency incident that is not fixed yet. Its guest updates
+ * run here, on the child: Guest Communication owns the guest and records notices on the child.
+ */
+const isEmergencyChild = (c: Case, config: CoreConfig): boolean =>
+  c.parentId !== null &&
+  c.parent !== null &&
+  c.parent.fixConfirmedAt === null &&
+  c.fix.confirmedAt === null &&
+  config.buildingEmergency.categories.includes(c.category);
+
+/**
  * HOW_WE_WORK §11: first guest message within 5 min, an update at least every 30 min,
  * no plan in 15 min → call again, no plan in 60 min → the Property Management lead decides.
+ *
+ * Where the rules live: the 15/60-minute escalations (building side) live on the incident;
+ * the 5/30-minute guest updates live on each live child case (one per guest). An incident
+ * without live children keeps the guest updates itself.
  */
 const buildingEmergency = (draft: Draft, ctx: TickContext, fire: Fire) => {
   const c = draft.state;
+  if (isEmergencyChild(c, ctx.config)) {
+    guestUpdates(draft, ctx, fire);
+    return;
+  }
   if (!c.isBuildingEmergency || c.fix.confirmedAt !== null) return;
-  const rules = ctx.config.buildingEmergency;
+  if (!hasLiveChildCases(c)) guestUpdates(draft, ctx, fire);
+  incidentEscalation(draft, ctx, fire);
+};
 
+const guestUpdates = (draft: Draft, ctx: TickContext, fire: Fire) => {
+  const c = draft.state;
+  const rules = ctx.config.buildingEmergency;
   for (const r of c.affectedReservations) {
     if (r.relation === 'arriving') continue;
     const reservation = ctx.data.reservation(r.reservationId);
@@ -131,7 +172,11 @@ const buildingEmergency = (draft: Draft, ctx: TickContext, fire: Fire) => {
       ),
     );
   }
+};
 
+const incidentEscalation = (draft: Draft, ctx: TickContext, fire: Fire) => {
+  const c = draft.state;
+  const rules = ctx.config.buildingEmergency;
   const plan = latestPlan(c);
   const eta =
     plan && (plan.outcome.kind === 'plan' || plan.outcome.kind === 'needs_part')
@@ -319,10 +364,13 @@ const approverRouting = (draft: Draft, ctx: TickContext, fire: Fire) => {
   }
 };
 
-/** A task's team is off duty and the task cannot wait: hand it to the fallback team. */
+/**
+ * A task's team is off duty and the task cannot wait: request a handover to the fallback team.
+ * Like every handover it stays pending until the fallback team accepts it.
+ */
 const taskRouting = (draft: Draft, ctx: TickContext, fire: Fire) => {
   for (const task of draft.state.subtickets) {
-    if (!isOpenSubticket(task) || !task.dueAt) continue;
+    if (!isOpenSubticket(task) || !task.dueAt || task.pendingHandover) continue;
     const rule = ctx.config.teams[task.owningTeam];
     if (canTakeWork(rule, ctx.now, task.priority)) continue;
     const nextAt = nextRegularStart(rule, ctx.now);
@@ -332,18 +380,71 @@ const taskRouting = (draft: Draft, ctx: TickContext, fire: Fire) => {
     );
     if (!route || !canTakeWork(ctx.config.teams[route.toTeam], ctx.now, task.priority)) continue;
     const fromTeam = task.owningTeam;
-    fire(`task_route:${task.id}`, (timerKey) =>
+    fire(`task_route:${task.id}`, (timerKey) => {
+      requestHandover(draft, ctx, {
+        ticketId: task.id,
+        toTeam: route.toTeam,
+        toAssignee: null,
+        reason: `${fromTeam} is off duty; ${route.source}`,
+        actor: SYSTEM_ACTOR,
+        timerKey,
+      });
+    });
+  }
+};
+
+/** Whom an unaccepted handover goes to: a lead of the receiving team (on duty first), else the team. */
+const handoverEscalationTarget = (
+  h: PendingHandover,
+  ticketId: string,
+  ctx: TickContext,
+): NextActor => {
+  const leads = ctx.config.staff.filter((s) => s.team === h.toTeam && s.roles.includes('lead'));
+  const lead = leads.find((s) => isOnDuty(s, ctx.now)) ?? leads[0];
+  const reason = `Handover from ${h.fromTeam} not accepted within ${ctx.config.handover.acceptWithinMinutes} min: accept it or assign someone in ${h.toTeam}`;
+  return lead
+    ? { kind: 'person', id: lead.staffId, team: h.toTeam, reason, dueAt: iso(ctx.now), ticketId }
+    : { kind: 'team', id: h.toTeam, team: h.toTeam, reason, dueAt: iso(ctx.now), ticketId };
+};
+
+/** A handover is pending until accepted; after N minutes (config) it is escalated once. */
+const handoverEscalation = (draft: Draft, ctx: TickContext, fire: Fire) => {
+  for (const t of ownedTickets(draft.state)) {
+    const h = t.pendingHandover;
+    if (!h || h.escalatedAt !== null) continue;
+    const waited = minutesBetween(new Date(h.requestedAt), ctx.now);
+    if (waited < ctx.config.handover.acceptWithinMinutes) continue;
+    fire(`handover_escalated:${h.id}`, (timerKey) =>
       draft.emit(
-        'TaskHandedOver',
+        'HandoverEscalated',
         {
-          subticketId: task.id,
-          fromTeam,
-          toTeam: route.toTeam,
-          reason: `${fromTeam} is off duty; ${route.source}`,
-          dueAt: task.dueAt,
+          ticketId: t.id,
+          handoverId: h.id,
+          waitedMinutes: waited,
+          escalatedTo: handoverEscalationTarget(h, t.id, ctx),
         },
         { timerKey },
       ),
+    );
+  }
+};
+
+/**
+ * Shift end (people.json via config.staff): an assignee who goes off duty within
+ * config.shift.promptMinutesBefore is asked to hand over, once per ticket and shift end.
+ * HOW_WE_WORK §11.6 "At the end of the night shift the case is … handed over".
+ */
+const shiftEnd = (draft: Draft, ctx: TickContext, fire: Fire) => {
+  for (const t of ownedTickets(draft.state)) {
+    const assignee = t.assignee;
+    if (!assignee || t.pendingHandover) continue;
+    const member = ctx.config.staff.find((s) => s.staffId === assignee);
+    if (!member) continue;
+    const end = shiftEndToPrompt(member, ctx.now, ctx.config.shift.promptMinutesBefore);
+    if (!end) continue;
+    const offDutyAt = iso(end);
+    fire(`shift_end:${t.id}:${assignee}:${offDutyAt}`, (timerKey) =>
+      draft.emit('ShiftEndPrompted', { ticketId: t.id, assignee, offDutyAt }, { timerKey }),
     );
   }
 };

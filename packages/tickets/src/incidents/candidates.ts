@@ -2,7 +2,7 @@ import type { CoreConfig, SharedBuildingSystem } from '../config/index.js';
 import type { ArbioDataSource } from '../data/source.js';
 import type { AffectedReservation, Case } from '../domain/case.js';
 import type { ProposedCase, SubticketDraft } from '../domain/commands.js';
-import { type Category, PRIORITY_RANK, type Priority } from '../domain/enums.js';
+import { type Category, GUEST_OWNER_TEAM, PRIORITY_RANK, type Priority } from '../domain/enums.js';
 import { isTerminal } from '../domain/status.js';
 import { addMinutes, iso, minutesBetween, toLocal } from '../shared/time.js';
 
@@ -124,7 +124,9 @@ const CATEGORY_LABEL: Partial<Record<Category, string>> = {
 
 /**
  * A building-scope incident with one responsible team (local Property Management), linking
- * every guest in the building now or arriving soon, so each can be told what applies to them.
+ * every guest in the building now or arriving soon. The incident holds the building-side work
+ * (building management); each guest gets a live child case (proposeIncidentChildCase) owned
+ * by Guest Communication, where that guest is told what applies to them.
  */
 export const proposeBuildingIncident = (
   assessment: BuildingScopeAssessment,
@@ -164,22 +166,6 @@ export const proposeBuildingIncident = (
       description: `Call the building management (${assessment.sharedSystem.runBy}) emergency line, ask for a plan and log every call (HOW_WE_WORK §11.4).`,
       externalParty: { kind: 'building_management', name: bmName },
     },
-    {
-      kind: 'contact_guest',
-      owningTeam: 'guest_comm_de_at',
-      description:
-        'Tell each affected guest what applies to them and update in-stay guests at least every 30 minutes (HOW_WE_WORK §11.3–4).',
-    },
-    ...stays
-      .filter((s) => s.relation === 'arriving')
-      .map(
-        (s): SubticketDraft => ({
-          kind: 'contact_guest',
-          owningTeam: 'guest_comm_de_at',
-          description: `Warn the guest arriving ${toLocal(s.times.checkInAt, tz).date} (${s.reservation.resourceId}) before arrival.`,
-          dueAt: iso(s.times.checkInAt),
-        }),
-      ),
   ];
   return {
     detector: 'building_incident',
@@ -203,6 +189,61 @@ export const proposeBuildingIncident = (
       'Nobody from Arbio or the cleaning partner touches heating, hot water, the lift or the building wiring (HOW_WE_WORK §11).',
     ],
     waitingReason: 'building_management',
+    expectedResolutionAt: null,
+  };
+};
+
+/** Dedupe key of the proactive child case for one guest of one incident. */
+export const incidentChildKey = (incidentId: string, reservationId: string): string =>
+  `incident_child:${incidentId}:${reservationId}`;
+
+/**
+ * A live child case for a guest affected by a building incident who did not report it (e.g.
+ * Daniel, arriving tonight): owned by Guest Communication, visible to the guest at once (like
+ * the incident), with one task to tell or warn that guest. No names, no codes.
+ */
+export const proposeIncidentChildCase = (
+  incident: Case,
+  guest: AffectedReservation,
+  data: ArbioDataSource,
+): ProposedCase => {
+  const unit = data.resolveUnit(guest.unitId);
+  const tz = unit?.timeZone ?? 'Europe/Berlin';
+  const reservation = data.reservation(guest.reservationId);
+  const checkInAt = reservation ? data.reservationTimes(reservation).checkInAt : null;
+  const unitName = unit?.name ?? guest.unitId;
+  const arriving = guest.relation === 'arriving';
+  const task: SubticketDraft =
+    arriving && checkInAt
+      ? {
+          kind: 'contact_guest',
+          owningTeam: GUEST_OWNER_TEAM,
+          description: `Warn the guest arriving ${toLocal(checkInAt, tz).date} in ${unitName} (${guest.reservationId}) before arrival.`,
+          dueAt: iso(checkInAt),
+        }
+      : {
+          kind: 'contact_guest',
+          owningTeam: GUEST_OWNER_TEAM,
+          description: `Tell the guest in ${unitName} (${guest.reservationId}) what applies to them and update them at least every 30 minutes (HOW_WE_WORK §11.3–4).`,
+        };
+  return {
+    detector: 'building_incident_child',
+    dedupeKey: incidentChildKey(incident.id, guest.reservationId),
+    title: `${incident.title}: guest ${arriving ? 'arriving in' : 'in'} ${unitName}`,
+    category: incident.category,
+    priority: incident.priority,
+    scope: 'reservation',
+    unitIds: [guest.unitId],
+    buildingId: incident.refs.buildingId,
+    propertyId: incident.refs.propertyId,
+    affectedReservations: [guest],
+    owningTeam: GUEST_OWNER_TEAM,
+    guestVisibility: 'always',
+    isBuildingEmergency: false,
+    subtickets: [task],
+    warnings: [],
+    notes: [`Proactive child case of building incident ${incident.id} (HOW_WE_WORK §11).`],
+    waitingReason: null,
     expectedResolutionAt: null,
   };
 };

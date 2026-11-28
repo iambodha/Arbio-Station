@@ -334,17 +334,26 @@ describe('tasks', () => {
     });
     const subticketId = added.case.subtickets[0]?.id ?? '';
     const handed = await run(world, {
-      type: 'HandOverTask',
+      type: 'HandOverTicket',
       caseId: c.id,
       actor: lena,
-      subticketId,
+      ticketId: subticketId,
       toTeam: 'property_management_de',
       reason: 'Technicians are PM',
     });
-    const task = handed.case.subtickets[0];
+    // Pending until the receiving team accepts it.
+    expect(handed.case.subtickets[0]?.owningTeam).toBe('guest_comm_de_at');
+    expect(handed.case.subtickets[0]?.pendingHandover?.toTeam).toBe('property_management_de');
+    const accepted = await run(world, {
+      type: 'AcceptHandover',
+      caseId: c.id,
+      actor: sophie,
+      ticketId: subticketId,
+    });
+    const task = accepted.case.subtickets[0];
     expect(task?.owningTeam).toBe('property_management_de');
     expect(task?.handovers).toHaveLength(1);
-    expect(handed.case.guestOwnerTeam).toBe('guest_comm_de_at');
+    expect(accepted.case.guestOwnerTeam).toBe('guest_comm_de_at');
     const done = await run(world, {
       type: 'CompleteSubticket',
       caseId: c.id,

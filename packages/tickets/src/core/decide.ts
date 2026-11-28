@@ -31,6 +31,23 @@ import {
   requestOwnerConsent,
   syncApprovalStatus,
 } from './decide-actions.js';
+import {
+  acceptHandover,
+  attachToIncident,
+  autoClose,
+  blockSubticket,
+  cancelSubticket,
+  claimTicket,
+  completeSubticket,
+  declineHandover,
+  handOverTask,
+  handOverTicket,
+  releaseBlocked,
+  releaseTicket,
+  startSubticket,
+  syncChildTicket,
+  syncParentTicket,
+} from './decide-tree.js';
 import { Draft } from './draft.js';
 import { isStaff } from './policy.js';
 import { applyPriorityFloors, findSubticket, higherPriority, pendingApprovals } from './queries.js';
@@ -167,26 +184,30 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       return active(draft) ?? addSubticket(command.subticket, draft, ctx);
     case 'HandOverTask':
       return handOverTask(command, draft, ctx);
+    case 'StartSubticket':
+      return startSubticket(command, draft);
+    case 'BlockSubticket':
+      return blockSubticket(command, draft);
     case 'CompleteSubticket':
       return completeSubticket(command, draft);
-    case 'CancelSubticket': {
-      const sub = findOpenSubticket(draft.state, command.subticketId);
-      if (!sub.ok) return sub.error;
-      draft.emit('SubticketCancelled', { subticketId: sub.value.id, reason: command.reason });
-      return null;
-    }
-    // Lane A implements these (ownership, subticket lifecycle, live child cases).
-    case 'StartSubticket':
-    case 'BlockSubticket':
+    case 'CancelSubticket':
+      return cancelSubticket(command, draft);
     case 'ClaimTicket':
+      return claimTicket(command, draft);
     case 'ReleaseTicket':
+      return releaseTicket(command, draft);
     case 'HandOverTicket':
+      return handOverTicket(command, draft, ctx);
     case 'AcceptHandover':
+      return acceptHandover(command, draft);
     case 'DeclineHandover':
+      return declineHandover(command, draft);
     case 'AttachToIncident':
+      return attachToIncident(command, draft);
     case 'SyncChildTicket':
+      return syncChildTicket(command, draft);
     case 'SyncParentTicket':
-      return domainError('NOT_IMPLEMENTED', `${command.type} is not implemented yet (lane A)`);
+      return syncParentTicket(command, draft);
     case 'RecordProposal':
       return recordProposal(command, draft);
     case 'RecordDecision':
@@ -585,7 +606,8 @@ export const buildSubticket = (t: SubticketDraft, c: Case, ctx: HandlerContext):
     assignee: t.assignee ?? null,
     pendingHandover: null,
     description: t.description,
-    status: 'open',
+    // Work that cannot start yet (e.g. waits for owner consent) is born blocked.
+    status: t.blockedBy ? 'blocked' : 'open',
     priority,
     dueAt: t.dueAt ?? iso(computeDueAt(priority, ctx.now, t.owningTeam, ctx.config)),
     jobId: t.jobId ?? null,
@@ -609,59 +631,6 @@ export const buildSubticket = (t: SubticketDraft, c: Case, ctx: HandlerContext):
 
 const addSubticket = (t: SubticketDraft, draft: Draft, ctx: HandlerContext): DomainError | null => {
   draft.emit('SubticketOpened', { subticket: buildSubticket(t, draft.state, ctx) });
-  return null;
-};
-
-const findOpenSubticket = (c: Case, subticketId: string): Result<Subticket, DomainError> => {
-  const sub = findSubticket(c, subticketId);
-  if (!sub) return err(domainError('UNKNOWN_SUBTICKET', `No subticket ${subticketId}`));
-  if (!isOpenSubticket(sub)) {
-    return err(domainError('SUBTICKET_NOT_OPEN', `Subticket ${subticketId} is ${sub.status}`));
-  }
-  return ok(sub);
-};
-
-const handOverTask = (
-  cmd: CommandOf<'HandOverTask'>,
-  draft: Draft,
-  ctx: HandlerContext,
-): DomainError | null => {
-  const task = findOpenSubticket(draft.state, cmd.subticketId);
-  if (!task.ok) return task.error;
-  if (task.value.owningTeam === cmd.toTeam) return null;
-  draft.emit('TaskHandedOver', {
-    subticketId: task.value.id,
-    fromTeam: task.value.owningTeam,
-    toTeam: cmd.toTeam,
-    reason: cmd.reason,
-    dueAt:
-      task.value.dueAt ?? iso(computeDueAt(task.value.priority, ctx.now, cmd.toTeam, ctx.config)),
-  });
-  return null;
-};
-
-const completeSubticket = (
-  cmd: CommandOf<'CompleteSubticket'>,
-  draft: Draft,
-): DomainError | null => {
-  const task = findOpenSubticket(draft.state, cmd.subticketId);
-  if (!task.ok) return task.error;
-  const actor = cmd.actor;
-  if (
-    task.value.needsLead &&
-    !(isStaff(actor) && actor.team === task.value.owningTeam && actor.roles.includes('lead'))
-  ) {
-    draft.emit('PolicyEvaluated', {
-      subject: 'complete_subticket',
-      actionType: null,
-      actionId: null,
-      allowed: false,
-      rule: 'needs_team_lead',
-      reason: `Only the ${task.value.owningTeam} lead may complete this subticket`,
-    });
-    return null;
-  }
-  draft.emit('SubticketCompleted', { subticketId: task.value.id, outcome: cmd.outcome ?? null });
   return null;
 };
 
@@ -774,6 +743,7 @@ const attachChild = (
       `Units ${outside.join(', ')} are not in building ${buildingId}`,
     );
   }
+  if (c.childCaseIds.includes(cmd.childCaseId)) return null; // idempotent
   draft.emit('ChildCaseAttached', {
     childCaseId: cmd.childCaseId,
     reservations: cmd.reservations,
@@ -797,13 +767,7 @@ const guestNotified = (cmd: CommandOf<'RecordGuestNotified'>, draft: Draft): Dom
       templateKey: cmd.templateKey ?? null,
     },
   });
-  if (
-    draft.state.status === 'resolved_pending_guest_notice' &&
-    closeBlockers(draft.state).length === 0
-  ) {
-    return draft.moveTo('closed', 'Fix confirmed and every guest told');
-  }
-  return null;
+  return autoClose(draft);
 };
 
 const guestReportsFixed = (
@@ -901,6 +865,13 @@ const externalReport = (
   draft.emit('ExternalPartyReported', {
     report: { at: draft.occurredAt, party: cmd.party, outcome: cmd.outcome, text: cmd.text },
   });
+  if (cmd.outcome.kind !== 'no_answer') {
+    releaseBlocked(
+      draft,
+      { kind: 'external_party', ref: cmd.party.name },
+      `${cmd.party.name} answered`,
+    );
+  }
   const kind = cmd.outcome.kind;
   const c = draft.state;
   if (kind === 'fixed') {
