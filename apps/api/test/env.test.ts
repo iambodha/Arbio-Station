@@ -83,3 +83,17 @@ describe('environment', () => {
     expect(() => loadEnv({ ...testEnvVars(), DATABASE_URL: 'mysql://x' })).toThrow(EnvError);
   });
 });
+
+describe('DEMO_CREDENTIALS_FILE', () => {
+  it('is only accepted with DEMO_MODE=true', () => {
+    expect(fails({ ...testEnvVars(), DEMO_CREDENTIALS_FILE: '/tmp/x.json' })).toContain(
+      'DEMO_CREDENTIALS_FILE',
+    );
+    const env = loadEnv({
+      ...testEnvVars(),
+      DEMO_MODE: 'true',
+      DEMO_CREDENTIALS_FILE: '/tmp/x.json',
+    });
+    expect(env.demoCredentialsFile).toBe('/tmp/x.json');
+  });
+});

@@ -124,6 +124,7 @@ export const buildBuildingView = (
       ticketKind: t.ticketKind,
       title: redactText(t.title, names),
       priority: t.priority,
+      priorityReasons: (t.priorityReasons ?? []).map((r) => redactText(r, names)),
       status: t.status,
       owningTeam: t.owningTeam,
       assignee: t.assignee,

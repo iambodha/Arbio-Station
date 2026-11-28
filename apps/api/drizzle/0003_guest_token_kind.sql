@@ -1,0 +1,2 @@
+ALTER TABLE "intake_log" DROP CONSTRAINT "intake_log_kind_check";--> statement-breakpoint
+ALTER TABLE "intake_log" ADD CONSTRAINT "intake_log_kind_check" CHECK ("intake_log"."kind" in ('guest_case', 'intent', 'external_event', 'occupancy_change', 'job_change', 'detector', 'guest_token'));

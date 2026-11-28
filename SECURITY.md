@@ -33,6 +33,24 @@ the code itself.
 | **Cross-site requests** | Strict origin allowlist (`ALLOWED_ORIGINS`, exact match, also on preflights); cookie-carrying writes without an `Origin` are refused; SameSite=Strict cookies; CSP `default-src 'none'`, HSTS, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `Cache-Control: no-store`. |
 | **Demo data mixing with real data** | Demo mode runs the station on its own in-memory database with a simulated clock; `/demo/reset` swaps in a fresh one. Production events are never read or written by the demo controls. |
 
+## Voice guest tokens
+
+`POST /intake/guest-token` lets the voice server (HMAC-signed, server-side only) get a guest
+token for a conversation it verified: the web guest app handed over its own token, or a phone
+caller confirmed the booking reference. It is the one place a non-staff caller obtains a guest
+token, so it is narrow: strict schema with exactly two verification kinds (an unconfirmed
+phone-number match gets nothing), 1-hour lifetime capped at check-out + 24 h, refused before
+check-in − 1 day and after the stay, 20/min per IP, the same guest scope as any guest link
+(no staff data, codes only on the guest's screen and never over an unverified line). Each issue
+is an insert-only `intake_log` receipt (link id, verification kind, conversation id; never the
+token). Residual risk: whoever holds `INTAKE_WEBHOOK_SECRET` can mint guest tokens for current
+reservations; that secret already lets its holder open cases and send intents, and must stay on
+the voice server (never in a browser, a prompt or a log).
+
+Demo only: `DEMO_CREDENTIALS_FILE` writes the demo staff passwords and TOTP secrets of the
+in-memory demo database to a 0600 file for `pnpm e2e`; the env parser refuses it without
+`DEMO_MODE` and in production.
+
 ## How 2FA works
 
 Staff accounts are provisioned by the seed script (team, role, staffId set server-side; TOTP

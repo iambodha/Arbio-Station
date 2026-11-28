@@ -100,6 +100,7 @@ the child's nextActor · otherwise assignee, else owning team. Full table:
 |---|---|
 | `id`, `ticketKind` | `cas-` + 12 hex; `incident \| case` |
 | `title`, `category`, `priority`, `scope` | priority `urgent \| high \| medium \| low`; scope `reservation \| unit \| building \| property` |
+| `priorityReasons` | human-readable reasons of the latest priority change (`PriorityChanged.reasons`); `[]` until re-assessed. Also on building-view ticket summaries |
 | `refs` | `{ reservationIds[], unitIds[], buildingId, propertyId }` |
 | `affectedReservations[]` | `{ reservationId, unitId, relation, language }`, relation `reporter \| in_stay \| arriving \| double_booked` |
 | `owningTeam`, `assignee`, `pendingHandover`, `shiftEndPrompt`, `nextActor` | ownership (§2) |

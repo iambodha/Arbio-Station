@@ -1,9 +1,15 @@
 import '@aikidosec/firewall';
 
+import { chmod, writeFile } from 'node:fs/promises';
 import { addHonoMiddleware, setUser } from '@aikidosec/firewall';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
-import { demoStaffSpecs, formatCredentials, provisionStaffAccounts } from './auth/provision.js';
+import {
+  credentialsJson,
+  demoStaffSpecs,
+  formatCredentials,
+  provisionStaffAccounts,
+} from './auth/provision.js';
 import { createRuntime } from './bootstrap.js';
 import { EnvError, loadEnv } from './env.js';
 import { redactString } from './logging/redact.js';
@@ -25,6 +31,11 @@ const main = async (): Promise<void> => {
       demoStaffSpecs(),
     );
     process.stdout.write(formatCredentials(accounts));
+    if (env.demoCredentialsFile) {
+      // Local demo / e2e only (env.ts refuses it without DEMO_MODE and in production).
+      await writeFile(env.demoCredentialsFile, credentialsJson(accounts), { mode: 0o600 });
+      await chmod(env.demoCredentialsFile, 0o600);
+    }
   }
 
   const app = createApp({ ...deps, zen: { addHonoMiddleware, setUser } });
