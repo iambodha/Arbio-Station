@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -57,10 +58,10 @@ export default defineConfig({
   resolve: {
     conditions: ['source', 'module', 'browser', 'development|production'],
     alias: {
-      '@arbio-station/contracts': new URL('../voice/packages/contracts/src/index.ts', import.meta.url).pathname,
+      '@arbio-station/contracts': fileURLToPath(new URL('../voice/packages/contracts/src/index.ts', import.meta.url)),
       // The tickets barrel includes a node-only data loader; stub its node imports for the browser.
-      'node:fs/promises': new URL('./src/shims/node-fs-promises.ts', import.meta.url).pathname,
-      'node:path': new URL('./src/shims/node-path.ts', import.meta.url).pathname,
+      'node:fs/promises': fileURLToPath(new URL('./src/shims/node-fs-promises.ts', import.meta.url)),
+      'node:path': fileURLToPath(new URL('./src/shims/node-path.ts', import.meta.url)),
     }
   },
   server: {

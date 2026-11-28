@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,14 +39,16 @@ const main = async (): Promise<number> => {
 
   // stdout carries the demo credentials: swallow it, keep stderr.
   const api: ChildProcess = spawn(
-    'pnpm',
-    ['exec', 'tsx', '--conditions=source', 'src/index.ts'],
+    process.execPath,
+    ['--import', 'tsx', '--conditions=source', 'src/index.ts'],
     { cwd: join(root, 'apps/api'), env: apiEnv, stdio: ['ignore', 'ignore', 'inherit'] },
   );
   const stop = () => {
     if (api.exitCode === null) api.kill('SIGTERM');
   };
   process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  const apiStopped = once(api, 'exit');
 
   try {
     let up = false;
@@ -67,8 +70,8 @@ const main = async (): Promise<number> => {
     }
     console.log(`API up on ${apiUrl} (DEMO_MODE, in-memory)`);
     const e2e = spawn(
-      'pnpm',
-      ['exec', 'tsx', '--conditions=source', join(root, 'scripts/e2e.ts')],
+      process.execPath,
+      ['--import', 'tsx', '--conditions=source', join(root, 'scripts/e2e.ts')],
       {
         cwd: join(root, 'apps/api'),
         env: {
@@ -80,9 +83,15 @@ const main = async (): Promise<number> => {
         stdio: 'inherit',
       },
     );
-    return await new Promise<number>((r) => e2e.on('exit', (code) => r(code ?? 1)));
+    return await new Promise<number>((r, reject) => {
+      e2e.on('exit', (code) => r(code ?? 1));
+      e2e.on('error', reject);
+    });
   } finally {
     stop();
+    await apiStopped;
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
     await rm(dir, { recursive: true, force: true });
   }
 };
