@@ -53,6 +53,10 @@ import {
   type TicketEvent,
   type TicketService
 } from '@arbio-station/v2t-tickets';
+import type { ArbioBridge } from './arbio/bridge.ts';
+import { speakableStatus } from './arbio/bridge.ts';
+import { redactCodes, redactCodesDeep, registerCodesFromSmartLocks } from './arbio/codeGuard.ts';
+import { backupAccessReply, detectIntentKinds } from './arbio/intents.ts';
 
 const MAX_DRAFTS_IN_MEMORY = 500;
 const MAX_TRACE_STEPS_PER_SESSION = 250;
@@ -347,6 +351,8 @@ export interface V2TOrchestratorOptions {
   onTraceStep?: (sessionId: string, step: ExecutionTraceStep) => void;
   warn?: (message: string) => void;
   fetchImpl?: typeof fetch;
+  /** When set (ARBIO_API_URL), the Arbio API is the system of record; the local store is a labelled demo/draft mirror. */
+  arbioBridge?: ArbioBridge;
 }
 
 export interface UpdateDraftInput {
@@ -435,6 +441,7 @@ export interface V2TOrchestrator {
   readonly triage: TriagePipeline;
   readonly tickets: TicketService;
   readonly playbooks: PlaybookEntry[];
+  readonly arbioBridge: ArbioBridge | undefined;
   setBroadcasters(hooks: {
     onDraftChanged?: (sessionId: string, draft: CaseDraftSnapshot) => void;
     onTicketStatusChanged?: (sessionId: string, tickets: GuestTicketStatusView[]) => void;
@@ -486,6 +493,7 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     : createArbioOpsStore({ dataset: getDefaultDataset() });
 
   const playbooks = loadDefaultPlaybooks();
+  registerCodesFromSmartLocks(arbioOps.getDataset().smartLocks);
 
   const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
   const allowLiveCalls =
@@ -1224,7 +1232,24 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     return { draft: structuredClone(validated), photo: structuredClone(photoEntry) };
   }
 
+  async function forwardToArbio(payload: CaseIntakePayload): Promise<void> {
+    const bridge = options.arbioBridge;
+    const sessionId = payload.case.sessionId;
+    if (!bridge || !sessionId) return;
+    try {
+      await bridge.sendGuestCase(sessionId, payload);
+    } catch {
+      warn('Arbio intake (guest-case) failed; the case stays only in the local draft mirror.');
+    }
+  }
+
   async function ingestPayload(payload: CaseIntakePayload): Promise<IngestResult> {
+    const local = await ingestPayloadLocal(payload);
+    await forwardToArbio(payload);
+    return local;
+  }
+
+  async function ingestPayloadLocal(payload: CaseIntakePayload): Promise<IngestResult> {
     if (options.ticketingApiUrl) {
       const targetUrl = `${options.ticketingApiUrl.replace(/\/+$/, '')}/api/cases`;
       const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -1598,9 +1623,37 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
           reservation: stay.reservation,
           nextArrival: stay.nextArrival,
           openJobs: stay.openJobs,
-          accessCodeStatus: stay.accessCodeStatus
+          accessCodeStatus: redactCodesDeep(stay.accessCodeStatus)
         }
       };
+    }
+
+    if (name === 'get_ticket_status' && options.arbioBridge) {
+      const bridge = options.arbioBridge;
+      if (!bridge.isVerified(input.sessionId)) {
+        return {
+          status: 'not_found',
+          retryable: false,
+          message:
+            'This conversation is not verified yet, so ticket details cannot be shared. Offer to pass the problem on, and ask for the booking reference (or arrival date and surname) if the guest wants an update.'
+        };
+      }
+      try {
+        const st = await bridge.status(input.sessionId);
+        if (!st) return { status: 'not_found', retryable: false, message: 'No status is available for this stay right now.' };
+        const spoken = speakableStatus(st);
+        return {
+          status: spoken.lines.length > 0 ? 'ok' : 'not_found',
+          retryable: false,
+          message:
+            spoken.lines.length > 0
+              ? 'Read these status lines to the guest as they are. Do not promise anything beyond them.'
+              : 'There is nothing new to report for this stay yet.',
+          data: { statusLines: spoken.lines, backupAccess: spoken.backupCodeReady ? backupAccessReply(true) : null }
+        };
+      } catch {
+        return { status: 'error', retryable: false, message: 'Status is temporarily unavailable; say the team has it and will update the app.' };
+      }
     }
 
     if (name === 'get_ticket_status') {
@@ -2032,6 +2085,30 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     return sources;
   }
 
+  const sentIntentKinds = new Map<string, Set<string>>();
+  function sendDetectedIntents(sessionId: string, utterance: string): void {
+    const bridge = options.arbioBridge;
+    if (!bridge) return;
+    const kinds = detectIntentKinds(utterance);
+    if (kinds.length === 0) return;
+    let sent = sentIntentKinds.get(sessionId);
+    if (!sent) {
+      if (sentIntentKinds.size >= MAX_DRAFTS_IN_MEMORY) {
+        const oldest = sentIntentKinds.keys().next().value;
+        if (oldest) sentIntentKinds.delete(oldest);
+      }
+      sent = new Set();
+      sentIntentKinds.set(sessionId, sent);
+    }
+    for (const kind of kinds) {
+      if (sent.has(kind)) continue;
+      sent.add(kind);
+      void bridge
+        .sendIntent(sessionId, kind, { details: { text: clampShort(utterance, 1000) } })
+        .catch(() => warn('Arbio intake (intent) failed.'));
+    }
+  }
+
   function observeGuestSpeech(
     sessionId: string,
     unitId: string,
@@ -2039,8 +2116,9 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     text: string,
     language: Language = 'en'
   ): void {
-    const cleaned = text.replace(/\s+/g, ' ').trim();
+    const cleaned = redactCodes(text.replace(/\s+/g, ' ').trim());
     if (!cleaned) return;
+    sendDetectedIntents(sessionId, cleaned);
     let buf = guestSpeechBuffers.get(sessionId);
     if (!buf) {
       if (guestSpeechBuffers.size >= MAX_DRAFTS_IN_MEMORY) {
@@ -2122,6 +2200,7 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     triage,
     tickets,
     playbooks,
+    arbioBridge: options.arbioBridge,
     setBroadcasters(hooks) {
       if (hooks.onDraftChanged) onDraftChanged = hooks.onDraftChanged;
       if (hooks.onTicketStatusChanged) onTicketStatusChanged = hooks.onTicketStatusChanged;

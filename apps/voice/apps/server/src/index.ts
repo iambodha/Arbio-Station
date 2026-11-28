@@ -6,6 +6,8 @@ import { createArbioStationServer } from './app';
 import { ConfigError, HUMAN_INTERPRETATION, loadServerConfig, providerConfigFrom, readVonagePrivateKey } from './config';
 import { recordingEnabled, SessionRecorder } from './recorder';
 import { createV2TOrchestrator } from './v2t';
+import { bridgeConfigFromEnv, createArbioBridge } from './arbio/bridge';
+import { redactCodes } from './arbio/codeGuard';
 import { bindContext, bindProviders } from './wiring';
 
 /**
@@ -13,7 +15,8 @@ import { bindContext, bindProviders } from './wiring';
  * `--env-file-if-exists` flag; this process never opens dotenv files. Only the optional
  * Vonage private key is read, from the operator-configured path, and never logged.
  */
-const log = (message: string): void => { console.log(`[arbio-station-server] ${message}`); };
+/** Every log line passes the code guard: no access/backup code is ever logged. */
+const log = (message: string): void => { console.log(`[arbio-station-server] ${redactCodes(message)}`); };
 
 async function main(): Promise<void> {
   const config = loadServerConfig(process.env);
@@ -23,8 +26,13 @@ async function main(): Promise<void> {
   if (providerConfig.qontextApiKey) contextOptions.qontextApiKey = providerConfig.qontextApiKey;
   if (providerConfig.qontextApiUrl) contextOptions.qontextApiUrl = providerConfig.qontextApiUrl;
   const baseContext = await bindContext(contextModule, contextOptions);
+  // ARBIO_API_URL + INTAKE_WEBHOOK_SECRET set → the Arbio API is the system of record.
+  // Unset → labelled local demo (in-process v2t-tickets store), as before.
+  const bridgeConfig = bridgeConfigFromEnv(process.env);
+  const arbioBridge = bridgeConfig ? createArbioBridge(bridgeConfig) : undefined;
   const v2t = createV2TOrchestrator({
     dataDir: config.dataDir,
+    ...(arbioBridge ? { arbioBridge } : {}),
     ...(config.arbioDataDir ? { arbioDataDir: config.arbioDataDir } : {}),
     providerConfig,
     ...(config.ticketingApiUrl ? { ticketingApiUrl: config.ticketingApiUrl } : {}),
@@ -80,6 +88,9 @@ async function main(): Promise<void> {
   log(`listening on http://${config.host}:${config.port}`);
   log(`configured (not live-validated): voice=${caps.voice} transcription=${caps.transcription} translation=${caps.translation} supervisor=${caps.supervisor} vonage=${caps.vonage}`);
   log(`human interpretation: ${HUMAN_INTERPRETATION} only`);
+  log(arbioBridge
+    ? 'tickets: Arbio API is the system of record (signed intake); local v2t store is a draft mirror only'
+    : 'tickets: LOCAL DEMO (ARBIO_API_URL unset): in-process v2t-tickets store, not the system of record');
   if (recorder) log(`RECORD_SESSIONS=true: local session audio/transcripts are written under ${recorder.root}`);
 
   let stopping = false;
