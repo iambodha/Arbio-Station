@@ -187,6 +187,31 @@ describe('tick: shift end prompts (config.staff from people.json, config.shift.p
     });
   });
 
+  it('a prompt ends when the ticket changes hands (release, claim, accepted handover)', async () => {
+    const world = await makeWorld();
+    const c = await openAnna(world);
+    await run(world, { type: 'ClaimTicket', caseId: c.id, actor: lena, ticketId: c.id });
+    world.clock.set(at('2026-11-28T14:30:00'));
+    await world.service.tickAll();
+    const released = await run(world, {
+      type: 'ReleaseTicket',
+      caseId: c.id,
+      actor: lena,
+      ticketId: c.id,
+      reason: 'Shift ends',
+    });
+    expect(released.case.escalations.filter((x) => x.step.startsWith('shift_end:'))).toEqual([]);
+    // Lena takes it back later the same day: no stale "hand over" for the old shift end.
+    const back = await run(world, {
+      type: 'ClaimTicket',
+      caseId: c.id,
+      actor: lena,
+      ticketId: c.id,
+    });
+    expect(back.case.nextActor.reason).not.toContain('hand this over');
+    expect(ofType(await world.service.tickAll(), 'ShiftEndPrompted')).toEqual([]);
+  });
+
   it('people not in config.staff (demo accounts) are never prompted', async () => {
     const world = await makeWorld();
     const c = await openAnna(world);

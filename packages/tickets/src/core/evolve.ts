@@ -8,6 +8,7 @@ import {
   deriveNextActor,
   deriveSubticketNextActor,
   handoverEscalationStep,
+  isShiftEndStep,
   shiftEndStep,
 } from './tree.js';
 
@@ -39,6 +40,15 @@ const mergeReservations = (
   for (const r of added) if (!out.some((x) => x.reservationId === r.reservationId)) out.push(r);
   return out;
 };
+
+/**
+ * Shift-end prompts are open prompts, not history (the events are the history): once the
+ * ticket changes hands they no longer apply.
+ */
+const dropShiftPrompts = (c: Case, ticketId: string): Case => ({
+  ...c,
+  escalations: c.escalations.filter((x) => !(x.ref === ticketId && isShiftEndStep(x.step))),
+});
 
 /** Applies a change to the root ticket or to one of its subtickets, by id. */
 const onTicket = (
@@ -185,14 +195,14 @@ const apply = (c: Case, e: CaseEvent): Case => {
     }
     case 'TicketClaimed':
       return onTicket(
-        c,
+        dropShiftPrompts(c, e.payload.ticketId),
         e.payload.ticketId,
         (r) => ({ ...r, assignee: e.payload.assignee }),
         (t) => ({ ...t, assignee: e.payload.assignee }),
       );
     case 'TicketReleased':
       return onTicket(
-        c,
+        dropShiftPrompts(c, e.payload.ticketId),
         e.payload.ticketId,
         (r) => ({ ...r, assignee: null }),
         (t) => ({ ...t, assignee: null }),
@@ -206,7 +216,7 @@ const apply = (c: Case, e: CaseEvent): Case => {
       );
     case 'HandoverAccepted':
       return onTicket(
-        c,
+        dropShiftPrompts(c, e.payload.ticketId),
         e.payload.ticketId,
         (r) => ({
           ...r,

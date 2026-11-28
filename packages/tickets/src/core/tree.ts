@@ -103,6 +103,8 @@ const HANDOVER_ESCALATED_STEP = 'handover_escalated:';
 /** `escalations[].step` for a shift-end prompt of one assignee. */
 export const shiftEndStep = (assignee: string): string => `${SHIFT_END_STEP}${assignee}`;
 
+export const isShiftEndStep = (step: string): boolean => step.startsWith(SHIFT_END_STEP);
+
 /** `escalations[].step` for an escalated handover, naming who it went to. */
 export const handoverEscalationStep = (to: Pick<NextActor, 'kind' | 'id'>): string =>
   `${HANDOVER_ESCALATED_STEP}${to.kind}:${to.id}`;
@@ -323,7 +325,8 @@ const externalActor = (c: Case): NextActor => {
       ticketId: c.id,
     };
   }
-  if (c.parent?.nextActor?.kind === 'external_party') {
+  // Only when the incident itself waits externally: its nextActor then never comes from a child.
+  if (c.parent?.status === 'waiting_on_external' && c.parent.nextActor?.kind === 'external_party') {
     return {
       ...c.parent.nextActor,
       reason: `The building incident waits on ${c.parent.nextActor.id}`,

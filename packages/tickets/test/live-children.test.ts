@@ -165,6 +165,41 @@ describe('live child cases under a building incident', () => {
     expect((await get(t, t.sarahId)).status).toBe('in_progress');
   });
 
+  it('a child copies the incident’s external party only while the incident itself waits on it', async () => {
+    const t = await tree();
+    await run(t.world, {
+      type: 'ChangeStatus',
+      caseId: t.incidentId,
+      actor: sophie,
+      to: 'in_progress',
+      reason: 'On it',
+    });
+    await run(t.world, {
+      type: 'SetExpectedResolution',
+      caseId: t.sarahId,
+      actor: lena,
+      at: '2026-11-28T11:00:00.000Z',
+      precision: 'time',
+      waitingReason: 'technician_visit',
+      reason: 'Own electric heater delivery',
+    });
+    await run(t.world, {
+      type: 'ChangeStatus',
+      caseId: t.sarahId,
+      actor: lena,
+      to: 'waiting_on_external',
+      reason: 'Heater delivery',
+    });
+    const sarah = await get(t, t.sarahId);
+    expect(sarah.status).toBe('waiting_on_external');
+    expect(sarah.nextActor).toMatchObject({
+      kind: 'external_party',
+      id: 'technician',
+      ticketId: t.sarahId,
+      reason: 'Waiting for the technician',
+    });
+  });
+
   it('the incident’s fix confirms each child (by parent_incident); a child closes only when its guest is told; the incident closes last', async () => {
     const t = await tree();
     await tell(t, t.danielId, DANIEL, 'warning');
