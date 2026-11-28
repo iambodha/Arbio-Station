@@ -16,6 +16,7 @@ import { type DomainError, domainError } from '../domain/errors.js';
 import type { CaseEvent } from '../domain/events.js';
 import { GuestCaseInputSchema } from '../domain/guest-case.js';
 import { isTerminal } from '../domain/status.js';
+import { assessBuildingScope, proposeBuildingIncident } from '../incidents/candidates.js';
 import { planCleaningForReservationChange } from '../jobs/cleaning-rules.js';
 import type { InMemoryJobPlan, JobChange } from '../jobs/job-plan.js';
 import type { IdGenerator } from '../shared/ids.js';
@@ -242,6 +243,117 @@ export class CaseService {
     const ids = await this.#deps.store.caseIds();
     const cases = await Promise.all(ids.map((id) => this.get(id)));
     return cases.filter((c): c is Case => c !== null);
+  }
+
+  /**
+   * Merges a unit case into a building incident: the incident checks the merge rule
+   * (same building, shared system, same category), then the child is marked merged.
+   */
+  async mergeIntoIncident(
+    childId: string,
+    incidentId: string,
+    actor: Actor,
+  ): Promise<Result<{ readonly incident: Case; readonly child: Case }, DomainError>> {
+    const child = await this.get(childId);
+    if (!child) return err(domainError('CASE_NOT_FOUND', childId));
+    const attached = await this.#apply({
+      type: 'AttachChildCase',
+      caseId: incidentId,
+      actor,
+      childCaseId: childId,
+      childCategory: child.category,
+      reservations: child.affectedReservations.map((r) => ({
+        ...r,
+        relation: 'reporter' as const,
+      })),
+      unitIds: [...child.refs.unitIds],
+      conversationIds: [...child.linkedConversationIds],
+    });
+    if (!attached.ok) return attached;
+    const merged = await this.#apply({
+      type: 'MergeIntoIncident',
+      caseId: childId,
+      actor,
+      incidentId,
+    });
+    if (!merged.ok) return merged;
+    return ok({ incident: attached.value.case, child: merged.value.case });
+  }
+
+  /**
+   * HOW_WE_WORK §11.2: if the problem is the building, not the flat, open (or join) the
+   * building incident and link every guest in the building now or arriving soon.
+   */
+  async escalateToBuildingIncident(
+    caseId: string,
+    actor: Actor,
+  ): Promise<Result<{ readonly incident: Case; readonly child: Case }, DomainError>> {
+    const c = await this.get(caseId);
+    if (!c) return err(domainError('CASE_NOT_FOUND', caseId));
+    const assessment = assessBuildingScope(c, this.#deps.data, this.#config);
+    if (!assessment) {
+      return err(
+        domainError(
+          'MERGE_NOT_ALLOWED',
+          `No shared building system for ${c.category} in ${c.refs.buildingId}`,
+        ),
+      );
+    }
+    const existing = (await this.list()).find(
+      (x) =>
+        x.scope === 'building' &&
+        !isTerminal(x.status) &&
+        x.refs.buildingId === assessment.buildingId &&
+        x.category === assessment.category,
+    );
+    let incidentId = existing?.id;
+    if (!incidentId) {
+      const proposal = proposeBuildingIncident(
+        assessment,
+        [c],
+        this.#deps.data,
+        this.#deps.clock.now(),
+        this.#config,
+      );
+      const opened = await this.openProactive(proposal, actor);
+      if (!opened.ok) return opened;
+      incidentId = opened.value.case.id;
+    }
+    return this.mergeIntoIncident(caseId, incidentId, actor);
+  }
+
+  /**
+   * Opens a proposed case, or attaches its tasks and warnings to an open case of the same
+   * category for the same reservation (e.g. a cleaning conflict on an early check-in case).
+   */
+  async openOrAttach(
+    proposal: ProposedCase,
+    actor: Actor = SYSTEM_ACTOR,
+  ): Promise<Result<CaseResult, DomainError>> {
+    if (this.#byDedupeKey.has(proposal.dedupeKey)) return this.openProactive(proposal, actor);
+    const reservationIds = new Set(proposal.affectedReservations.map((r) => r.reservationId));
+    const target = (await this.list()).find(
+      (c) =>
+        !isTerminal(c.status) &&
+        c.category === proposal.category &&
+        c.refs.reservationIds.some((r) => reservationIds.has(r)),
+    );
+    if (!target) return this.openProactive(proposal, actor);
+    this.#byDedupeKey.set(proposal.dedupeKey, target.id);
+    let last: Result<CaseResult, DomainError> = ok({ case: target, events: [] });
+    for (const task of proposal.tasks) {
+      last = await this.#apply({ type: 'AddTask', caseId: target.id, actor, task });
+      if (!last.ok) return last;
+    }
+    for (const w of proposal.warnings) {
+      last = await this.#apply({ type: 'RaiseWarning', caseId: target.id, actor, ...w });
+      if (!last.ok) return last;
+    }
+    for (const text of proposal.notes) {
+      last = await this.#apply({ type: 'AddInternalNote', caseId: target.id, actor, text });
+      if (!last.ok) return last;
+    }
+    return last;
   }
 
   /** Runs time-based rules on every case that is not closed, cancelled or merged. */

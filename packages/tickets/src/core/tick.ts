@@ -115,11 +115,14 @@ const buildingEmergency = (draft: Draft, ctx: TickContext, fire: Fire) => {
     if (reservation && reached(ctx.now, ctx.data.reservationTimes(reservation).checkOutAt))
       continue;
     const last = lastNoticeFor(c, r.reservationId);
-    const due = last
+    const firstDue = last
       ? addMinutes(new Date(last), rules.guestUpdateEveryMinutes)
       : addMinutes(new Date(c.createdAt), rules.firstGuestMessageMinutes);
-    if (!reached(ctx.now, due)) continue;
-    fire(`guest_update:${r.reservationId}:${last ?? 'first'}`, (timerKey) =>
+    if (!reached(ctx.now, firstDue)) continue;
+    // "At least every 30 minutes": while nobody writes, remind again every 30 minutes.
+    const slot = Math.floor(minutesBetween(firstDue, ctx.now) / rules.guestUpdateEveryMinutes);
+    const due = addMinutes(firstDue, slot * rules.guestUpdateEveryMinutes);
+    fire(`guest_update:${r.reservationId}:${last ?? 'first'}:${slot}`, (timerKey) =>
       draft.emit(
         'GuestUpdateDue',
         { reservationId: r.reservationId, dueAt: iso(due), lastNoticeAt: last },

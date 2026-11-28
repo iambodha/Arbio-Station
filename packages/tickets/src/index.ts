@@ -17,6 +17,7 @@ export { type TickOptions, tick } from './core/tick.js';
 export { createArbioDataSource } from './data/in-memory.js';
 export { DataPackError, loadArbioDataSource, loadArbioPack } from './data/load.js';
 export type { ArbioDataSource, ResolvedUnit, StayInWindow } from './data/source.js';
+export { detectLowLockBatteries, findBackupCodeConflict } from './detectors/lock-battery.js';
 export {
   type Action,
   ActionSchema,
@@ -56,6 +57,17 @@ export {
   GuestCaseInputSchema,
 } from './domain/guest-case.js';
 export { closeBlockers, STATUS_TRANSITIONS } from './domain/status.js';
+export { type GuestView, toGuestView } from './guest-view/project.js';
+export { type GuestLanguage, TEMPLATES } from './guest-view/templates.js';
+export { GUEST_TIPS, type GuestTip } from './guest-view/tips.js';
+export {
+  assessBuildingScope,
+  type BuildingScopeAssessment,
+  findIncidentCandidates,
+  type IncidentCandidate,
+  proposeBuildingIncident,
+  sharedSystemFor,
+} from './incidents/candidates.js';
 export {
   assessArrivalReadiness,
   assessLateCheckout,
@@ -69,10 +81,17 @@ export {
   type JobPlan,
   type JobPlanEvent,
 } from './jobs/job-plan.js';
-
 export { CaseService, type CaseServiceDeps } from './service/case-service.js';
 export { type EventStore, InMemoryEventStore } from './service/event-store.js';
-
 export { type IdGenerator, randomIdGenerator, SequentialIdGenerator } from './shared/ids.js';
 export { err, ok, type Result } from './shared/result.js';
 export { type Clock, SimulatedClock, systemClock } from './shared/time.js';
+export {
+  eventKey,
+  type ReplayOptions,
+  type ReplayReport,
+  replaySituations,
+  type SituationEvent,
+  type SituationHandler,
+  situationEvents,
+} from './simulation/harness.js';
