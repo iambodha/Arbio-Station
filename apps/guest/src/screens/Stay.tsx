@@ -32,7 +32,7 @@ export default function Stay() {
   const facts: [string, string][] = [
     [t('stay.fact.arrival'), `${formatDate(stay.arrival, day, tz)}, ${stay.checkInTime}`],
     [t('stay.fact.departure'), `${formatDate(stay.departure, day, tz)}, ${stay.checkOutTime}`],
-    [t('stay.fact.guests'), (['adults', 'children', 'infants', 'pets'] as const).filter(k => g[k] > 0).map(k => t(`stay.guests.${k}`, { n: g[k] })).join(', ')],
+    [t('stay.fact.guests'), (['adults', 'children', 'infants', 'pets'] as const).filter(k => g[k] > 0).map(k => t(`stay.guests.${k}${g[k] === 1 ? '.one' : ''}`, { n: g[k] })).join(', ')],
     [t('stay.fact.place'), [stay.unitName, stay.floor !== null ? t('stay.floor', { n: stay.floor }) : null].filter(Boolean).join(', ')],
     [t('stay.fact.channel'), stay.channel],
   ];

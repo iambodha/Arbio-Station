@@ -118,7 +118,7 @@ function scheduleConfirm(caseId: string, questionId: string, optionId: string, s
     if (!t || q?.id !== questionId || q.answeredOptionId !== optionId) return; // demo was reset or answered differently
     const text = `Technician confirmed for ${dayLabel(start.day)} ${start.from}.`;
     commit(s, {
-      ...t, status: 'waiting', waitingOn: 'vendor', dueBy: zoned(start.day, start.from, zoneOf(t.unitId)).toISOString(), guestStatus: 'Technician confirmed',
+      ...t, status: 'waiting', waitingOn: 'vendor', dueBy: zoned(start.day, start.from, zoneOf(t.unitId)).toISOString(), guestStatus: 'Technician confirmed, arriving',
       timeline: [...t.timeline, { at: now().toISOString(), actor: 'arbio-station', kind: 'guest-update', text, guestVisible: true }],
     }, { type: 'issue', title: t.title, body: text });
   }, CONFIRM_AFTER_MS);

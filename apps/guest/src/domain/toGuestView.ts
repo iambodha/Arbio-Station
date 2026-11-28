@@ -6,6 +6,7 @@ import { GuestStayViewSchema, LocaleSchema } from './types';
 import type { GuestStayView } from './types';
 
 const STATUSES = ['operational', 'out_of_order', 'maintenance', 'not_available', 'to_be_replaced'] as const;
+const CHANNELS: Record<string, string> = { bookingcom: 'Booking.com', airbnbOfficial: 'Airbnb', homeaway: 'Vrbo', expedia: 'Expedia', direct: 'Arbio (direct)' };
 const LAYER_ORDER = { property: 0, building: 1, unit: 2 } as const;
 
 /**
@@ -59,7 +60,7 @@ export function toGuestView(reservationId: string, opts: { unlockBackupKey?: boo
       adults: r.guest.composition.adults, children: r.guest.composition.children,
       infants: r.guest.composition.infants, pets: r.guest.composition.pets,
     },
-    channel: r.channelName,
+    channel: CHANNELS[r.channelName] ?? r.channelName,
     lifecycle: lifecycleOf(r, at),
     night: nightOf(r, at, ru.timeZone),
     wifi: ru.wifi && { ssid: ru.wifi.ssid, password: ru.wifi.password, routerLocation: ru.wifi.routerLocation },

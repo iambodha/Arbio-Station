@@ -57,8 +57,10 @@ export default function Requests() {
         {REQUEST_CATALOG.filter(c => c.showWhen(stay)).map(({ kind, price }) => {
           const r = latest(kind);
           const status = r?.status;
+          const offer = status === 'unavailable' && typeof r?.payload.alternative === 'string'; // we offer another flat: the guest's turn
+          const yourTurn = offer || status === 'awaiting_payment' || (status === 'available' && kind !== 'pet');
           const shownPrice = (r?.price ?? price)?.amount;
-          const isOpen = open === kind || status === 'confirmed';
+          const isOpen = open === kind || status === 'confirmed' || (yourTurn && open !== `-${kind}`);
           const id = `req-${kind}`;
           return (
             <li key={kind}>
@@ -67,7 +69,7 @@ export default function Requests() {
                 <div className="flex items-baseline justify-between gap-4">
                   <h2 className="ark-t-display-18">
                     <button type="button" className="ark-focusable rounded-sm text-left" aria-expanded={isOpen} aria-controls={id}
-                      onClick={() => setOpen(isOpen ? null : kind)}>{t(`requests.kind.${kind}`)}</button>
+                      onClick={() => setOpen(isOpen ? `-${kind}` : kind)}>{t(`requests.kind.${kind}`)}</button>
                   </h2>
                   {shownPrice !== undefined && (
                     <span className="ark-t-mono-14 shrink-0">{money(shownPrice)}
@@ -77,12 +79,12 @@ export default function Requests() {
                 </div>
                 <div className="ark-t-display-14 mt-1 flex items-center justify-between gap-4 text-[var(--ark-text-subtle)]">
                   <span className="flex items-center gap-2">
-                    {status && <><StatusDot tone={TONE[status]} /><span>{t(`requests.status.${status}`)}</span></>}
+                    {status && <><StatusDot tone={offer ? 'lime' : TONE[status]} /><span>{t(offer ? 'requests.status.offer' : `requests.status.${status}`)}</span></>}
                   </span>
                   {kind !== 'change_booking' && !isOpen && (
-                    <TextLink onClick={() => setOpen(kind)}>{t('requests.open')}</TextLink>
+                    <TextLink onClick={() => setOpen(kind)}>{t(r ? 'requests.show' : 'requests.open')}</TextLink>
                   )}
-                  {isOpen && status !== 'confirmed' && <TextLink onClick={() => setOpen(null)}>{t('requests.hide')}</TextLink>}
+                  {isOpen && status !== 'confirmed' && <TextLink onClick={() => setOpen(`-${kind}`)}>{t('requests.hide')}</TextLink>}
                 </div>
                 {isOpen && <div id={id} className="mt-4"><RowBody kind={kind} stay={stay} r={r} a={actions} /></div>}
               </div>

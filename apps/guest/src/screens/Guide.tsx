@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
-import { useT } from '../i18n/i18n';
+import { getLocale, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
@@ -16,7 +16,8 @@ export default function Guide() {
   const { stay, reservationId } = useStay();
   const { hash } = useLocation();
   const [q, setQ] = useState('');
-  const sections = useMemo(() => buildSections(stay, t), [stay, t]);
+  const locale = getLocale();
+  const sections = useMemo(() => buildSections(stay, t), [stay, t, locale]); // t is stable; locale busts the memo
   const shown = searchGuide(sections, q);
 
   useEffect(() => {
