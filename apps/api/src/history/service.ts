@@ -24,6 +24,9 @@ import {
   tsQueryText,
 } from '../context/index.js';
 import { contentHash, evidenceIdOf, sourceIdOf } from '../data/import/ids.js';
+import { createSecretScrubber } from '../data/import/runtime-secrets.js';
+import { forEachString } from '../data/import/scrub.js';
+import { type AccessSecretCipher, placeholderPattern } from '../db/access-secrets.js';
 import type { Db } from '../db/client.js';
 import {
   conversations,
@@ -32,6 +35,7 @@ import {
   feedback,
   historicalResolutions,
   type SourceLineage,
+  type StoredRedaction,
   sources,
   units,
 } from '../db/evidence-schema.js';
@@ -41,12 +45,17 @@ import {
  * ranking like the context engine (relation + full text + verified outcome + recency).
  * `recordResolution` and `recordFeedback` store experience and index it as evidence; they never
  * touch policy, approvals or authorization (A-023): nothing here writes events or policy rows.
+ * Every free-text field they receive goes through the importer's secret pipeline
+ * (`createSecretScrubber`, SEC-005) first: only the scrubbed text is stored, hashed, indexed or
+ * returned, and found secrets are vaulted in the same transaction.
  */
 
 export type CreateFeedbackInput = z.infer<typeof CreateFeedbackRequestSchema>;
 
 export interface HistoryServiceDeps {
   readonly db: Db;
+  /** Vault cipher (seals secrets found in recorded text, fingerprints known values). */
+  readonly cipher: AccessSecretCipher;
   readonly now?: () => Date;
   /** Mints `fbk_` ids (default: random 32 hex). */
   readonly newFeedbackId?: () => string;
@@ -134,9 +143,11 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
   const now = deps.now ?? (() => new Date());
   const newFeedbackId = deps.newFeedbackId ?? (() => `fbk_${randomBytes(16).toString('hex')}`);
   const caseAnchors = deps.caseAnchors ?? legacyTicketTreeAnchors(db);
+  const scrubber = createSecretScrubber({ cipher: deps.cipher, now });
 
   /** Writes a staff-visible source + one evidence row for Station-made experience. */
   const indexAsEvidence = async (
+    tx: Db,
     ctx: RequestContext,
     spec: {
       readonly recordTable: string;
@@ -158,7 +169,11 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
       fields: spec.fields.filter((f) => f.value.length > 0),
     };
     const hash = contentHash(content);
-    await db
+    const redactions: StoredRedaction[] = [];
+    forEachString(content, (text, path) => {
+      if (placeholderPattern().test(text)) redactions.push({ path, reason: 'secret' });
+    });
+    await tx
       .insert(sources)
       .values({
         tenantId: ctx.tenantId,
@@ -180,12 +195,12 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
         unitIds: [...spec.unitIds],
         anchorIds: [...spec.anchors],
         content,
-        redactions: [],
+        redactions,
         sourceLineage: lineage(spec.recordId, content),
       })
       .onConflictDoNothing();
     const excerpt = clip(spec.text, 4000);
-    await db
+    await tx
       .insert(evidence)
       .values({
         tenantId: ctx.tenantId,
@@ -467,9 +482,8 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
           : r.verdict === 'not_resolved'
             ? 'not_resolved'
             : 'unknown';
-      const attempted = [...(input.attemptedActions ?? r.actionIds.map((a) => `action ${a}`))];
+      const rawAttempted = [...(input.attemptedActions ?? r.actionIds.map((a) => `action ${a}`))];
       const occurredAt = new Date(r.verifiedAt);
-      const sig = input.signature;
       const anchors = [
         ...new Set(
           [s.reservationId, ...chain, s.deviceId, ...(s.contactIds ?? [])].filter(
@@ -477,72 +491,109 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
           ),
         ),
       ];
-      const sourceId = await indexAsEvidence(ctx, {
-        recordTable: 'historical_resolutions',
-        recordId: r.id,
-        sourceType: 'resolution',
-        title: `Resolved: ${sig.symptom}`,
-        text: `${sig.symptom}. ${r.summary}`,
-        at: occurredAt,
-        anchors,
-        unitIds: unitId ? [unitId] : [],
-        reservationId: s.reservationId ?? null,
-        verifiedOutcome: verified,
-        fields: [
-          { label: 'Problem', value: `${sig.category} · ${sig.objectLabel ?? 'unknown'}` },
-          { label: 'Symptom', value: sig.symptom },
-          { label: 'Verdict', value: `${r.verdict} (${r.method})` },
-          { label: 'Summary', value: r.summary },
-          { label: 'Attempted', value: attempted.join('\n') },
-        ],
-      });
-      const [row] = await db
-        .insert(historicalResolutions)
-        .values({
-          tenantId: ctx.tenantId,
-          id: r.id,
-          resolutionId: r.id,
-          caseId: r.caseId,
-          problemId: r.problemId,
-          category: sig.category,
-          objectLabel: sig.objectLabel,
-          symptom: sig.symptom,
-          problemSignature: `${sig.category}:${sig.objectLabel ?? 'unknown'}:${sig.symptom}`,
-          summary: r.summary,
-          outcome,
-          verified,
-          verificationMethod: r.method,
-          attemptedActions: attempted,
-          attemptedActionsText: attempted.join(' '),
-          occurredAt,
-          timeToResolveMinutes: r.timeToResolveMinutes,
-          costMinor: r.cost?.amountMinor ?? null,
-          costCurrency: r.cost?.currency ?? null,
+      const stored = await db.transaction(async (tx) => {
+        // SEC-005: scrub every free-text field before it is stored, hashed or indexed.
+        const { fields: clean } = await scrubber.scrub(
+          tx,
+          ctx.tenantId,
+          {
+            table: 'historical_resolutions',
+            recordId: r.id,
+            reservationId: s.reservationId ?? null,
+            unitId,
+            nodeIds: chain,
+          },
+          {
+            summary: r.summary,
+            symptom: input.signature.symptom,
+            objectLabel: input.signature.objectLabel ?? '',
+            ...Object.fromEntries(rawAttempted.map((a, i) => [`attemptedActions/${i}`, a])),
+          } as Record<string, string>,
+        );
+        const summary = clean.summary ?? '';
+        const symptom = clean.symptom ?? '';
+        const objectLabel = input.signature.objectLabel === null ? null : (clean.objectLabel ?? '');
+        const attempted = rawAttempted.map((_, i) => clean[`attemptedActions/${i}`] ?? '');
+        const category = input.signature.category;
+        const sourceId = await indexAsEvidence(tx, ctx, {
+          recordTable: 'historical_resolutions',
+          recordId: r.id,
+          sourceType: 'resolution',
+          title: `Resolved: ${symptom}`,
+          text: `${symptom}. ${summary}`,
+          at: occurredAt,
+          anchors,
+          unitIds: unitId ? [unitId] : [],
           reservationId: s.reservationId ?? null,
-          unitId,
-          buildingId,
-          propertyId,
-          deviceId: s.deviceId ?? null,
-          contactIds: [...(s.contactIds ?? [])],
-          workOrderId: null,
-          sourceId,
-          sourceLineage: lineage(r.id, r),
-        })
-        .onConflictDoNothing()
-        .returning();
-      const stored =
-        row ??
-        (
-          await db
-            .select()
-            .from(historicalResolutions)
-            .where(
-              and(
-                eq(historicalResolutions.tenantId, ctx.tenantId),
-                eq(historicalResolutions.id, r.id),
-              ),
-            )
-        )[0];
+          verifiedOutcome: verified,
+          fields: [
+            { label: 'Problem', value: `${category} · ${objectLabel ?? 'unknown'}` },
+            { label: 'Symptom', value: symptom },
+            { label: 'Verdict', value: `${r.verdict} (${r.method})` },
+            { label: 'Summary', value: summary },
+            { label: 'Attempted', value: attempted.join('\n') },
+          ],
+        });
+        const [row] = await tx
+          .insert(historicalResolutions)
+          .values({
+            tenantId: ctx.tenantId,
+            id: r.id,
+            resolutionId: r.id,
+            caseId: r.caseId,
+            problemId: r.problemId,
+            category,
+            objectLabel,
+            symptom,
+            problemSignature: `${category}:${objectLabel ?? 'unknown'}:${symptom}`,
+            summary,
+            outcome,
+            verified,
+            verificationMethod: r.method,
+            attemptedActions: attempted,
+            attemptedActionsText: attempted.join(' '),
+            occurredAt,
+            timeToResolveMinutes: r.timeToResolveMinutes,
+            costMinor: r.cost?.amountMinor ?? null,
+            costCurrency: r.cost?.currency ?? null,
+            reservationId: s.reservationId ?? null,
+            unitId,
+            buildingId,
+            propertyId,
+            deviceId: s.deviceId ?? null,
+            contactIds: [...(s.contactIds ?? [])],
+            workOrderId: null,
+            sourceId,
+            // Hash of the stored (scrubbed) content only, never of the raw input.
+            sourceLineage: lineage(r.id, {
+              id: r.id,
+              verdict: r.verdict,
+              method: r.method,
+              verifiedAt: r.verifiedAt,
+              category,
+              objectLabel,
+              symptom,
+              summary,
+              attempted,
+            }),
+          })
+          .onConflictDoNothing()
+          .returning();
+        return (
+          row ??
+          (
+            await tx
+              .select()
+              .from(historicalResolutions)
+              .where(
+                and(
+                  eq(historicalResolutions.tenantId, ctx.tenantId),
+                  eq(historicalResolutions.id, r.id),
+                ),
+              )
+          )[0]
+        );
+      });
       if (!stored) throw new EvidenceServiceError('conflict', 'resolution not stored');
       return resolutionHit(stored, 1, 'Recorded resolution');
     },
@@ -556,52 +607,74 @@ export const createHistoryService = (deps: HistoryServiceDeps) => {
       const id = newFeedbackId();
       const createdBy: ActorRef = actorRefOf(ctx.actor);
       const createdAt = now();
-      const sourceId = await indexAsEvidence(ctx, {
-        recordTable: 'feedback',
-        recordId: id,
-        sourceType: 'feedback',
-        title: `Correction (${input.category.replace(/_/g, ' ')}) on ${input.target.kind}`,
-        text: `${input.correction}\nWhy: ${input.rationale}`,
-        at: createdAt,
-        anchors: [],
-        unitIds: [],
-        reservationId: null,
-        verifiedOutcome: null,
-        fields: [
-          { label: 'Target', value: `${input.target.kind} ${input.target.id}` },
-          { label: 'Category', value: input.category },
-          { label: 'Original recommendation', value: input.originalRecommendation ?? '' },
-          { label: 'Correction', value: input.correction },
-          { label: 'Rationale', value: input.rationale },
-        ],
-      });
-      await db.insert(feedback).values({
-        tenantId: ctx.tenantId,
-        id,
-        caseId: input.caseId ?? null,
-        runId: input.runId ?? null,
-        targetKind: input.target.kind,
-        targetId: input.target.id,
-        category: input.category,
-        originalRecommendation: input.originalRecommendation ?? null,
-        correction: input.correction,
-        rationale: input.rationale,
-        createdBy: createdBy as unknown as Record<string, unknown>,
-        laterOutcome: null,
-        sourceId,
-        createdAt,
-        sourceLineage: lineage(id, input),
+      const stored = await db.transaction(async (tx) => {
+        // SEC-005: scrub every free-text field before it is stored, hashed or indexed.
+        const { fields: clean } = await scrubber.scrub(
+          tx,
+          ctx.tenantId,
+          { table: 'feedback', recordId: id },
+          {
+            originalRecommendation: input.originalRecommendation ?? '',
+            correction: input.correction,
+            rationale: input.rationale,
+          },
+        );
+        const originalRecommendation =
+          input.originalRecommendation === undefined || input.originalRecommendation === null
+            ? null
+            : clean.originalRecommendation;
+        const { correction, rationale } = clean;
+        const sourceId = await indexAsEvidence(tx, ctx, {
+          recordTable: 'feedback',
+          recordId: id,
+          sourceType: 'feedback',
+          title: `Correction (${input.category.replace(/_/g, ' ')}) on ${input.target.kind}`,
+          text: `${correction}\nWhy: ${rationale}`,
+          at: createdAt,
+          anchors: [],
+          unitIds: [],
+          reservationId: null,
+          verifiedOutcome: null,
+          fields: [
+            { label: 'Target', value: `${input.target.kind} ${input.target.id}` },
+            { label: 'Category', value: input.category },
+            { label: 'Original recommendation', value: originalRecommendation ?? '' },
+            { label: 'Correction', value: correction },
+            { label: 'Rationale', value: rationale },
+          ],
+        });
+        const values = {
+          caseId: input.caseId ?? null,
+          runId: input.runId ?? null,
+          targetKind: input.target.kind,
+          targetId: input.target.id,
+          category: input.category,
+          originalRecommendation,
+          correction,
+          rationale,
+        };
+        await tx.insert(feedback).values({
+          tenantId: ctx.tenantId,
+          id,
+          ...values,
+          createdBy: createdBy as unknown as Record<string, unknown>,
+          laterOutcome: null,
+          sourceId,
+          createdAt,
+          sourceLineage: lineage(id, values),
+        });
+        return values;
       });
       return {
         id: id as Feedback['id'],
         tenantId: ctx.tenantId,
-        caseId: (input.caseId ?? null) as Feedback['caseId'],
-        runId: (input.runId ?? null) as Feedback['runId'],
+        caseId: stored.caseId as Feedback['caseId'],
+        runId: stored.runId as Feedback['runId'],
         target: input.target,
         category: input.category,
-        originalRecommendation: input.originalRecommendation ?? null,
-        correction: input.correction,
-        rationale: input.rationale,
+        originalRecommendation: stored.originalRecommendation,
+        correction: stored.correction,
+        rationale: stored.rationale,
         createdBy,
         createdAt: createdAt.toISOString(),
         laterOutcome: null,

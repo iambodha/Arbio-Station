@@ -11,7 +11,7 @@ import { sourceIdOf } from '../../src/data/import/ids.js';
 import { rowsOf } from '../../src/db/access-secrets.js';
 import type { Database } from '../../src/db/client.js';
 import { createHistoryService, type HistoryService } from '../../src/history/index.js';
-import { guestCtx, importedDatabase, SNAPSHOT, staffCtx, TENANT } from './fixture.js';
+import { guestCtx, importedDatabase, SNAPSHOT, staffCtx, TENANT, TEST_CIPHER } from './fixture.js';
 
 const src = (table: string, id: string) => sourceIdOf(TENANT, table, id);
 
@@ -41,6 +41,7 @@ describe('history service (D-006, D-015, A-022, A-023)', () => {
     let n = 0;
     history = createHistoryService({
       db: database.db,
+      cipher: TEST_CIPHER,
       now: () => SNAPSHOT,
       newFeedbackId: () => `fbk_test${String(++n).padStart(8, '0')}`,
     });

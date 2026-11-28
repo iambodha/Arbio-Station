@@ -69,7 +69,7 @@ export interface ScrubOptions {
   readonly countryOfNode: (nodeId: string) => string | undefined;
 }
 
-const statusAt = (from: Date | null, until: Date | null, at: Date): string => {
+export const statusAt = (from: Date | null, until: Date | null, at: Date): string => {
   if (until && until.getTime() <= at.getTime()) return 'expired';
   if (from && from.getTime() > at.getTime()) return 'scheduled';
   return from || until ? 'active' : 'unknown';

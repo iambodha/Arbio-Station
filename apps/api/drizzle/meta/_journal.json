@@ -57,6 +57,13 @@
       "when": 1795907716772,
       "tag": "0007_evidence_scope_refs",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795908084044,
+      "tag": "0008_access_secret_writer",
+      "breakpoints": true
     }
   ]
 }

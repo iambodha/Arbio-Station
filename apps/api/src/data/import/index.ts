@@ -12,5 +12,12 @@ export {
   packFilePath,
 } from './importer.js';
 export type { ArbioPack } from './pack-types.js';
+export {
+  candidateTokens,
+  createSecretScrubber,
+  type RuntimeScrubResult,
+  type RuntimeScrubScope,
+  type SecretScrubber,
+} from './runtime-secrets.js';
 export { detectSecretsInText, SecretDictionary } from './scrub.js';
 export type { TableReport } from './write.js';
