@@ -57,6 +57,37 @@ const RESERVATION_ID = /^rsv-[0-9a-f]{12}$/;
 const clamp = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
 const clean = (s: string, max: number): string => clamp(redactCodes(s.trim()), max);
 
+const CATEGORY_LABEL: Readonly<Record<CaseCategory, string>> = {
+  access: 'Access', 'heating-hot-water': 'Heating / hot water', electricity: 'Electricity',
+  'water-leak': 'Water', appliance: 'Appliance', 'internet-tv': 'Internet / TV', cleanliness: 'Cleaning',
+  supplies: 'Supplies', 'noise-neighbours': 'Noise', pests: 'Pests', safety: 'Safety', booking: 'Booking',
+  billing: 'Billing', information: 'Question', other: 'Guest report',
+};
+
+/** Staff-facing text without internal ids, redaction markers or the triage model's filler. */
+export const tidyStaffText = (s: string): string =>
+  s
+    .replace(/\b(?:unt|rsv|bld|prp|sml|slc)-[0-9a-f]{6,}\b/gi, '')
+    .replace(/\[code\],?\s*/gi, '')
+    .replace(/\bGuest the guest\b/gi, 'The guest')
+    .replace(/\bin unit\s*(?=[,.\s])/gi, '')
+    .replace(/\s+,/g, ',')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+/**
+ * A short ticket title a person can scan: "Plumbing: clogged sink". Uses the triage
+ * subcategory, else the problem phrase after "reported/reports/…", else the category.
+ */
+export function voiceTitle(category: CaseCategory, subcategory: string | undefined, summary: string): string {
+  const label = CATEGORY_LABEL[category] ?? 'Guest report';
+  const human = (x: string) => x.replace(/[-_]+/g, ' ').trim().replace(/^./, (ch) => ch.toLowerCase());
+  if (subcategory && subcategory.trim()) return clamp(`${label}: ${human(subcategory)}`, 140);
+  const m = /\b(?:has reported|reported|reports|is reporting|says|complains? (?:about|that))\s+(?:that\s+)?(?:an?\s+|the\s+)?([^.;\n]{3,90})/i.exec(tidyStaffText(summary));
+  if (m?.[1]) return clamp(`${label}: ${m[1].trim().replace(/[,\s]+$/, '')}`, 140);
+  return `${label} (voice report)`;
+}
+
 /** Maps one triage extraction to the core's strict GuestCaseInput. Null when there is no core reservation. */
 export function toGuestCaseInput(
   payload: CaseIntakePayload,
@@ -65,8 +96,7 @@ export function toGuestCaseInput(
   const reservationId = ids.reservationId ?? payload.case.reservationId ?? null;
   if (!reservationId || !RESERVATION_ID.test(reservationId)) return null;
   const c = payload.case;
-  const summary = clean(c.summary, 4000);
-  const firstSentence = summary.split(/(?<=[.!?])\s/)[0] ?? summary;
+  const summary = clean(tidyStaffText(c.summary), 4000);
   const severity = c.guestImpact === 'safety' || c.guestImpact === 'cannot-use' ? 'severe' : c.guestImpact === 'partial-use' ? 'major' : 'minor';
   const guestRequests: NonNullable<GuestCaseInput['guestRequests']> = c.proposedActions
     .map((a) => a.type as string)
@@ -86,7 +116,7 @@ export function toGuestCaseInput(
     reportedAt: c.createdAt,
     language: c.language,
     category: CATEGORY_MAP[c.category] ?? 'other',
-    title: clamp(firstSentence || 'Guest report via voice', 140),
+    title: clean(voiceTitle(c.category, c.subcategory, c.summary), 140),
     summary,
     suggestedPriority: PRIORITY_MAP[c.urgency.level] ?? 'medium',
     symptoms: c.facts.slice(0, 20).map((f) => clean(`${f.key}: ${f.value}`, 500)),
@@ -119,6 +149,8 @@ interface ConversationState {
   guestToken?: string;
   extractions: number;
   intents: number;
+  /** Category + priority + title of the last guest case sent: identical re-extractions are not re-sent. */
+  lastCaseSignature?: string;
 }
 
 export interface ArbioBridge {
@@ -195,7 +227,13 @@ export function createArbioBridge(config: BridgeConfig): ArbioBridge {
         reservationId: s.link.reservationId,
       });
       if (!input) return null;
-      return intake.guestCase(input);
+      // Triage re-extracts every few turns; each send makes the core record another proposal
+      // (another inbox card). Only send when what staff would decide on has changed.
+      const signature = `${input.category}|${input.suggestedPriority}|${input.title}`;
+      if (signature === s.lastCaseSignature) return null;
+      const result = await intake.guestCase(input);
+      s.lastCaseSignature = signature;
+      return result;
     },
     async sendIntent(sessionId, kind, extra = {}) {
       const s = state(sessionId);

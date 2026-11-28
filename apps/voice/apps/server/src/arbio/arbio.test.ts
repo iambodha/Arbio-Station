@@ -4,7 +4,7 @@ import { hmacSha256Hex } from '@arbio-station/api-client';
 import { GuestCaseInputSchema, IntentSchema } from '@arbio-station/tickets';
 import type { CaseIntakePayload } from '@arbio-station/contracts';
 import { describe, expect, it } from 'vitest';
-import { createArbioBridge, requestGuestToken, speakableStatus, toGuestCaseInput } from './bridge.ts';
+import { createArbioBridge, requestGuestToken, speakableStatus, toGuestCaseInput, voiceTitle } from './bridge.ts';
 import { containsKnownCode, redactCodes, redactCodesDeep, registerCodesFromSmartLocks } from './codeGuard.ts';
 import { backupAccessReply, detectIntentKinds } from './intents.ts';
 import { confirmPhoneCaller, linkPhoneCall } from './phone.ts';
@@ -53,6 +53,16 @@ function payload(overrides: Partial<CaseIntakePayload['case']> = {}): CaseIntake
 }
 
 describe('intake mapping (voice → core GuestCaseInput / Intent)', () => {
+  it('builds a short staff title without ids, redaction markers or filler', () => {
+    const summary = 'Guest the guest, currently staying in unit unt-6afae923ccc8 until November 29, [code], has reported a clogged sink. Water drains slowly.';
+    expect(voiceTitle('water-leak', undefined, summary)).toBe('Water: clogged sink');
+    expect(voiceTitle('appliance', 'washing-machine', summary)).toBe('Appliance: washing machine');
+    expect(voiceTitle('other', undefined, 'Nothing to extract here')).toBe('Guest report (voice report)');
+    const input = toGuestCaseInput(payload({ summary, category: 'water-leak' }), { conversationId: 's', extractionId: 'e', reservationId: RSV });
+    expect(input?.title).toBe('Water: clogged sink');
+    expect(input?.summary).not.toMatch(/unt-|\[code\]|Guest the guest/);
+  });
+
   it('maps a triage extraction to a schema-valid GuestCaseInput', () => {
     const input = toGuestCaseInput(payload(), { conversationId: 'sess-1', extractionId: 'ext-1', reservationId: RSV });
     const parsed = GuestCaseInputSchema.parse(input);
@@ -71,7 +81,10 @@ describe('intake mapping (voice → core GuestCaseInput / Intent)', () => {
     const bridge = createArbioBridge({ baseUrl: BASE, secret: SECRET, fetch: f.fetch, now: () => NOW });
     bridge.setLink('sess-1', { reservationId: RSV, verification: 'verified', method: 'guest_token' }, 'guest-token-not-real-0000');
     await bridge.sendGuestCase('sess-1', payload());
-    await bridge.sendGuestCase('sess-1', payload());
+    // An identical re-extraction is not re-sent (it would only add a duplicate inbox card)…
+    expect(await bridge.sendGuestCase('sess-1', payload())).toBeNull();
+    // …a changed one (here: higher urgency) is.
+    await bridge.sendGuestCase('sess-1', payload({ urgency: { level: 'P0', baseLevel: 'P2', modifiers: [], reason: 'worse' } }));
     await bridge.sendIntent('sess-1', 'guest_reports_still_broken', { details: { text: 'still broken' } });
     await bridge.sendIntent('sess-1', 'guest_requests_late_checkout');
     expect(f.calls.map((c) => c.url)).toEqual([
