@@ -70,6 +70,11 @@ export const GuestCaseInputSchema = z.strictObject({
   demandedCompensation: DemandedCompensationSchema.nullable().default(null),
   impact: ImpactSchema.nullable().default(null),
   confidence: z.number().min(0).max(1),
+  /**
+   * The guest said yes to "Shall I send this to the Arbio team?" (docs/product/CONTRACTS.md §4).
+   * Voice/chat intake without it is refused by the API.
+   */
+  guestConfirmed: z.boolean().default(false),
 });
 export type GuestCaseInput = z.infer<typeof GuestCaseInputSchema>;
 /** What callers may send (defaults not yet applied). */

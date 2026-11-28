@@ -46,3 +46,14 @@ export const disabledNotifier: Notifier = {
   channel: 'none',
   send: async () => ({ delivered: false, channel: 'none', reason: 'not_configured' }),
 };
+
+export interface NotifierEnv {
+  readonly SMTP_URL?: string | undefined;
+  readonly SMTP_FROM?: string | undefined;
+}
+
+/**
+ * The notifier for this process. FROZEN signature: apps/api calls it once at boot.
+ * Until the SMTP channel lands (platform workstream) it returns `disabledNotifier`.
+ */
+export const notifierFromEnv = (_env: NotifierEnv): Notifier => disabledNotifier;
