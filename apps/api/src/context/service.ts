@@ -474,8 +474,9 @@ export const createContextService = (deps: ContextServiceDeps) => {
     if (matches.length === 0) return { hits: [], more: false };
 
     const perSource = Math.max(1, query.perSource ?? 2);
-    const fetchLimit = (window.offset + window.limit + 1) * (perSource === 1 ? 4 : 3) + 20;
-    const rows = await db
+    // The per-source cap is a window in SQL (rank within the source), applied BEFORE the page
+    // offset/limit, so a long thread can never crowd out other sources or end paging early.
+    const ranked = db
       .select({
         id: evidence.id,
         tenantId: evidence.tenantId,
@@ -492,17 +493,21 @@ export const createContextService = (deps: ContextServiceDeps) => {
         contentHash: evidence.contentHash,
         verifiedOutcome: evidence.verifiedOutcome,
         freshnessState: evidence.freshnessState,
-        score,
-        textScore: text,
-        hitReservation: tierHit('reservation'),
-        hitUnit: tierHit('unit'),
-        hitGuest: tierHit('guest'),
-        hitBuilding: tierHit('building'),
-        hitProperty: tierHit('property'),
-        hitContact: tierHit('contact'),
-        hitCity: tierHit('city'),
-        pinned: isPinned,
-        expired,
+        score: score.as('score'),
+        textScore: text.as('text_score'),
+        hitReservation: tierHit('reservation').as('hit_reservation'),
+        hitUnit: tierHit('unit').as('hit_unit'),
+        hitGuest: tierHit('guest').as('hit_guest'),
+        hitBuilding: tierHit('building').as('hit_building'),
+        hitProperty: tierHit('property').as('hit_property'),
+        hitContact: tierHit('contact').as('hit_contact'),
+        hitCity: tierHit('city').as('hit_city'),
+        pinned: isPinned.as('pinned'),
+        expired: expired.as('expired'),
+        sourceRank:
+          sql<number>`row_number() over (partition by ${evidence.sourceId} order by ${score} desc, ${evidence.id} asc)`.as(
+            'source_rank',
+          ),
       })
       .from(evidence)
       .innerJoin(
@@ -519,16 +524,16 @@ export const createContextService = (deps: ContextServiceDeps) => {
           ...typeFilter,
         ),
       )
-      .orderBy(desc(score), asc(evidence.id))
-      .limit(fetchLimit);
+      .as('ranked');
+    const rows = await db
+      .select()
+      .from(ranked)
+      .where(sql`${ranked.sourceRank} <= ${perSource}`)
+      .orderBy(desc(ranked.score), asc(ranked.id))
+      .limit(window.limit + 1)
+      .offset(window.offset);
 
-    const perSourceCount = new Map<string, number>();
-    const kept = rows.filter((r) => {
-      const n = perSourceCount.get(r.sourceId) ?? 0;
-      perSourceCount.set(r.sourceId, n + 1);
-      return n < perSource;
-    });
-    const page = kept.slice(window.offset, window.offset + window.limit);
+    const page = rows.slice(0, window.limit);
     const hits = page.map((r, i): RetrievalHit => {
       const signals: RetrievalSignals = {
         sameReservation: r.hitReservation,
@@ -565,7 +570,7 @@ export const createContextService = (deps: ContextServiceDeps) => {
         },
       };
     });
-    return { hits, more: kept.length > window.offset + window.limit };
+    return { hits, more: rows.length > window.limit };
   };
 
   return {

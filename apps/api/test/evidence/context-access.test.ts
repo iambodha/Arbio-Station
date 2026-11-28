@@ -136,6 +136,59 @@ describe('getSource: linked case ids are authorized, not leaked (R-W1 major 3)',
   });
 });
 
+describe('paging with the per-source cap (R-W1 minor: overfetch)', () => {
+  let database: Database;
+  let svc: ContextService;
+  const LONG = src('emails', '809c7b4d-424e-4c9c-a73a-828c40769c48');
+  const OTHER = src('emails', '9acba215-6b9d-4140-afae-b387688639c7');
+  const clone = (sourceId: string, count: number, authority: number) =>
+    database.exec(`
+      insert into evidence (tenant_id, id, source_id, source_type, visibility, title, excerpt, captured_at,
+        content_hash, anchor_ids, authority, source_lineage)
+      select e.tenant_id, 'evd_flamingo_' || substr(md5(e.source_id), 1, 6) || '_' || g, e.source_id,
+        e.source_type, 'staff', 'Flamingo thread', 'flamingomarker span ' || g, e.captured_at,
+        e.content_hash, '{}'::text[], ${authority}, e.source_lineage
+      from (select * from evidence where tenant_id = '${TENANT}' and source_id = '${sourceId}' limit 1) e,
+        generate_series(1, ${count}) g`);
+
+  beforeAll(async () => {
+    ({ database } = await importedDatabase());
+    svc = createContextService({ db: database.db, now: () => SNAPSHOT });
+    // Reviewer probe 4: 100 high-scoring spans of one source, one weak match of another.
+    await clone(LONG, 100, 1);
+    await clone(OTHER, 1, 0.1);
+  });
+  afterAll(() => database.close());
+
+  it('a long thread no longer hides later sources or ends paging early', async () => {
+    const page = await svc.rankEvidence(
+      staffCtx(),
+      { query: { text: 'flamingomarker' } },
+      { limit: 20 },
+    );
+    expect(page.data.map((d) => d.sourceId)).toEqual([LONG, LONG, OTHER]);
+    expect(page.nextCursor).toBeNull();
+  });
+
+  it('cursor paging walks exactly the capped list', async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i += 1) {
+      const p = await svc.rankEvidence(
+        staffCtx(),
+        { query: { text: 'flamingomarker' } },
+        { limit: 1, cursor },
+      );
+      seen.push(...p.data.map((d) => `${d.rank}:${d.sourceId}`));
+      cursor = p.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual([`1:${LONG}`, `2:${LONG}`, `3:${OTHER}`]);
+    const one = await svc.retrieve(staffCtx(), { text: 'flamingomarker', perSource: 1 });
+    expect(one.map((h) => h.item.sourceId)).toEqual([LONG, OTHER]);
+  });
+});
+
 describe('case resolution is tenant-scoped (R-W1 major 4)', () => {
   let database: Database;
   const OWN_CASE = 'cas_legacyown0001';
