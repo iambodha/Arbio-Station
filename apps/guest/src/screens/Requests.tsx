@@ -58,7 +58,7 @@ export default function Requests() {
           const r = latest(kind);
           const status = r?.status;
           const offer = status === 'unavailable' && typeof r?.payload.alternative === 'string'; // we offer another flat: the guest's turn
-          const yourTurn = offer || status === 'awaiting_payment' || (status === 'available' && kind !== 'pet');
+          const yourTurn = offer || status === 'awaiting_payment' || status === 'available';
           const shownPrice = (r?.price ?? price)?.amount;
           const isOpen = open === kind || status === 'confirmed' || (yourTurn && open !== `-${kind}`);
           const id = `req-${kind}`;

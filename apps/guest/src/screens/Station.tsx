@@ -38,10 +38,12 @@ export default function Station() {
   // After setLocale, so the confirmation is already in the new language.
   const switchTo = (l: Locale) => { setLocale(l); add(local({ from: 'system', text: tNow('station.langSwitched', { lang: autonym(l) }) })); };
 
+  const started = useRef(false);
+  const queued = useRef<string[]>([]); // typed while connecting: flushed after start()
   const send = (text: string) => {
     add(local({ from: 'guest', text })); // optimistic: typed text shows at once; the live session's echo is skipped
     const l = parseLocaleCommand(text);
-    if (l) switchTo(l); else voice.current?.sendText(text);
+    if (l) switchTo(l); else if (!started.current) queued.current.push(text); else voice.current?.sendText(text);
   };
 
   useEffect(() => {
@@ -58,6 +60,8 @@ export default function Station() {
     });
     void v.start({ locale: getLocale(), unitId: stay.unitId }).then(() => {
       if (gone) return;
+      started.current = true;
+      queued.current.splice(0).forEach(x => v.sendText(x));
       setStatus(v.live ? 'live' : 'demo');
       if (v.live && isDemo(params)) console.info('[station] human join link:', v.humanLink); // carries a token: demo only
       const q = params.get('q')?.trim();
