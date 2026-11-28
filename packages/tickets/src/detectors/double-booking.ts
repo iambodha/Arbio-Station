@@ -63,7 +63,6 @@ export const detectDoubleBookings = (
           };
         });
         const firstDeadline = warnings.map((w) => w.dueAt).sort()[0] ?? null;
-        const region = resolved.region.propertyManagementTeam;
         out.push({
           detector: 'double_booking',
           dedupeKey: `double_booking:${unit.resourceId}:${[a.resourceId, b.resourceId].sort().join(':')}`,
@@ -112,10 +111,10 @@ export const detectDoubleBookings = (
               ...(firstDeadline ? { dueAt: firstDeadline } : {}),
             },
             {
-              kind: 'inform_owner',
-              team: region,
+              kind: 'move_cleaning',
+              team: 'central_ops',
               description:
-                'Tell Property Management which flat stays empty after the move (HOW_WE_WORK §10.6).',
+                'After the move: make sure the cleanings of both flats are right, block the empty flat and tell Property Management (HOW_WE_WORK §10.6).',
               priority: 'medium',
             },
           ],

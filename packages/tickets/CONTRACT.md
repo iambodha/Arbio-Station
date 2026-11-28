@@ -152,10 +152,21 @@ policy decision, **including denials**. Events are the audit log and the staff t
 
 ## 7. Guest view (core → guest app / voice)
 
-`toGuestView(case, reservationId)` → `{ reservationId, language, status, headline, nextStep,
-timeWindow?, tips[] }`, text from templates only (en + de). Never contains internal notes,
-costs, staff names, owner info or other guests' data. Returns `null` when the guest should
-see nothing yet.
+`toGuestView(case, reservationId, { data, incident? })` → `{ reservationId, language, status,
+headline, nextStep, timeWindow: { until, text } | null, tips[], updatedAt }`, text from
+templates only (en + de, else en). Never contains internal notes, costs, staff names, owner
+info or other guests' data. Returns `null` when the guest should see nothing yet (not their
+case, or a proactive case Guest Communication has not told them about). For a merged child
+case pass its incident: the guest sees the incident, only what applies to them.
+
+Example (Daniel, arriving into the front building incident):
+
+```json
+{ "language": "en", "status": "waiting_for_partner",
+  "headline": "Before you arrive: the heating and hot water in the building is being repaired by the building management.",
+  "nextStep": "Expected to work again: Monday 30 November. We will tell you before your arrival whether it works again.",
+  "timeWindow": { "until": "2026-11-30T07:00:00.000Z", "text": "Monday 30 November" }, "tips": [] }
+```
 
 ## Open questions
 
@@ -169,3 +180,6 @@ see nothing yet.
 8. **Double booking**: which booking moves? We suggest the one booked later; Central Ops decides.
 9. **Early check-in** free or paid (HOW_WE_WORK §2 says pages disagree): not modelled; the action has no amount.
 10. Should guests see proactive cases (e.g. lock battery) before staff told them? Today: only building incidents are visible immediately.
+11. **Cleaning duration**: median of past departure cleanings per unit (Top 7: 213 min) vs. unit notes ("3h"). OK to trust the plan's history?
+12. **Technician estimates** ("180 EUR call-out plus hours") are not structured; who enters the estimated amount that drives the owner-budget check?
+13. **Voice/playbook integration**: should the bot send `ProposeAction` directly, or a higher-level intent the core maps to actions?

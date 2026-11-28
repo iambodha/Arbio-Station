@@ -154,7 +154,7 @@ describe('Scenario S08: double booking found ahead of time', () => {
       ['find_replacement_unit', 'central_ops'],
       ['contact_guest', 'guest_comm_de_at'],
       ['decide_compensation', 'guest_experience'],
-      ['inform_owner', 'property_management_de'],
+      ['move_cleaning', 'central_ops'],
     ]);
     expect(opened.tasks[1]?.description).toContain('Kanalblick Loft (same building same type)');
   });

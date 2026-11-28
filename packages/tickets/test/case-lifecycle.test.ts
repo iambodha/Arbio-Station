@@ -249,6 +249,34 @@ describe('state machine', () => {
   });
 });
 
+describe('cancel and guarded targets', () => {
+  it('merged, cancelled and resolved need their own commands; Cancel is terminal', async () => {
+    const world = await makeWorld();
+    const c = await openAnna(world);
+    for (const to of ['merged', 'cancelled', 'resolved_pending_guest_notice'] as const) {
+      const e = mustFail(await world.service.execute({ type: 'ChangeStatus', caseId: c.id, actor: lena, to, reason: 'x' }));
+      expect(e.code).toBe('INVALID_TRANSITION');
+    }
+    const cancelled = await run(world, { type: 'Cancel', caseId: c.id, actor: lena, reason: 'Duplicate of another case' });
+    expect(cancelled.case.status).toBe('cancelled');
+    expect(cancelled.case.waitingOn).toBe('none');
+    const after = mustFail(await world.service.execute({ type: 'AddTask', caseId: c.id, actor: lena, task: { kind: 'other', team: 'guest_comm_de_at', description: 'x' } }));
+    expect(after.code).toBe('CASE_IS_TERMINAL');
+    expect(mustFail(await world.service.execute({ type: 'Reopen', caseId: c.id, actor: lena, reason: 'x' })).code).toBe('NOTHING_TO_REOPEN');
+  });
+
+  it('a closed case can be reopened', async () => {
+    const world = await makeWorld();
+    const c = await openAnna(world);
+    await run(world, { type: 'GuestReportsFixed', caseId: c.id, actor: guestOf('rsv-3eeb36b503f1'), reservationId: 'rsv-3eeb36b503f1' });
+    const closed = await run(world, { type: 'RecordGuestNotified', caseId: c.id, actor: bot, reservationId: 'rsv-3eeb36b503f1', kind: 'resolution', channel: 'chat' });
+    expect(closed.case.status).toBe('closed');
+    const reopened = await run(world, { type: 'Reopen', caseId: c.id, actor: lena, reason: 'F.28 is back' });
+    expect(reopened.case.status).toBe('in_progress');
+    expect(reopened.case.fix.confirmedAt).toBeNull();
+  });
+});
+
 describe('tasks', () => {
   it('hands work to a team, not a person; Guest Communication stays guest owner', async () => {
     const world = await makeWorld();
