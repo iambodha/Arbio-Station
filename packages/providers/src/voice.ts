@@ -1301,6 +1301,11 @@ export async function connectVoice(
       responsePayload['sources'] = speakableSources;
     }
 
+    const schedulingForTool =
+      pending.name === 'capture_case_update'
+        ? FunctionResponseScheduling.SILENT
+        : FunctionResponseScheduling.WHEN_IDLE;
+
     try {
       session.sendToolResponse({
         functionResponses: [
@@ -1310,7 +1315,7 @@ export async function connectVoice(
             response: responsePayload,
             ...(isExtendedThinkingModel
               ? {}
-              : { scheduling: FunctionResponseScheduling.WHEN_IDLE }),
+              : { scheduling: schedulingForTool }),
           },
         ],
       });
@@ -1867,7 +1872,7 @@ export async function connectVoice(
     VOICE_SYSTEM_PROMPT,
     `Initial guest language preference: ${LANGUAGE_LABELS[language]} (${language}).`,
     hasExtendedToolCallback
-      ? `Runtime read-only & draft tools available: get_unit_context(query), get_stay_status(), get_ticket_status(), capture_case_update(summary?, category?, facts?, attemptedSteps?, readyToSubmit?), search_public_web(query), and ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use them once per distinct apartment fact or stay lookup needed by the conversation (do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), call capture_case_update as soon as you learn concrete issue facts so the guest sees their live case summary, never guess unverified details, and never disclose staff-private info.`
+      ? `Optional read-only tools available when needed: get_unit_context(query), ${CONTEXT_LOOKUP_TOOL_NAME}(query), get_stay_status(), get_ticket_status(), search_public_web(query), and silent background note capture_case_update(...). Stay natural and conversational; only call a lookup when a specific fact is needed and never retry a not_found or error result.`
       : hasContextLookupTool
         ? `Runtime read-only context tool available: ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use it once per distinct apartment fact needed by the conversation (you may look up different facts on later questions, but do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), and never guess unverified details.`
         : 'No context lookup tool is registered in this session; never invent apartment-specific facts, codes, or promises without grounded context.',

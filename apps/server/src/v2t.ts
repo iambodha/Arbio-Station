@@ -449,6 +449,10 @@ export interface V2TOrchestrator {
   listUnitsCatalog(): UnitSummary[];
   getOrCreateDraft(sessionId: string, unitId: string, reservationId?: string): CaseDraftSnapshot;
   updateDraft(input: UpdateDraftInput): CaseDraftSnapshot;
+  /** Zero-latency background guest speech observer: keeps live case draft updated off the audio hot-path. */
+  observeGuestSpeech(sessionId: string, unitId: string, reservationId: string | undefined, text: string): void;
+  /** Concise guest-safe ArbioOps excerpt fallback for units without a dedicated house-guide fixture. */
+  searchGuestHouseExcerpts(unitId: string, query: string): SourceReference[];
   addPhoto(input: AddPhotoInput): Promise<{ draft: CaseDraftSnapshot; photo: CaseDraftSnapshot['photos'][number] }>;
   submitDraft(input: SubmitDraftInput): Promise<SubmitDraftResult>;
   getGuestTicketsForSession(unitId: string, reservationId?: string): GuestTicketStatusView[];
@@ -1456,7 +1460,6 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
         };
       }
 
-      const guestCtx = arbioOps.getUnitContext(input.unitId, 'guest', query);
       const sources: SourceReference[] = [];
       const seenIds = new Set<string>();
 
@@ -1478,12 +1481,19 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
         }
       }
 
+      // If this unit has its own dedicated house-guide fixture (e.g. kastanienhof-3b) and we already found
+      // authoritative matches, do NOT pollute the response with another unit's aliased JSON dump.
+      const isNonArbioFixtureUnit =
+        input.unitId === 'kastanienhof-3b' || input.unitId === 'demo-unit-01';
+      const guestCtx = isNonArbioFixtureUnit && sources.length > 0
+        ? null
+        : arbioOps.getUnitContext(input.unitId, 'guest', query);
+
       if (guestCtx) {
         const rankedArticles = guestCtx.knowledgeArticles
           .filter((a) => (a.relevanceScore ?? 0) > 0)
           .slice(0, 3);
-        const topArticles = rankedArticles.length > 0 ? rankedArticles : guestCtx.knowledgeArticles.slice(0, 2);
-        for (const art of topArticles) {
+        for (const art of rankedArticles) {
           if (sources.length >= 4 || seenIds.has(art.resourceId)) continue;
           seenIds.add(art.resourceId);
           sources.push({
@@ -1879,6 +1889,136 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     ];
   }
 
+  const guestSpeechBuffers = new Map<string, string[]>();
+
+  function searchGuestHouseExcerpts(unitId: string, query: string): SourceReference[] {
+    if (unitId === 'kastanienhof-3b' || unitId === 'demo-unit-01') return [];
+    const guestCtx = arbioOps.getUnitContext(unitId, 'guest', query);
+    if (!guestCtx) return [];
+
+    const q = query.toLowerCase();
+    const sources: SourceReference[] = [];
+    const pushExcerpt = (id: string, title: string, excerpt: string): void => {
+      const cleaned = clampShort(excerpt, 500);
+      if (!cleaned || sources.length >= 3 || sources.some((s) => s.id === id)) return;
+      sources.push({
+        id,
+        title: clampShort(title, 120),
+        unitId,
+        version: 'arbio-ops-guest-v1',
+        excerpt: cleaned,
+        kind: 'house',
+        maySpeak: true,
+        mayDisplay: true
+      });
+    };
+
+    if (/\b(wi-?fi|wlan|internet|router|password|passwort|network)\b/i.test(q) && guestCtx.wifi) {
+      pushExcerpt(
+        `${unitId}-wifi`,
+        `${guestCtx.unitName} Wi-Fi`,
+        `Network: ${guestCtx.wifi.ssid ?? 'see router'}. Password: ${guestCtx.wifi.password ?? 'see unit card'}. ${guestCtx.wifi.routerLocation ?? ''} ${guestCtx.wifi.instructions ?? ''}`
+      );
+    }
+    if (/\b(heat|heating|heizung|boiler|therme|hot\s*water|warmwasser|radiator|cold|kalt|f\.?28)\b/i.test(q)) {
+      const text = [guestCtx.technicalGuidance.heating, guestCtx.technicalGuidance.boiler].filter(Boolean).join(' ');
+      if (text) pushExcerpt(`${unitId}-heating`, `${guestCtx.unitName} heating`, text);
+    }
+    if (/\b(key|keybox|lock|code|door|tür|schlüssel|check[\s-]?in|access|entry|pin)\b/i.test(q) && guestCtx.accessSteps.length > 0) {
+      const text = guestCtx.accessSteps.slice(0, 3).map((s) => `${s.name}: ${s.instructions.join(' ')}`).join(' | ');
+      pushExcerpt(`${unitId}-access`, `${guestCtx.unitName} access`, text);
+    }
+    if (/\b(pet|dog|cat|hund|katze|quiet|ruhe|rule|regel|check[\s-]?out|trash|müll)\b/i.test(q)) {
+      const parts = [
+        guestCtx.checkOutTime ? `Check-out: ${guestCtx.checkOutTime}.` : '',
+        guestCtx.houseRules.petsPolicy ? `Pets: ${guestCtx.houseRules.petsPolicy}.` : '',
+        guestCtx.houseRules.quietHours ? `Quiet hours: ${guestCtx.houseRules.quietHours}.` : ''
+      ].filter(Boolean);
+      if (parts.length > 0) pushExcerpt(`${unitId}-rules`, `${guestCtx.unitName} house rules`, parts.join(' '));
+    }
+    if (/\b(wash|dryer|shower|dusche|oven|stove|hob|dish|tv|coffee|machine|appliance)\b/i.test(q) && guestCtx.equipment.length > 0) {
+      const matchedEq = guestCtx.equipment.filter((e) => q.split(/\W+/).some((tok) => tok.length > 2 && `${e.name} ${e.location ?? ''}`.toLowerCase().includes(tok)));
+      const picked = (matchedEq.length > 0 ? matchedEq : guestCtx.equipment).slice(0, 3);
+      pushExcerpt(
+        `${unitId}-equipment`,
+        `${guestCtx.unitName} equipment`,
+        picked.map((e) => `${e.name}${e.location ? ` (${e.location})` : ''}${e.status ? ` [${e.status}]` : ''}`).join('; ')
+      );
+    }
+
+    for (const art of guestCtx.knowledgeArticles.filter((a) => (a.relevanceScore ?? 0) > 0).slice(0, 3)) {
+      pushExcerpt(art.resourceId, art.title, art.body);
+    }
+    return sources;
+  }
+
+  function observeGuestSpeech(
+    sessionId: string,
+    unitId: string,
+    reservationId: string | undefined,
+    text: string
+  ): void {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    let buf = guestSpeechBuffers.get(sessionId);
+    if (!buf) {
+      if (guestSpeechBuffers.size >= MAX_DRAFTS_IN_MEMORY) {
+        const oldest = guestSpeechBuffers.keys().next().value;
+        if (oldest) guestSpeechBuffers.delete(oldest);
+      }
+      buf = [];
+      guestSpeechBuffers.set(sessionId, buf);
+    }
+    buf.push(cleaned);
+    if (buf.length > 60) buf.splice(0, buf.length - 60);
+
+    const combined = buf.join(' ').trim();
+    // Wait until we have a meaningful phrase (at least ~4 words) before updating the draft card.
+    if (combined.split(/\s+/).length < 4) return;
+
+    const existing = drafts.get(sessionId);
+    if (existing?.status === 'submitted') return;
+
+    const lower = combined.toLowerCase();
+    let category: CaseCategory | undefined = existing?.category;
+    if (/\b(gas\s*smell|smoke|fire|alarm|smoke\s*detector|rauchmelder|injured|emergency)\b/i.test(lower)) category = 'safety';
+    else if (/\b(heat|heating|heizung|boiler|therme|radiator|hot\s*water|warmwasser|f\.?28|f\.?29|freezing|kalt)\b/i.test(lower)) category = 'heating-hot-water';
+    else if (/\b(shower|dusche|leak|water|wasser|drip|flood|pipe|toilet|wc|drain|sink)\b/i.test(lower)) category = 'water-leak';
+    else if (/\b(lock|key|keybox|code|door|tür|schlüssel|locked\s*out|keypad|battery)\b/i.test(lower)) category = 'access';
+    else if (/\b(wi-?fi|wlan|internet|router|tv|television|netflix)\b/i.test(lower)) category = 'internet-tv';
+    else if (/\b(bed\s*bug|bug|pest|cockroach|insect|mouse|ant|bettwanze)\b/i.test(lower)) category = 'pests';
+    else if (/\b(mould|mold|schimmel|dirty|clean|stain|towel|linen|smell)\b/i.test(lower)) category = 'cleanliness';
+    else if (/\b(washer|washing\s*machine|dishwasher|oven|stove|fridge|coffee|appliance|broken|not\s*working)\b/i.test(lower)) category = 'appliance';
+    else if (/\b(noise|loud|party|neighbour|neighbor|lärm)\b/i.test(lower)) category = 'noise-neighbours';
+    else if (/\b(check[\s-]?out|check[\s-]?in|extend|extension|booking|pet|dog|cat)\b/i.test(lower)) category = 'booking';
+
+    const facts: Array<{ key: string; value: string; source: CaseFact['source'] }> = [];
+    const errorCodeMatch = /\b(f\.?\d{2}|e\.?\d{2,3})\b/i.exec(combined);
+    if (errorCodeMatch?.[1]) facts.push({ key: 'errorCode', value: errorCodeMatch[1].toUpperCase(), source: 'guest-said' });
+    const tempMatch = /\b(\d{1,2})\s*(?:degrees?|°c|grad)\b/i.exec(combined);
+    if (tempMatch?.[1]) facts.push({ key: 'temperature', value: `${tempMatch[1]}°C`, source: 'guest-said' });
+    if (/\b(toddler|baby|infant|child|kid|asthma|elderly|medical)\b/i.test(lower)) {
+      facts.push({ key: 'guestNote', value: 'Guest mentioned child/vulnerable person', source: 'guest-said' });
+    }
+    if (/\b(shower|dusche)\b/i.test(lower)) facts.push({ key: 'fixture', value: 'shower', source: 'guest-said' });
+    else if (/\b(boiler|therme|vaillant)\b/i.test(lower)) facts.push({ key: 'appliance', value: 'boiler / heating', source: 'guest-said' });
+    else if (/\b(heater|radiator|heizung)\b/i.test(lower)) facts.push({ key: 'appliance', value: 'heater / radiator', source: 'guest-said' });
+    else if (/\b(washing\s*machine|washer)\b/i.test(lower)) facts.push({ key: 'appliance', value: 'washing machine', source: 'guest-said' });
+
+    const shouldUpdate = Boolean(category || facts.length > 0);
+    if (!shouldUpdate) return;
+
+    const latestSnippet = clampShort(combined.slice(-360), 360);
+    updateDraft({
+      sessionId,
+      unitId,
+      ...(reservationId ? { reservationId } : {}),
+      ...(category ? { category } : {}),
+      summary: latestSnippet,
+      ...(facts.length > 0 ? { facts } : {})
+    });
+  }
+
   return {
     arbioOps,
     triage,
@@ -1898,6 +2038,8 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     listUnitsCatalog,
     getOrCreateDraft,
     updateDraft,
+    observeGuestSpeech,
+    searchGuestHouseExcerpts,
     addPhoto,
     submitDraft,
     getGuestTicketsForSession,

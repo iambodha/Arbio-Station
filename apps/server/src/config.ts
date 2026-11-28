@@ -15,6 +15,8 @@ export interface ServerConfig {
   arbioDataDir?: string;
   ticketingApiUrl?: string;
   ticketingApiToken?: string;
+  /** Opt-in 5-tool Gemini Live declaration; default false keeps lean 1-tool expressive voice. */
+  voiceExtendedTools?: boolean;
 }
 
 /** Configuration errors carry only our own static messages (never values). */
@@ -78,6 +80,9 @@ export function loadServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
   if (ticketingApiUrl) config.ticketingApiUrl = httpUrlOf(ticketingApiUrl, 'TICKETING_API_URL');
   const ticketingApiToken = present(env.TICKETING_API_TOKEN);
   if (ticketingApiToken) config.ticketingApiToken = ticketingApiToken;
+  if (present(env.VOICE_EXTENDED_TOOLS)?.toLowerCase() === 'true') {
+    config.voiceExtendedTools = true;
+  }
   return config;
 }
 

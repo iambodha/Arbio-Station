@@ -1070,7 +1070,17 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
     guidance: () => undefined,
     audio: () => undefined,
     stopped: () => undefined,
-    trace: (_sessionId, step) => { v2t.recordTraceStep(step); }
+    trace: (sessionId, step) => {
+      v2t.recordTraceStep(step);
+      if (step.stage === 'speech') {
+        const rec = controller.store.get(sessionId);
+        const inputObj = typeof step.input === 'object' && step.input !== null ? (step.input as Record<string, unknown>) : undefined;
+        const outputObj = typeof step.output === 'object' && step.output !== null ? (step.output as Record<string, unknown>) : undefined;
+        if (rec && inputObj?.['role'] === 'guest' && typeof outputObj?.['text'] === 'string' && outputObj['text'].trim().length > 0) {
+          v2t.observeGuestSpeech(sessionId, rec.unitId, rec.reservationId, outputObj['text']);
+        }
+      }
+    }
   });
   const hub = new SocketHub({ controller, policy, warn, ...(options.authTimeoutMs ? { authTimeoutMs: options.authTimeoutMs } : {}) });
   v2t.setBroadcasters({

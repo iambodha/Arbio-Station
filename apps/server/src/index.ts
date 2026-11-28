@@ -32,9 +32,23 @@ async function main(): Promise<void> {
     repository: baseContext.repository,
     warn: log
   });
+  const repositoryWithArbioFallback: typeof baseContext.repository = {
+    list: unitId => baseContext.repository.list(unitId),
+    ingestPdf: (bytes, input) => baseContext.repository.ingestPdf(bytes, input),
+    approve: (id, unitId, disclosure) =>
+      disclosure !== undefined
+        ? baseContext.repository.approve(id, unitId, disclosure)
+        : baseContext.repository.approve(id, unitId),
+    search: async (query, unitId) => {
+      const repoHits = await baseContext.repository.search(query, unitId);
+      if (repoHits.length > 0) return repoHits;
+      return v2t.searchGuestHouseExcerpts(unitId, query);
+    }
+  };
   const context: ContextPort = {
     ...baseContext,
-    executeVoiceTool: input => v2t.executeVoiceTool(input)
+    repository: repositoryWithArbioFallback,
+    ...(config.voiceExtendedTools ? { executeVoiceTool: input => v2t.executeVoiceTool(input) } : {})
   };
 
   const recorder = recordingEnabled(process.env) ? new SessionRecorder({ dataDir: config.dataDir, log, warn: log }) : null;
