@@ -163,4 +163,16 @@ describe('fixtures', () => {
     expect(Object.keys(WORKSPACES).sort()).toEqual(['cas-cleaning-conflict', 'cas-heating', 'cas-lock-battery']);
     for (const w of Object.values(WORKSPACES)) expect(ROWS).toContain(w.row);
   });
+
+  it('shifts brief, timeline and evidence times by the same offset as updatedAt', async () => {
+    const now = new Date(FIXTURE_NOW.getTime() + 3 * 3_600_000);
+    const c = createMockClient({ latencyMs: 0, now: () => now });
+    const raw = WORKSPACES[LOCK]!;
+    const w = await c.getWorkspace(LOCK);
+    const off = Date.parse(w.row.updatedAt) - Date.parse(raw.row.updatedAt);
+    expect(off).toBe(3 * 3_600_000);
+    expect(Date.parse(w.briefAt) - Date.parse(raw.briefAt)).toBe(off);
+    expect(Date.parse(w.timeline[0]!.at) - Date.parse(raw.timeline[0]!.at)).toBe(off);
+    expect(Date.parse(w.evidence[0]!.recordedAt) - Date.parse(raw.evidence[0]!.recordedAt)).toBe(off);
+  });
 });

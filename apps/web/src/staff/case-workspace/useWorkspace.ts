@@ -48,11 +48,11 @@ export function useWorkspace(caseId: string) {
   /** Runs `fn` once per key at a time; pending stays on until the call settles and the refetch completes. */
   const run = useCallback((key: string, idemName: string, fn: (idem: string) => Promise<void>) => {
     if (pendingRef.current.has(key)) return;
+    const idem = idemKeys.current.get(idemName) ?? crypto.randomUUID(); // before `add`: a throw here must not strand pending
+    idemKeys.current.set(idemName, idem);
     pendingRef.current.add(key);
     setPending(new Set(pendingRef.current));
     setActionError(({ [key]: _gone, ...rest }) => rest);
-    const idem = idemKeys.current.get(idemName) ?? crypto.randomUUID();
-    idemKeys.current.set(idemName, idem);
     void Promise.resolve().then(() => fn(idem)) // a synchronous throw still reaches the error path
       .then(() => { idemKeys.current.delete(idemName); }, (e: unknown) => { setActionError(a => ({ ...a, [key]: message(e) })); })
       .then(() => refetch.current())

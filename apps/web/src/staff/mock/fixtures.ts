@@ -115,7 +115,7 @@ const lock = ws(row(LOCK), {
   ],
   approvals: [card({
     id: 'apr-lock-1', caseId: LOCK, title: 'Dispatch Kowalski Service: replace lock batteries',
-    policyReason: 'Policy: maintenance spend over €60 needs staff approval · expires 15:00',
+    policyReason: 'Policy: maintenance spend over €60 needs staff approval',
     impact: 'A technician replaces the lock batteries before the 16:00 check-in.', cost: '€85', eta: '45 min', riskIfSkipped: 'Lockout',
     evidenceIds: ['E1', 'E2', 'E4'], expiresAt: rel(330),
     rationale: "Kowalski swapped this lock's batteries in March and replied within 20 min on 9 of their last 10 jobs [E4].",
@@ -164,7 +164,7 @@ const HEAT = 'cas-heating';
 const heating = ws(row(HEAT), {
   brief: 'The gas boiler in Mitte 4B shows fault F.28: no heating or hot water, 15 °C inside [E1]. A reset helped for a while and the fault came back [E5]. The family has a two-year-old with a runny nose and asks for a hotel tonight [E2]. Haustechnik Kowalczyk can come at 16:00 with a €180 weekend call-out [E3]; the owner is out of office until Monday [E6]. Station recommends booking a hotel now and dispatching the technician. Both go beyond the auto-approve limits [E4].',
   briefAt: rel(-5),
-  context: { unit: 'Mitte 4B', guestName: 'Anna Z.', reservationRef: 'ARB-30377', stay: 'Until Tue 1 Dec' },
+  context: { unit: 'Unit 2', guestName: 'Anna Z.', reservationRef: 'ARB-30377', stay: 'Until Tue 1 Dec' },
   plan: [
     step('p1', 'Detect repeated boiler fault F.28', 'done', '09:04'),
     step('p2', 'Guide guest through the standard reset', 'done', '09:06'),

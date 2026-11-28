@@ -125,7 +125,9 @@ export default function OperationsSheet() {
   useEffect(() => getClient().subscribe(e => { if (e.type === 'rows.changed') setReload(n => n + 1); }), []);
 
   const rows = useMemo(() => page?.data ?? [], [page]);
-  const now = useMemo(() => new Date(), [page]);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => setNow(new Date()), [page]);
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, []);
   const index = rows.findIndex(r => r.caseId === selectedId);
   const current = index >= 0 ? rows[index] : rows[0];
 

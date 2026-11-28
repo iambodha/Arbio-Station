@@ -31,13 +31,14 @@ const toLocal = (v: string) => v.slice(0, 16);
 export function ApprovalCard({ card, known, pending, error, canTakeOver, onDecide, onTakeOver }: CardProps) {
   const [editing, setEditing] = useState(false);
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(card.editableFields.map(f => [f.key, f.value])));
+  const initial = () => Object.fromEntries(card.editableFields.map(f => [f.key, f.value]));
   const open = card.status === 'open';
   const can = (d: Decision) => card.allowedDecisions.includes(d);
   const header = (
     <>
       <div className="flex-1">
         <h3 className="m-0 text-[15px] font-medium">{card.title}</h3>
-        <div className="mt-[3px] text-xs text-[var(--ark-text-subtle)]">{card.policyReason}{open && card.expiresAt && ` · expires ${hhmm(card.expiresAt)}`}</div>
+        <div className="mt-[3px] text-xs text-[var(--ark-text-default)]">{card.policyReason}{open && card.expiresAt && ` · expires ${hhmm(card.expiresAt)}`}</div>
       </div>
       <SimBadge mode={card.runtimeMode} />
     </>
@@ -47,7 +48,8 @@ export function ApprovalCard({ card, known, pending, error, canTakeOver, onDecid
       <details className="overflow-hidden rounded-[14px] border-[1.5px] border-[var(--ark-divider-strong)]">
         <summary className="flex cursor-pointer items-start gap-2.5 bg-[var(--ark-background-tint)] px-3.5 py-3">
           <span className="flex flex-1 flex-wrap items-baseline gap-2"><span className="text-[15px] font-medium">{card.title}</span>
-            <span className="font-mono text-[11px] uppercase text-[var(--ark-text-subtle)]">{card.status}</span></span>
+            <span className="font-mono text-[11px] uppercase text-[var(--ark-text-subtle)]">{card.status}</span>
+            {card.outcome && <span className="max-w-full truncate text-xs text-[var(--ark-text-subtle)]">{card.outcome}</span>}</span>
           <SimBadge mode={card.runtimeMode} />
         </summary>
         <div className="border-t border-[var(--ark-divider-medium)] px-3.5 py-2.5 text-[13px] leading-[1.5]">
@@ -59,7 +61,7 @@ export function ApprovalCard({ card, known, pending, error, canTakeOver, onDecid
   }
   return (
     <article aria-label={card.title} className="overflow-hidden rounded-[14px] border-[1.5px] border-[var(--ark-text-default)]">
-      <div className="flex items-start gap-2.5 bg-[color-mix(in_srgb,var(--ark-brand)_45%,transparent)] px-3.5 py-3">{header}</div>
+      <div className="flex items-start gap-2.5 bg-[color-mix(in_srgb,var(--ark-brand)_45%,transparent)] px-3.5 [html[data-theme=dark]_&]:bg-[color-mix(in_srgb,var(--ark-brand)_14%,transparent)] py-3">{header}</div>
       <dl className="m-0 grid grid-cols-2 border-t border-[var(--ark-divider-medium)] sm:grid-cols-4">
         {([['Cost', card.cost], ['ETA', card.eta], ['Risk if skipped', card.riskIfSkipped]] as const).map(([k, v]) => (
           <div key={k} className="border-r border-[var(--ark-divider-medium)] px-3.5 py-2">
@@ -89,7 +91,7 @@ export function ApprovalCard({ card, known, pending, error, canTakeOver, onDecid
         {can('approve') && <button type="button" disabled={pending} onClick={() => onDecide('approve')} className={`${btn} border-transparent bg-[var(--ark-text-default)] text-[var(--ark-background)]`}>Approve</button>}
         {can('modify') && (editing
           ? <><button type="button" disabled={pending} onClick={() => onDecide('modify', { values })} className={btn}>{LABEL.modify}</button>
-              <button type="button" disabled={pending} onClick={() => setEditing(false)} className={`${btn} border-transparent text-[var(--ark-text-subtle)]`}>Cancel</button></>
+              <button type="button" disabled={pending} onClick={() => { setValues(initial()); setEditing(false); }} className={`${btn} border-transparent text-[var(--ark-text-subtle)]`}>Cancel</button></>
           : <button type="button" disabled={pending} onClick={() => setEditing(true)} className={btn}>Edit</button>)}
         {can('reject') && <button type="button" disabled={pending} onClick={() => onDecide('reject')} className={btn}>Reject</button>}
         {canTakeOver && <button type="button" disabled={pending} onClick={onTakeOver} className={`${btn} ml-auto border-transparent text-[var(--ark-text-subtle)]`}>Take over</button>}

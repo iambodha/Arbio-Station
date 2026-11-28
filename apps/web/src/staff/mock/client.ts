@@ -24,7 +24,14 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
   const { rows, workspaces } = structuredClone({ rows: ROWS, workspaces: WORKSPACES });
   const rowsById = new Map(rows.map(r => [r.caseId, r]));
   for (const r of rows) { r.updatedAt = shift(r.updatedAt); if (r.dueAt) r.dueAt = shift(r.dueAt); }
-  for (const w of Object.values(workspaces)) for (const c of w.approvals) if (c.expiresAt) c.expiresAt = shift(c.expiresAt);
+  for (const w of Object.values(workspaces)) {
+    for (const c of w.approvals) if (c.expiresAt) c.expiresAt = shift(c.expiresAt);
+    w.briefAt = shift(w.briefAt);
+    for (const s of w.plan) if (s.at) s.at = shift(s.at);
+    for (const e of w.timeline) { e.at = shift(e.at); if (e.turn) e.turn.at = shift(e.turn.at); }
+    for (const m of w.copilot) m.at = shift(m.at);
+    for (const e of w.evidence) e.recordedAt = shift(e.recordedAt);
+  } // editableFields datetimes stay as written
 
   const prevAssignee = new Map<string, OperationsRow['assignee']>();
   const listeners = new Set<(e: WorkspaceEvent) => void>();
@@ -172,7 +179,7 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
     async getSource(sourceId) {
       const s = SOURCES[sourceId];
       if (!s) throw problem(404, 'Source not found');
-      return structuredClone(s);
+      return { ...structuredClone(s), recordedAt: shift(s.recordedAt) };
     },
     decide,
     command,

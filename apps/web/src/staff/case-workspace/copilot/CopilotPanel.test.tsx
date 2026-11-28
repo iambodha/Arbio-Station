@@ -28,4 +28,8 @@ describe('CopilotPanel', () => {
     expect(h).toMatch(/<button[^>]*disabled=""[^>]*>Send<\/button>|<button[^>]*>Send<\/button>/);
     expect(/<button[^>]*disabled[^>]*type="submit"[^>]*>Send<|<button[^>]*type="submit"[^>]*disabled[^>]*>Send</.test(h)).toBe(true);
   });
+  it('renders a copilot error as an alert', () => {
+    expect(html({ error: 'Copilot unavailable' })).toMatch(/role="alert"[^>]*>Copilot unavailable/);
+    expect(html()).not.toContain('role="alert"');
+  });
 });

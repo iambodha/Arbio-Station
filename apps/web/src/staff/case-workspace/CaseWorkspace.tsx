@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
@@ -10,6 +10,7 @@ import { ApprovalCard } from './timeline/ApprovalCard';
 import { CaseBrief } from './timeline/CaseBrief';
 import { Plan } from './timeline/Plan';
 import { Timeline } from './timeline/Timeline';
+import { onFocusEvidence } from './focus';
 import { useWorkspace } from './useWorkspace';
 
 type Tab = 'evidence' | 'case' | 'copilot';
@@ -41,7 +42,7 @@ export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, s
   const panel = (t: Tab, flex = false) => (tab === t ? (flex ? 'flex' : 'block') : 'hidden') + (flex ? ' min-[1100px]:flex' : ' min-[1100px]:block');
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--ark-background)] text-[var(--ark-text-default)]">
-      <WorkspaceHeader ws={ws} pending={pending} onCommand={onCommand} />
+      <WorkspaceHeader ws={ws} pending={pending} actionError={actionError} onCommand={onCommand} />
       <div role="tablist" aria-label="Panels" className="flex border-b border-[var(--ark-divider-medium)] min-[1100px]:hidden">
         {tabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onTab(id)}
@@ -68,7 +69,7 @@ export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, s
           <Timeline events={ws.timeline} known={known} />
         </main>
         <div className={`${panel('copilot', true)} min-h-0 flex-col overflow-hidden`}><CopilotPanel caseId={ws.row.caseId} messages={ws.copilot} streaming={streaming} paused={ws.row.aiState === 'paused'}
-          evidenceIds={known} onAsk={onAsk} onHandBack={() => onCommand('handBack')} />
+          evidenceIds={known} error={actionError.copilot} onAsk={onAsk} onHandBack={() => onCommand('handBack')} />
         </div>
       </div>
     </div>
@@ -79,6 +80,8 @@ export default function CaseWorkspace() {
   const { caseId = '' } = useParams();
   const w = useWorkspace(caseId);
   const [tab, setTab] = useState<Tab>('case');
+  // Below 1100px the Evidence panel is display:none; a citation click must reveal it first.
+  useEffect(() => onFocusEvidence(() => setTab('evidence')), []);
   if (w.error?.status === 404) return <NotFoundCase />;
   if (w.error) return <ErrorState message={w.error.title} />;
   if (!w.ws) return <Loading label="Loading case…" />;

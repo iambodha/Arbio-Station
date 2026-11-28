@@ -13,13 +13,19 @@ export function EvidencePanel({ evidence }: { evidence: EvidenceSource[] }) {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
+    let raf = 0;
     const off = onFocusEvidence((id) => {
-      document.getElementById(`ev-${id}`)?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
       setFlash(id);
       clearTimeout(timer);
       timer = setTimeout(() => setFlash(null), 1400);
+      // Deferred: below 1100px the panel only becomes visible after the tab switch renders.
+      raf = requestAnimationFrame(() => {
+        const el = document.getElementById(`ev-${id}`);
+        el?.focus({ preventScroll: true });
+        el?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+      });
     });
-    return () => { off(); clearTimeout(timer); };
+    return () => { off(); clearTimeout(timer); cancelAnimationFrame(raf); };
   }, []);
 
   return (

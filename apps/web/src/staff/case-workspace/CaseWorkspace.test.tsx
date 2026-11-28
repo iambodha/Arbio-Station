@@ -30,6 +30,10 @@ describe('WorkspaceView', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('Simulated provider outage');
   });
+  it('shows a failed command in the header', () => {
+    const html = render({ actionError: { 'cmd:claim': 'Command failed' } });
+    expect(html).toMatch(/role="alert"[^>]*>Command failed/);
+  });
   it('shows outcome and no Approve button for a decided card', () => {
     const ws: WS = { ...base, approvals: base.approvals.map(c => ({ ...c, status: 'approved', outcome: 'Dispatched at 09:31' })) };
     const html = render({}, ws);

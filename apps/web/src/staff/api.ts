@@ -10,15 +10,6 @@ export const errorStatus = (e: unknown): number | null => (e instanceof ApiClien
 
 export const isLead = (roles: readonly string[] | undefined) => !!roles?.includes('lead');
 
-export const TEAM_LABEL: Record<string, string> = {
-  guest_comm_de_at: 'Guest Communication DE/AT', property_management_de: 'Property Management DE',
-  property_management_at: 'Property Management AT', guest_experience: 'Guest Experience', central_ops: 'Central Ops', finops: 'FinOps',
-};
-export const teamLabel = (t: string | null | undefined) => (t ? TEAM_LABEL[t] ?? t : '—');
-
-const fmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
-export const when = (iso: string | null | undefined) => (iso ? fmt.format(new Date(iso)) : '—');
-
 /** Demo presets (Europe/Berlin, CET = UTC+1 on 28 Nov 2026). */
 export const DEMO_PRESETS: readonly { label: string; until: string }[] = [
   { label: '10:40', until: '2026-11-28T10:40:00+01:00' },

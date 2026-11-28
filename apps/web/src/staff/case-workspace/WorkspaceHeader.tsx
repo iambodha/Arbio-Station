@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { CaseCommand, CaseWorkspace } from '../types';
 import { AiStateChip, PriorityChip, SimBadge, SlaCell } from '../ui/chips';
@@ -17,7 +17,12 @@ export function BackButton({ selected }: { selected?: string }) {
   return <button type="button" onClick={back} className={btn}>← Back <kbd className="ml-1 rounded-[3px] border border-[var(--ark-divider-strong)] px-1 font-mono text-[10px] text-[var(--ark-text-subtle)]">esc</kbd></button>;
 }
 
-export function WorkspaceHeader({ ws, pending, onCommand }: { ws: CaseWorkspace; pending: ReadonlySet<string>; onCommand(c: CaseCommand): void }) {
+export function WorkspaceHeader({ ws, pending, actionError = {}, onCommand }: {
+  ws: CaseWorkspace; pending: ReadonlySet<string>; actionError?: Record<string, string>; onCommand(c: CaseCommand): void;
+}) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, []);
+  const cmdErrors = Object.entries(actionError).filter(([k]) => k.startsWith('cmd:')).map(([, v]) => v);
   const { row, context } = ws;
   const back = useBack(row.caseId);
   useEffect(() => {
@@ -39,7 +44,7 @@ export function WorkspaceHeader({ ws, pending, onCommand }: { ws: CaseWorkspace;
       <SimBadge mode={row.runtimeMode} />
       <div className="flex flex-wrap gap-3.5 text-xs text-[var(--ark-text-subtle)]">
         <span>{row.property} · {context.unit}</span><span>Guest {context.guestName} · {context.reservationRef}</span><span>{context.stay}</span>
-        <span>SLA <SlaCell dueAt={row.dueAt} now={new Date()} /></span>
+        <span>SLA <SlaCell dueAt={row.dueAt} now={now} /></span>
       </div>
       <span className="flex-1" />
       {ws.allowedCommands.map(c => {
@@ -51,6 +56,7 @@ export function WorkspaceHeader({ ws, pending, onCommand }: { ws: CaseWorkspace;
           </button>
         );
       })}
+      {cmdErrors.map(m => <p key={m} role="alert" className="m-0 basis-full text-[13px] text-[var(--ark-red)]">{m}</p>)}
     </header>
   );
 }

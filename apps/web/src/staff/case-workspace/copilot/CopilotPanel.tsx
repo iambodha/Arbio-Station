@@ -10,11 +10,13 @@ export const COMMAND_LABELS: Record<CopilotCommand, string> = {
 };
 
 type Props = {
-  caseId: string; messages: CopilotMessage[]; streaming: CopilotMessage | null; paused: boolean; evidenceIds: ReadonlySet<string>;
+  caseId: string; messages: CopilotMessage[]; streaming: CopilotMessage | null; paused: boolean; evidenceIds: ReadonlySet<string>; error?: string;
   onAsk(input: { text: string } | { command: CopilotCommand }): void; onHandBack?(): void;
 };
 
-const CHIP = 'ark-focusable ark-t-display-12 cursor-pointer rounded-full border border-[var(--ark-divider-strong)] bg-transparent px-2.5 py-1 hover:bg-[var(--ark-background-tint)] disabled:cursor-not-allowed disabled:opacity-50';
+const CHIP = 'ark-focusable ark-t-display-12 cursor-pointer rounded-full border border-[var(--ark-divider-strong)] bg-transparent px-2.5 py-1 text-xs hover:bg-[var(--ark-background-tint)] disabled:cursor-not-allowed disabled:opacity-50';
+
+const SM = '!min-h-8 !h-8 !px-3 !text-xs';
 
 function Steps({ steps }: { steps: CopilotMessage['steps'] }) {
   if (!steps.length) return null;
@@ -44,8 +46,8 @@ function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }
           <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Draft, not sent</span>
           <div className="mt-0.5 rounded-[10px] bg-[var(--ark-background-tint)] px-2.5 py-1.5">{m.draft}</div>
           <div className="mt-1.5 flex gap-1.5">
-            <Button disabled title="Wired later">Send to guest</Button>
-            <Button variant="outline" disabled title="Wired later">Edit</Button>
+            <Button disabled title="Wired later" className={SM}>Send to guest</Button>
+            <Button variant="outline" disabled title="Wired later" className={SM}>Edit</Button>
           </div>
         </div>
       )}
@@ -53,7 +55,7 @@ function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }
   );
 }
 
-export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds, onAsk, onHandBack }: Props) {
+export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds, error, onAsk, onHandBack }: Props) {
   const [text, setText] = useState('');
   const [correcting, setCorrecting] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -83,14 +85,15 @@ export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds,
           <button key={c} type="button" disabled={!!streaming} onClick={() => onAsk({ command: c })} className={CHIP}>{COMMAND_LABELS[c]}</button>
         ))}
       </div>
+      {error && <p role="alert" className="m-0 px-3.5 pt-2 ark-t-display-12 text-[var(--ark-red)]">{error}</p>}
       <form onSubmit={submit} className="flex gap-2 px-3.5 pb-3.5 pt-2.5">
         <input
           aria-label="Ask Station about this case" placeholder="Ask Station about this case…" value={text} onChange={e => setText(e.target.value)}
           className="ark-focusable ark-t-display-14 h-9 flex-1 rounded-[10px] border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-3 text-[var(--ark-text-default)]"
         />
-        <Button type="submit" disabled={!!streaming || !text.trim()}>Send</Button>
+        <Button type="submit" className={SM} disabled={!!streaming || !text.trim()}>Send</Button>
       </form>
-      <button type="button" onClick={() => setCorrecting(true)} className="ark-focusable ark-t-display-12 cursor-pointer self-start border-0 bg-transparent px-3.5 pb-2.5 text-[var(--ark-text-subtle)] underline">Something wrong? Correct Station</button>
+      <button type="button" onClick={() => setCorrecting(true)} className="ark-focusable ark-t-display-12 text-xs cursor-pointer self-start border-0 bg-transparent px-3.5 pb-2.5 text-[var(--ark-text-subtle)] underline">Something wrong? Correct Station</button>
       <CorrectStation caseId={caseId} open={correcting} onClose={() => setCorrecting(false)} />
     </aside>
   );

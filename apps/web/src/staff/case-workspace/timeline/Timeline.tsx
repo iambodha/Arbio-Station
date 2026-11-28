@@ -5,6 +5,14 @@ import { CitedText } from '../evidence/citations';
 export const hhmm = (iso: string) =>
   new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Berlin' }).format(new Date(iso));
 
+const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' });
+const stampFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Berlin' });
+/** Time only for today (Berlin, real clock); "Thu 18:40" otherwise. */
+export const stamp = (iso: string, now = new Date()) => {
+  const d = new Date(iso);
+  return dayFmt.format(d) === dayFmt.format(now) ? hhmm(iso) : stampFmt.format(d).replace(',', '');
+};
+
 type Filter = 'all' | 'conversation' | 'actions';
 const FILTERS: [Filter, string][] = [['all', 'All'], ['conversation', 'Conversation'], ['actions', 'Actions']];
 const keep = (f: Filter, e: TimelineEvent) =>
@@ -18,8 +26,8 @@ function Item({ e, known }: { e: TimelineEvent; known: ReadonlySet<string> }) {
   const [orig, setOrig] = useState(false);
   const t = e.turn;
   return (
-    <li className="grid grid-cols-[52px_18px_1fr] gap-1.5 py-1.5 text-[13px]">
-      <time dateTime={e.at} className="pt-0.5 font-mono text-[11px] text-[var(--ark-text-subtle)]">{hhmm(e.at)}</time>
+    <li className="grid grid-cols-[64px_18px_1fr] gap-1.5 py-1.5 text-[13px]">
+      <time dateTime={e.at} className="pt-0.5 font-mono text-[11px] text-[var(--ark-text-subtle)]">{stamp(e.at)}</time>
       <i aria-hidden className={`mt-[5px] h-[9px] w-[9px] justify-self-center rounded-full ${DOT[e.tone]}`} />
       <div>
         <span>{e.label}</span><span className="ml-1.5 text-[11px] text-[var(--ark-text-subtle)]">{e.actor}</span>

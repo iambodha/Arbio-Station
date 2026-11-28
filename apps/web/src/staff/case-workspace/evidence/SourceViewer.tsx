@@ -4,7 +4,7 @@ import { Loading } from '../../../ui/Loading';
 import { getClient } from '../../client';
 import type { SourceRecord } from '../../types';
 
-const fmt = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? iso : new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(d); };
+const fmt = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? iso : new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' }).format(d); };
 
 /** Modal source record. `relevance` is the card's "0.93 · reason" line, which the record itself doesn't carry. */
 export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: string; onClose: () => void; relevance?: string }) {
