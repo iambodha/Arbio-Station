@@ -17,3 +17,8 @@ test-results/
 
 # macOS
 .DS_Store
+.superpowers/
+
+# Generated staff case files
+docs/cases/
+.claude/worktrees/

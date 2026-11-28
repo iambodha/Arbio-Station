@@ -1,0 +1,16 @@
+/* Display preferences, set as data-* attributes on <html> by Settings (and re-applied at startup). */
+html[data-text="large"] { font-size: 118%; }
+
+html[data-contrast="high"]:root {
+	--ark-text-subtle: var(--ark-text-default);
+	--ark-text-muted: var(--ark-text-default);
+	--ark-divider: var(--ark-divider-strong);
+}
+
+html[data-motion="reduce"] *,
+html[data-motion="reduce"] *::before,
+html[data-motion="reduce"] *::after {
+	transition: none !important;
+	animation: none !important;
+	scroll-behavior: auto !important;
+}

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home · minimal</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Inter+Tight:wght@300;400&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--lime:#DDF299;--ink:#121212;--g20:#939393;--amber:#E0A030;--red:#E5484D}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,sans-serif;background:#DCDCD8;color:var(--ink);padding:32px 24px 80px}
+.intro{max-width:1180px;margin:0 auto 26px}
+.intro h1{font-family:"Inter Tight";font-weight:300;font-size:32px;letter-spacing:-.02em}
+.intro p{color:#444;margin-top:8px;font-size:14px;line-height:1.55;max-width:760px}
+.col{display:flex;flex-direction:column;gap:12px;margin:0 auto 46px;width:1180px;cursor:pointer}
+.col.selected .desk{outline:3px solid #000;outline-offset:5px}
+.tag{font-size:14px;font-weight:500}.tag span{color:#555;font-weight:400}
+.desk{width:1180px;height:700px;background:#fff;border-radius:16px;overflow:hidden;display:flex;box-shadow:0 24px 60px #0000001f}
+.side{width:170px;padding:28px 0 24px 30px;display:flex;flex-direction:column;gap:12px;font-size:13.5px;color:#888}
+.brand{font-family:"Inter Tight";font-size:22px;color:#000;letter-spacing:-.02em;margin-bottom:22px}
+.side a.on{color:#000;font-weight:500}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--amber);display:inline-block;margin-left:6px;vertical-align:middle}
+.low{margin-top:auto;display:flex;flex-direction:column;gap:10px;font-size:12.5px}
+.sos{color:var(--red)}
+.main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-right:170px}
+.w{width:560px}
+h2{font-family:"Inter Tight";font-weight:300;font-size:46px;letter-spacing:-.035em;text-align:center}
+.sub{text-align:center;color:#888;font-size:14.5px;margin-top:10px}
+.sub a{color:#000;text-decoration:underline;text-decoration-color:#0003;text-underline-offset:4px}
+.ask{margin:44px auto 0;background:var(--lime);border-radius:999px;padding:8px 8px 8px 24px;display:flex;align-items:center;gap:14px;font-size:14.5px}
+.ask span{flex:1}
+.btn{font:500 11px "JetBrains Mono";letter-spacing:.06em;text-transform:uppercase;padding:11px 16px;border-radius:999px;background:#000;color:#fff}
+.lnk{font-size:13px;text-decoration:underline;text-decoration-color:#0004;text-underline-offset:3px;padding-right:10px}
+.line{margin-top:44px;display:flex;align-items:center;gap:14px;border-bottom:1.5px solid #000;padding:12px 0;font-size:15px;color:var(--g20)}
+.line span{flex:1}
+.go{width:34px;height:34px;border-radius:50%;background:#000;color:var(--lime);display:grid;place-items:center}
+.mob{display:flex;gap:28px;margin-top:8px}
+.phone{width:300px;height:620px;background:#fff;border-radius:34px;border:7px solid #111;overflow:hidden;display:flex;flex-direction:column;padding:22px 20px;position:relative;box-shadow:0 20px 50px #0002}
+.phone .brand{font-size:19px;margin:0}
+.phone .pm{flex:1;display:flex;flex-direction:column;justify-content:center}
+.phone h2{font-size:34px;text-align:left}
+.phone .sub{text-align:left;font-size:13.5px}
+.phone .ask{border-radius:18px;flex-direction:column;align-items:flex-start;padding:16px 16px;margin-top:28px}
+.phone .ask .row{display:flex;gap:10px;align-items:center}
+.phone .line{margin:0 0 54px;font-size:13.5px}
+.tabs{position:absolute;left:0;right:0;bottom:0;height:52px;display:flex;justify-content:space-around;align-items:center;font-size:11.5px;color:#999;border-top:1px solid #eee}
+.tabs b{color:#000;font-weight:500}
+.cap{font-size:12.5px;color:#555;margin-top:8px;width:300px;line-height:1.45}
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>Home with almost nothing on it</h1>
+  <p>Home shows only three things: hello, where you are in your stay, and the chat. Codes, Wi-Fi and check-out live one click away on the stay page ("Door code &amp; Wi-Fi"). The lime pill appears <b>only when we need an answer from you</b>; on a normal day Home is just the greeting and the input. Below are both states, then the same thing on mobile.</p>
+</div>
+
+<div class="col" data-choice="f-calm" onclick="toggleSelect(this)">
+  <div class="tag">Normal day <span>· nothing waiting for the guest</span></div>
+  <div class="desk">
+    <nav class="side"><div class="brand">Arbio</div><a class="on">Home</a><a>Issues</a><a>Requests</a><a>Guide</a><a>More</a>
+      <div class="low"><a class="sos">Emergency</a><a>Light · EN</a></div></nav>
+    <div class="main"><div class="w">
+      <h2>Good morning, Anna.</h2>
+      <div class="sub">Night 3 of 5 at Lindenhof Loft 31 · <a>Door code &amp; Wi-Fi</a></div>
+      <div class="line"><span>Ask anything, or tell us what's wrong</span>📷 🎙<span class="go">↑</span></div>
+    </div></div>
+  </div>
+</div>
+
+<div class="col" data-choice="f-ask" onclick="toggleSelect(this)">
+  <div class="tag">Answer needed <span>· one lime line appears, nothing else changes</span></div>
+  <div class="desk">
+    <nav class="side"><div class="brand">Arbio</div><a class="on">Home</a><a>Issues<span class="dot"></span></a><a>Requests</a><a>Guide</a><a>More</a>
+      <div class="low"><a class="sos">Emergency</a><a>Light · EN</a></div></nav>
+    <div class="main"><div class="w">
+      <h2>Good morning, Anna.</h2>
+      <div class="sub">Night 3 of 5 at Lindenhof Loft 31 · <a>Door code &amp; Wi-Fi</a></div>
+      <div class="ask"><span>Can a technician come in today at 16:00?</span><span class="lnk">Other options</span><span class="btn">Allow</span></div>
+      <div class="line"><span>Ask anything, or tell us what's wrong</span>📷 🎙<span class="go">↑</span></div>
+    </div></div>
+  </div>
+</div>
+
+<div class="col" style="cursor:default">
+  <div class="tag">Mobile, same idea</div>
+  <div class="mob">
+    <div>
+      <div class="phone"><div class="brand">Arbio</div>
+        <div class="pm"><h2>Good morning, Anna.</h2><div class="sub">Night 3 of 5 · <a>Door code &amp; Wi-Fi</a></div></div>
+        <div class="line"><span>Ask anything…</span>📷 🎙<span class="go">↑</span></div>
+        <div class="tabs"><b>Home</b><span>Issues</span><span>Requests</span><span>Guide</span><span>More</span></div></div>
+      <div class="cap">Normal day.</div>
+    </div>
+    <div>
+      <div class="phone"><div class="brand">Arbio</div>
+        <div class="pm"><h2>Good morning, Anna.</h2><div class="sub">Night 3 of 5 · <a>Door code &amp; Wi-Fi</a></div>
+          <div class="ask"><span>Can a technician come in today at 16:00?</span><div class="row"><span class="btn">Allow</span><span class="lnk">Other options</span></div></div></div>
+        <div class="line"><span>Ask anything…</span>📷 🎙<span class="go">↑</span></div>
+        <div class="tabs"><b>Home</b><span>Issues •</span><span>Requests</span><span>Guide</span><span>More</span></div></div>
+      <div class="cap">Answer needed.</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
