@@ -383,7 +383,14 @@ export const executeAction = (
     default:
       break;
   }
-  return syncApprovalStatus(draft);
+  const synced = syncApprovalStatus(draft);
+  if (synced) return synced;
+  // A booked visit means the case now waits on the technician.
+  const after = draft.state;
+  if ((after.status === 'in_progress' || after.status === 'open') && isWaitingExternally(after)) {
+    return draft.moveTo('waiting_on_external', `${action.type} executed`);
+  }
+  return null;
 };
 
 export const requestOwnerConsent = (

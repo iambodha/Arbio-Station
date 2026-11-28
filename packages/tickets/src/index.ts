@@ -4,6 +4,7 @@
  * Exports are sorted by module path (Biome): config, core, data, domain, jobs, service, shared.
  */
 
+export { type CompensationSuggestion, suggestCompensation } from './compensation/suggest.js';
 export { ACTION_POLICY, COMPENSATION_LADDER } from './config/actions.js';
 export { type CoreConfig, defaultConfig } from './config/index.js';
 export { CLEANER_AVAILABILITY, REGIONS, TEAM_AVAILABILITY } from './config/teams.js';
@@ -81,6 +82,12 @@ export {
   type JobPlan,
   type JobPlanEvent,
 } from './jobs/job-plan.js';
+export {
+  chooseTonightOption,
+  findReplacementUnits,
+  type ReplacementCandidate,
+  type TonightOption,
+} from './relocation/replacement.js';
 export { CaseService, type CaseServiceDeps } from './service/case-service.js';
 export { type EventStore, InMemoryEventStore } from './service/event-store.js';
 export { type IdGenerator, randomIdGenerator, SequentialIdGenerator } from './shared/ids.js';
