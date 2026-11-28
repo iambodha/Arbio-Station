@@ -59,9 +59,11 @@ export const componentJsonSchemas = (): Record<string, JsonSchema> => {
     unrepresentable: 'throw',
     override: tidy,
   }) as { schemas: Record<string, JsonSchema> };
-  const schemas: Record<string, JsonSchema> = {};
-  for (const [name, schema] of Object.entries(out.schemas)) schemas[name] = stripMeta(schema);
-  return sortKeys(schemas);
+  return sortKeys(
+    Object.fromEntries(
+      Object.entries(out.schemas).map(([name, schema]) => [name, stripMeta(schema)]),
+    ),
+  );
 };
 
 const unwrapOptional = (schema: z.ZodType): { inner: z.ZodType; optional: boolean } =>
@@ -120,23 +122,23 @@ const SECURITY: Readonly<Record<Audience, readonly JsonObject[]>> = {
   ],
 };
 
-/** components.responses key per HTTP status. */
-const ERROR_RESPONSES: Readonly<Record<number, string>> = {
-  400: 'BadRequest',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  404: 'NotFound',
-  405: 'MethodNotAllowed',
-  409: 'Conflict',
-  412: 'PreconditionFailed',
-  413: 'PayloadTooLarge',
-  415: 'UnsupportedMediaType',
-  422: 'UnprocessableContent',
-  429: 'TooManyRequests',
-  500: 'InternalError',
-  501: 'NotImplemented',
-  503: 'ServiceUnavailable',
-};
+/** components.responses key per HTTP status (a Map: fixed keys, no prototype lookups). */
+const ERROR_RESPONSES: ReadonlyMap<number, string> = new Map([
+  [400, 'BadRequest'],
+  [401, 'Unauthorized'],
+  [403, 'Forbidden'],
+  [404, 'NotFound'],
+  [405, 'MethodNotAllowed'],
+  [409, 'Conflict'],
+  [412, 'PreconditionFailed'],
+  [413, 'PayloadTooLarge'],
+  [415, 'UnsupportedMediaType'],
+  [422, 'UnprocessableContent'],
+  [429, 'TooManyRequests'],
+  [500, 'InternalError'],
+  [501, 'NotImplemented'],
+  [503, 'ServiceUnavailable'],
+]);
 
 const typesWithStatus = (status: number): ErrorType[] =>
   (Object.keys(ERROR_TYPES) as ErrorType[]).filter((t) => ERROR_TYPES[t] === status);
@@ -227,15 +229,17 @@ const operationObject = (op: OperationDef, queryLeaves: Map<z.ZodType, JsonSchem
     };
   }
 
-  const responses: JsonObject = { [String(op.success.status)]: success };
   const errorTypes = errorTypesOf(op);
   const statuses = [...new Set(errorTypes.map((t) => ERROR_TYPES[t]))].sort((a, b) => a - b);
-  for (const status of statuses) {
-    const name = ERROR_RESPONSES[status];
-    if (!name) throw new Error(`no components.responses entry for HTTP ${status}`);
-    responses[String(status)] = { $ref: `#/components/responses/${name}` };
-  }
-  responses.default = { $ref: '#/components/responses/Problem' };
+  const responses: JsonObject = Object.fromEntries([
+    [String(op.success.status), success],
+    ...statuses.map((status) => {
+      const name = ERROR_RESPONSES.get(status);
+      if (!name) throw new Error(`no components.responses entry for HTTP ${status}`);
+      return [String(status), { $ref: `#/components/responses/${name}` }];
+    }),
+    ['default', { $ref: '#/components/responses/Problem' }],
+  ]);
 
   const operation: JsonObject = {
     operationId: op.operationId,
@@ -277,22 +281,22 @@ const problemResponse = (status: number | null, description: string): JsonObject
   };
 };
 
-const STATUS_TEXT: Readonly<Record<number, string>> = {
-  400: 'Bad request',
-  401: 'Not authenticated',
-  403: 'Forbidden',
-  404: 'Not found',
-  405: 'Method not allowed',
-  409: 'Conflict',
-  412: 'Precondition failed (If-Match version is stale)',
-  413: 'Payload too large',
-  415: 'Unsupported media type',
-  422: 'Unprocessable content',
-  429: 'Too many requests (see Retry-After)',
-  500: 'Internal error',
-  501: 'Not implemented yet',
-  503: 'Service or adapter unavailable (see Retry-After)',
-};
+const STATUS_TEXT: ReadonlyMap<number, string> = new Map([
+  [400, 'Bad request'],
+  [401, 'Not authenticated'],
+  [403, 'Forbidden'],
+  [404, 'Not found'],
+  [405, 'Method not allowed'],
+  [409, 'Conflict'],
+  [412, 'Precondition failed (If-Match version is stale)'],
+  [413, 'Payload too large'],
+  [415, 'Unsupported media type'],
+  [422, 'Unprocessable content'],
+  [429, 'Too many requests (see Retry-After)'],
+  [500, 'Internal error'],
+  [501, 'Not implemented yet'],
+  [503, 'Service or adapter unavailable (see Retry-After)'],
+]);
 
 /** The complete OpenAPI 3.1 document of the v1 API. Deterministic (stable key order). */
 export const buildOpenApiDocument = (): JsonObject => {
@@ -304,20 +308,25 @@ export const buildOpenApiDocument = (): JsonObject => {
   }
   const queryLeaves = paramJsonSchemas(leaves);
 
-  const paths: Record<string, Record<string, JsonObject>> = {};
+  const pathItems = new Map<string, Map<string, JsonObject>>();
   for (const op of OPERATIONS) {
-    const item = paths[op.path] ?? {};
-    if (item[op.method]) throw new Error(`duplicate route ${op.method.toUpperCase()} ${op.path}`);
-    item[op.method] = operationObject(op, queryLeaves);
-    paths[op.path] = item;
+    const item = pathItems.get(op.path) ?? new Map<string, JsonObject>();
+    if (item.has(op.method))
+      throw new Error(`duplicate route ${op.method.toUpperCase()} ${op.path}`);
+    item.set(op.method, operationObject(op, queryLeaves));
+    pathItems.set(op.path, item);
   }
+  const paths = Object.fromEntries(
+    [...pathItems].map(([path, item]) => [path, Object.fromEntries(item)]),
+  );
 
-  const responses: Record<string, JsonObject> = {
-    Problem: problemResponse(null, 'Error (RFC 9457 problem details)'),
-  };
-  for (const [status, name] of Object.entries(ERROR_RESPONSES)) {
-    responses[name] = problemResponse(Number(status), STATUS_TEXT[Number(status)] ?? name);
-  }
+  const responses: Record<string, JsonObject> = Object.fromEntries([
+    ['Problem', problemResponse(null, 'Error (RFC 9457 problem details)')],
+    ...[...ERROR_RESPONSES].map(([status, name]) => [
+      name,
+      problemResponse(status, STATUS_TEXT.get(status) ?? name),
+    ]),
+  ]);
 
   return {
     openapi: '3.1.0',
