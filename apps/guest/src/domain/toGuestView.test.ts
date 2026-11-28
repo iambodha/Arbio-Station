@@ -3,7 +3,7 @@ import { raw } from './data';
 import { toGuestView } from './toGuestView';
 import people from '../../../../arbio_data/data/people.json';
 
-const DEMO = ['rsv-3eeb36b503f1', 'rsv-4008fed7aa7f', 'rsv-198d6c3f0eda', 'rsv-02979f46a940', 'rsv-03585cf0370c', 'rsv-7d4f21c4d58c'];
+const DEMO = ['rsv-3eeb36b503f1', 'rsv-4008fed7aa7f', 'rsv-198d6c3f0eda', 'rsv-7d4f21c4d58c', 'rsv-42e3c5922f83', 'rsv-0a334b7e3d49'];
 const studio11 = raw.units.find(u => u.resourceId === 'unt-04d1cfc2733a') as unknown as { operationalInfo: { notes: string } };
 const backupCode = studio11.operationalInfo.notes.match(/\b\d{4,6}\b/)?.[0];
 

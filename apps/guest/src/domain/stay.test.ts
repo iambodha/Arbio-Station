@@ -17,6 +17,13 @@ describe('stay maths', () => {
   it('Daniel arrives later today', () => {
     expect(lifecycleOf(get('rsv-198d6c3f0eda'), at)).toBe('pre_arrival');
   });
+  it('Arjun (Vienna) is mid-stay, night 6 of 7', () => {
+    expect(lifecycleOf(get('rsv-42e3c5922f83'), at)).toBe('during_stay');
+    expect(nightOf(get('rsv-42e3c5922f83'), at, 'Europe/Vienna')).toEqual({ current: 6, total: 7 });
+  });
+  it('Laura (Vienna) has not arrived', () => {
+    expect(lifecycleOf(get('rsv-0a334b7e3d49'), at)).toBe('pre_arrival');
+  });
   it('looks up by external id', () => {
     expect(findReservation(get('rsv-3eeb36b503f1').externalId)?.resourceId).toBe('rsv-3eeb36b503f1');
   });
