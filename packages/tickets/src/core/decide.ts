@@ -1,5 +1,5 @@
-import type { Case, GuestFacts, Task } from '../domain/case.js';
-import type { Command, CommandOf, CommandType, TaskDraft } from '../domain/commands.js';
+import type { Case, GuestFacts, Subticket } from '../domain/case.js';
+import type { Command, CommandOf, CommandType, SubticketDraft } from '../domain/commands.js';
 import type { Actor } from '../domain/common.js';
 import {
   type Category,
@@ -33,8 +33,9 @@ import {
 } from './decide-actions.js';
 import { Draft } from './draft.js';
 import { isStaff } from './policy.js';
-import { applyPriorityFloors, findTask, higherPriority, pendingApprovals } from './queries.js';
+import { applyPriorityFloors, findSubticket, higherPriority, pendingApprovals } from './queries.js';
 import { computeDueAt } from './sla.js';
+import { isOpenSubticket } from './tree.js';
 
 export type Decision = Result<readonly CaseEvent[], DomainError>;
 
@@ -56,11 +57,24 @@ const ALLOWED_SOURCES: Readonly<Record<CommandType, readonly EventSource[]>> = {
   OpenProactiveCase: ['system', 'staff', 'bot', 'arbio_data'],
   UpdateFacts: ['bot', 'staff', 'system'],
   ChangePriority: ['staff', 'system', 'bot'],
-  AssignResponsibleTeam: ['staff', 'system'],
-  AddTask: ['staff', 'system', 'bot'],
+  // Building-aware priority (assessPriority) is computed by the system, never by a bot.
+  ApplyPriorityAssessment: ['system', 'staff', 'arbio_data'],
+  OpenSubticket: ['staff', 'system', 'bot'],
   HandOverTask: ['staff', 'system'],
-  CompleteTask: ['staff', 'system'],
-  CancelTask: ['staff', 'system'],
+  StartSubticket: ['staff', 'system'],
+  BlockSubticket: ['staff', 'system'],
+  CompleteSubticket: ['staff', 'system'],
+  CancelSubticket: ['staff', 'system'],
+  ClaimTicket: ['staff'],
+  ReleaseTicket: ['staff', 'system'],
+  HandOverTicket: ['staff', 'system'],
+  AcceptHandover: ['staff'],
+  DeclineHandover: ['staff'],
+  AttachToIncident: ['staff', 'system'],
+  SyncChildTicket: ['system'],
+  SyncParentTicket: ['system'],
+  RecordProposal: ['bot', 'system'],
+  RecordDecision: ['staff'],
   ChangeStatus: ['staff', 'system'],
   AddInternalNote: ['staff', 'system', 'bot'],
   ProposeAction: ALL,
@@ -147,20 +161,36 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       return updateFacts(command, draft, ctx);
     case 'ChangePriority':
       return changePriority(command, draft, ctx);
-    case 'AssignResponsibleTeam':
-      return active(draft) ?? assignTeam(command, draft);
-    case 'AddTask':
-      return active(draft) ?? addTask(command.task, draft, ctx);
+    case 'ApplyPriorityAssessment':
+      return applyPriorityAssessment(command, draft, ctx);
+    case 'OpenSubticket':
+      return active(draft) ?? addSubticket(command.subticket, draft, ctx);
     case 'HandOverTask':
       return handOverTask(command, draft, ctx);
-    case 'CompleteTask':
-      return completeTask(command, draft);
-    case 'CancelTask': {
-      const task = findOpenTask(draft.state, command.taskId);
-      if (!task.ok) return task.error;
-      draft.emit('TaskCancelled', { taskId: task.value.id, reason: command.reason });
+    case 'CompleteSubticket':
+      return completeSubticket(command, draft);
+    case 'CancelSubticket': {
+      const sub = findOpenSubticket(draft.state, command.subticketId);
+      if (!sub.ok) return sub.error;
+      draft.emit('SubticketCancelled', { subticketId: sub.value.id, reason: command.reason });
       return null;
     }
+    // Lane A implements these (ownership, subticket lifecycle, live child cases).
+    case 'StartSubticket':
+    case 'BlockSubticket':
+    case 'ClaimTicket':
+    case 'ReleaseTicket':
+    case 'HandOverTicket':
+    case 'AcceptHandover':
+    case 'DeclineHandover':
+    case 'AttachToIncident':
+    case 'SyncChildTicket':
+    case 'SyncParentTicket':
+      return domainError('NOT_IMPLEMENTED', `${command.type} is not implemented yet (lane A)`);
+    case 'RecordProposal':
+      return recordProposal(command, draft);
+    case 'RecordDecision':
+      return recordDecision(command, draft);
     case 'ChangeStatus':
       return changeStatus(command, draft);
     case 'AddInternalNote':
@@ -221,10 +251,10 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       draft.emit('ReservationChangeRecorded', { change: command.change });
       return null;
     case 'LinkJob':
-      if (command.taskId && !findTask(draft.state, command.taskId)) {
-        return domainError('UNKNOWN_TASK', `No task ${command.taskId}`);
+      if (command.subticketId && !findSubticket(draft.state, command.subticketId)) {
+        return domainError('UNKNOWN_SUBTICKET', `No subticket ${command.subticketId}`);
       }
-      draft.emit('JobLinked', { jobId: command.jobId, taskId: command.taskId ?? null });
+      draft.emit('JobLinked', { jobId: command.jobId, subticketId: command.subticketId ?? null });
       return null;
     case 'RecordJobChange':
       return jobChange(command, draft);
@@ -289,9 +319,10 @@ const openFromGuestCase = (
     g.vulnerableGuests,
     ctx.config,
   );
-  const responsibleTeam = g.category === 'double_booking' ? 'central_ops' : GUEST_OWNER_TEAM;
-  const dueAt = computeDueAt(priority, new Date(g.reportedAt), responsibleTeam, ctx.config);
+  const owningTeam = g.category === 'double_booking' ? 'central_ops' : GUEST_OWNER_TEAM;
+  const dueAt = computeDueAt(priority, new Date(g.reportedAt), owningTeam, ctx.config);
   draft.emit('CaseOpened', {
+    ticketKind: 'case',
     title: g.title,
     category: g.category,
     priority,
@@ -310,7 +341,7 @@ const openFromGuestCase = (
         language: reservation.guest.preferredLanguage,
       },
     ],
-    responsibleTeam,
+    owningTeam,
     guestOwnerTeam: GUEST_OWNER_TEAM,
     guestVisibility: 'always',
     linkedConversationIds: [g.conversationId],
@@ -334,8 +365,9 @@ const openProactive = (
   for (const unitId of p.unitIds) {
     if (!ctx.data.unit(unitId)) return domainError('UNKNOWN_UNIT', `No unit ${unitId}`);
   }
-  const dueAt = computeDueAt(p.priority, ctx.now, p.responsibleTeam, ctx.config);
+  const dueAt = computeDueAt(p.priority, ctx.now, p.owningTeam, ctx.config);
   draft.emit('CaseOpened', {
+    ticketKind: p.scope === 'building' || p.scope === 'property' ? 'incident' : 'case',
     title: p.title,
     category: p.category,
     priority: p.priority,
@@ -347,7 +379,7 @@ const openProactive = (
       propertyId: p.propertyId,
     },
     affectedReservations: [...p.affectedReservations],
-    responsibleTeam: p.responsibleTeam,
+    owningTeam: p.owningTeam,
     guestOwnerTeam: p.affectedReservations.length > 0 ? GUEST_OWNER_TEAM : null,
     guestVisibility: p.guestVisibility,
     linkedConversationIds: [],
@@ -359,7 +391,7 @@ const openProactive = (
     waitingReason: p.waitingReason,
     expectedResolutionAt: p.expectedResolutionAt,
   });
-  for (const task of p.tasks) addTask(task, draft, ctx);
+  for (const sub of p.subtickets) addSubticket(sub, draft, ctx);
   for (const w of p.warnings) {
     draft.emit('WarningRaised', { warning: { ...w, at: draft.occurredAt } });
   }
@@ -406,16 +438,104 @@ const updateFacts = (
     ctx.config,
   );
   const target = higherPriority(c.priority, floor);
-  if (target !== c.priority) raisePriority(draft, target, 'Updated guest facts', ctx);
+  if (target !== c.priority) raisePriority(draft, target, 'Updated guest facts', [], ctx);
   return null;
 };
 
-const raisePriority = (draft: Draft, to: Priority, reason: string, ctx: HandlerContext): void => {
+const raisePriority = (
+  draft: Draft,
+  to: Priority,
+  reason: string,
+  reasons: readonly string[],
+  ctx: HandlerContext,
+): void => {
   const c = draft.state;
-  const candidate = computeDueAt(to, ctx.now, c.responsibleTeam, ctx.config);
+  const candidate = computeDueAt(to, ctx.now, c.owningTeam, ctx.config);
   const dueAt =
     c.dueAt && new Date(c.dueAt).getTime() < candidate.getTime() ? c.dueAt : iso(candidate);
-  draft.emit('PriorityChanged', { from: c.priority, to, dueAt, reason });
+  draft.emit('PriorityChanged', { from: c.priority, to, dueAt, reason, reasons: [...reasons] });
+};
+
+/**
+ * Building-aware priority (assessPriority). Unlike extraction updates, the assessment may LOWER
+ * priority (e.g. a free unit in the same building makes the repair low), but never below the
+ * safety floor of a safety case. Every change carries human-readable reasons.
+ */
+const applyPriorityAssessment = (
+  cmd: CommandOf<'ApplyPriorityAssessment'>,
+  draft: Draft,
+  ctx: HandlerContext,
+): DomainError | null => {
+  const guard = active(draft);
+  if (guard) return guard;
+  const c = draft.state;
+  const a = cmd.assessment;
+  if (a.ticketId !== c.id) {
+    return domainError('UNKNOWN_TICKET', `Assessment is for ${a.ticketId}, not ${c.id}`);
+  }
+  const floored =
+    c.category === 'safety'
+      ? higherPriority(a.priority, applyPriorityFloors('low', 'safety', false, ctx.config))
+      : a.priority;
+  if (floored === c.priority) return null;
+  const reasons = a.reasons.map((r) => r.text);
+  const reason = `Priority assessment: ${reasons[0] ?? 'building occupancy changed'}`;
+  if (PRIORITY_RANK[floored] > PRIORITY_RANK[c.priority]) {
+    raisePriority(draft, floored, reason, reasons, ctx);
+    return null;
+  }
+  draft.emit('PriorityChanged', {
+    from: c.priority,
+    to: floored,
+    dueAt: c.dueAt,
+    reason,
+    reasons,
+  });
+  return null;
+};
+
+/** The agent's proposal is recorded on the ticket it is about; humans decide via cards. */
+const recordProposal = (cmd: CommandOf<'RecordProposal'>, draft: Draft): DomainError | null => {
+  const c = draft.state;
+  if (cmd.proposal.ticketId !== null && cmd.proposal.ticketId !== c.id) {
+    return domainError('UNKNOWN_TICKET', `Proposal is for ${cmd.proposal.ticketId}, not ${c.id}`);
+  }
+  if (c.proposals.some((p) => p.id === cmd.proposal.id)) return null; // idempotent
+  draft.emit('ProposalRecorded', { proposal: { ...cmd.proposal, ticketId: c.id } });
+  return null;
+};
+
+/** A human decision on a decision card. Only staff decide, and only as themselves. */
+const recordDecision = (cmd: CommandOf<'RecordDecision'>, draft: Draft): DomainError | null => {
+  const c = draft.state;
+  const d = cmd.decision;
+  const actor = cmd.actor;
+  if (!isStaff(actor) || actor.staffId !== d.decidedBy) {
+    draft.emit('PolicyEvaluated', {
+      subject: 'record_decision',
+      actionType: d.actionType,
+      actionId: d.subject.kind === 'action' ? d.subject.actionId : null,
+      allowed: false,
+      rule: 'decisions_are_made_by_the_signed_in_person',
+      reason: 'A decision must be recorded by the staff member who made it',
+    });
+    return null;
+  }
+  if (d.ticketId !== c.id) return domainError('UNKNOWN_TICKET', `Decision is for ${d.ticketId}`);
+  if (d.subject.kind === 'proposal') {
+    const proposalId = d.subject.proposalId;
+    if (!c.proposals.some((p) => p.id === proposalId)) {
+      return domainError('UNKNOWN_PROPOSAL', `No proposal ${proposalId}`);
+    }
+  } else {
+    const actionId = d.subject.actionId;
+    if (!c.actions.some((a) => a.id === actionId)) {
+      return domainError('UNKNOWN_ACTION', `No action ${actionId}`);
+    }
+  }
+  if (c.decisions.some((x) => x.id === d.id)) return null; // idempotent
+  draft.emit('DecisionRecorded', { decision: d });
+  return null;
 };
 
 const changePriority = (
@@ -445,30 +565,29 @@ const changePriority = (
       to: cmd.priority,
       dueAt: c.dueAt,
       reason: cmd.reason,
+      reasons: [...cmd.reasons],
     });
     return null;
   }
-  raisePriority(draft, cmd.priority, cmd.reason, ctx);
+  raisePriority(draft, cmd.priority, cmd.reason, cmd.reasons, ctx);
   return null;
 };
 
-const assignTeam = (cmd: CommandOf<'AssignResponsibleTeam'>, draft: Draft): DomainError | null => {
-  const from = draft.state.responsibleTeam;
-  if (from !== cmd.team)
-    draft.emit('ResponsibleTeamChanged', { from, to: cmd.team, reason: cmd.reason });
-  return null;
-};
-
-export const buildTask = (t: TaskDraft, c: Case, ctx: HandlerContext): Task => {
+export const buildSubticket = (t: SubticketDraft, c: Case, ctx: HandlerContext): Subticket => {
   const priority = t.priority ?? c.priority;
+  const id = ctx.ids.next('tsk');
   return {
-    id: ctx.ids.next('tsk'),
+    id,
+    ticketKind: 'subticket',
+    parentId: c.id,
     kind: t.kind,
-    team: t.team,
+    owningTeam: t.owningTeam,
+    assignee: t.assignee ?? null,
+    pendingHandover: null,
     description: t.description,
     status: 'open',
     priority,
-    dueAt: t.dueAt ?? iso(computeDueAt(priority, ctx.now, t.team, ctx.config)),
+    dueAt: t.dueAt ?? iso(computeDueAt(priority, ctx.now, t.owningTeam, ctx.config)),
     jobId: t.jobId ?? null,
     externalParty: t.externalParty ?? null,
     blockedBy: t.blockedBy ?? null,
@@ -477,20 +596,29 @@ export const buildTask = (t: TaskDraft, c: Case, ctx: HandlerContext): Task => {
     completedAt: null,
     outcome: null,
     handovers: [],
+    nextActor: {
+      kind: t.assignee ? 'person' : 'team',
+      id: t.assignee ?? t.owningTeam,
+      team: t.owningTeam,
+      reason: t.description,
+      dueAt: null,
+      ticketId: id,
+    },
   };
 };
 
-const addTask = (t: TaskDraft, draft: Draft, ctx: HandlerContext): DomainError | null => {
-  draft.emit('TaskAdded', { task: buildTask(t, draft.state, ctx) });
+const addSubticket = (t: SubticketDraft, draft: Draft, ctx: HandlerContext): DomainError | null => {
+  draft.emit('SubticketOpened', { subticket: buildSubticket(t, draft.state, ctx) });
   return null;
 };
 
-const findOpenTask = (c: Case, taskId: string): Result<Task, DomainError> => {
-  const task = findTask(c, taskId);
-  if (!task) return err(domainError('UNKNOWN_TASK', `No task ${taskId}`));
-  if (task.status !== 'open')
-    return err(domainError('TASK_NOT_OPEN', `Task ${taskId} is ${task.status}`));
-  return ok(task);
+const findOpenSubticket = (c: Case, subticketId: string): Result<Subticket, DomainError> => {
+  const sub = findSubticket(c, subticketId);
+  if (!sub) return err(domainError('UNKNOWN_SUBTICKET', `No subticket ${subticketId}`));
+  if (!isOpenSubticket(sub)) {
+    return err(domainError('SUBTICKET_NOT_OPEN', `Subticket ${subticketId} is ${sub.status}`));
+  }
+  return ok(sub);
 };
 
 const handOverTask = (
@@ -498,12 +626,12 @@ const handOverTask = (
   draft: Draft,
   ctx: HandlerContext,
 ): DomainError | null => {
-  const task = findOpenTask(draft.state, cmd.taskId);
+  const task = findOpenSubticket(draft.state, cmd.subticketId);
   if (!task.ok) return task.error;
-  if (task.value.team === cmd.toTeam) return null;
+  if (task.value.owningTeam === cmd.toTeam) return null;
   draft.emit('TaskHandedOver', {
-    taskId: task.value.id,
-    fromTeam: task.value.team,
+    subticketId: task.value.id,
+    fromTeam: task.value.owningTeam,
     toTeam: cmd.toTeam,
     reason: cmd.reason,
     dueAt:
@@ -512,25 +640,28 @@ const handOverTask = (
   return null;
 };
 
-const completeTask = (cmd: CommandOf<'CompleteTask'>, draft: Draft): DomainError | null => {
-  const task = findOpenTask(draft.state, cmd.taskId);
+const completeSubticket = (
+  cmd: CommandOf<'CompleteSubticket'>,
+  draft: Draft,
+): DomainError | null => {
+  const task = findOpenSubticket(draft.state, cmd.subticketId);
   if (!task.ok) return task.error;
   const actor = cmd.actor;
   if (
     task.value.needsLead &&
-    !(isStaff(actor) && actor.team === task.value.team && actor.roles.includes('lead'))
+    !(isStaff(actor) && actor.team === task.value.owningTeam && actor.roles.includes('lead'))
   ) {
     draft.emit('PolicyEvaluated', {
-      subject: 'complete_task',
+      subject: 'complete_subticket',
       actionType: null,
       actionId: null,
       allowed: false,
       rule: 'needs_team_lead',
-      reason: `Only the ${task.value.team} lead may complete this task`,
+      reason: `Only the ${task.value.owningTeam} lead may complete this subticket`,
     });
     return null;
   }
-  draft.emit('TaskCompleted', { taskId: task.value.id, outcome: cmd.outcome ?? null });
+  draft.emit('SubticketCompleted', { subticketId: task.value.id, outcome: cmd.outcome ?? null });
   return null;
 };
 
@@ -798,7 +929,7 @@ const jobChange = (cmd: CommandOf<'RecordJobChange'>, draft: Draft): DomainError
     note: cmd.note ?? null,
   });
   // A finished job is reported, not confirmed: "the job is closed but the problem is still there".
-  const linkedTask = c.tasks.find((t) => t.jobId === cmd.jobId && t.status === 'open');
+  const linkedTask = c.subtickets.find((t) => t.jobId === cmd.jobId && isOpenSubticket(t));
   if (
     cmd.change === 'finished' &&
     linkedTask &&

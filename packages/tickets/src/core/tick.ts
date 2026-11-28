@@ -7,7 +7,7 @@ import { isTerminal } from '../domain/status.js';
 import type { IdGenerator } from '../shared/ids.js';
 import { addMinutes, iso, minutesBetween, toLocal } from '../shared/time.js';
 import { canTakeWork, nextRegularStart } from './availability.js';
-import { buildTask } from './decide.js';
+import { buildSubticket } from './decide.js';
 import { Draft } from './draft.js';
 import { compensationLimitOf } from './policy.js';
 import {
@@ -17,6 +17,7 @@ import {
   pendingApprovals,
   regionTeamOf,
 } from './queries.js';
+import { isOpenSubticket } from './tree.js';
 
 export interface TickOptions {
   readonly ids: IdGenerator;
@@ -68,7 +69,7 @@ const caseSla = (draft: Draft, ctx: TickContext, fire: Fire) => {
     fire(`sla_breached:case:${c.dueAt}`, (timerKey) =>
       draft.emit(
         'SlaBreached',
-        { target: 'case', taskId: null, dueAt: c.dueAt ?? iso(due) },
+        { target: 'ticket', subticketId: null, dueAt: c.dueAt ?? iso(due) },
         { timerKey },
       ),
     );
@@ -76,7 +77,7 @@ const caseSla = (draft: Draft, ctx: TickContext, fire: Fire) => {
     fire(`sla_due_soon:case:${c.dueAt}`, (timerKey) =>
       draft.emit(
         'SlaDueSoon',
-        { target: 'case', taskId: null, dueAt: c.dueAt ?? iso(due) },
+        { target: 'ticket', subticketId: null, dueAt: c.dueAt ?? iso(due) },
         { timerKey },
       ),
     );
@@ -84,17 +85,17 @@ const caseSla = (draft: Draft, ctx: TickContext, fire: Fire) => {
 };
 
 const taskSla = (draft: Draft, ctx: TickContext, fire: Fire) => {
-  for (const t of draft.state.tasks) {
-    if (t.status !== 'open' || !t.dueAt) continue;
+  for (const t of draft.state.subtickets) {
+    if (!isOpenSubticket(t) || !t.dueAt) continue;
     const due = new Date(t.dueAt);
     const dueAt = t.dueAt;
     if (reached(ctx.now, due)) {
       fire(`sla_breached:task:${t.id}:${dueAt}`, (timerKey) =>
-        draft.emit('SlaBreached', { target: 'task', taskId: t.id, dueAt }, { timerKey }),
+        draft.emit('SlaBreached', { target: 'subticket', subticketId: t.id, dueAt }, { timerKey }),
       );
     } else if (reached(ctx.now, addMinutes(due, -ctx.config.dueSoonMinutes[t.priority]))) {
       fire(`sla_due_soon:task:${t.id}:${dueAt}`, (timerKey) =>
-        draft.emit('SlaDueSoon', { target: 'task', taskId: t.id, dueAt }, { timerKey }),
+        draft.emit('SlaDueSoon', { target: 'subticket', subticketId: t.id, dueAt }, { timerKey }),
       );
     }
   }
@@ -163,12 +164,12 @@ const buildingEmergency = (draft: Draft, ctx: TickContext, fire: Fire) => {
         { timerKey },
       );
       draft.emit(
-        'TaskAdded',
+        'SubticketOpened',
         {
-          task: buildTask(
+          subticket: buildSubticket(
             {
               kind: 'call_building_management_again',
-              team: 'guest_comm_de_at',
+              owningTeam: 'guest_comm_de_at',
               description:
                 'No answer or no plan from the building management: call the emergency line again and log the call.',
               priority: 'urgent',
@@ -194,12 +195,12 @@ const buildingEmergency = (draft: Draft, ctx: TickContext, fire: Fire) => {
         { timerKey },
       );
       draft.emit(
-        'TaskAdded',
+        'SubticketOpened',
         {
-          task: buildTask(
+          subticket: buildSubticket(
             {
               kind: 'pm_lead_decision',
-              team: regionTeam,
+              owningTeam: regionTeam,
               description:
                 'No plan within 60 minutes: the Property Management lead decides about spending money or a move.',
               priority: 'urgent',
@@ -235,12 +236,12 @@ const ownerConsentEscalation = (draft: Draft, ctx: TickContext, fire: Fire) => {
         { timerKey },
       );
       draft.emit(
-        'TaskAdded',
+        'SubticketOpened',
         {
-          task: buildTask(
+          subticket: buildSubticket(
             {
               kind: 'pm_lead_decision',
-              team: regionTeamOf(c, ctx.data),
+              owningTeam: regionTeamOf(c, ctx.data),
               description: `Owner has not agreed in writing (${consent.purpose}). PM lead: decide whether to go ahead without the owner (urgent heating/water only).`,
               priority: 'urgent',
               needsLead: true,
@@ -298,12 +299,12 @@ const approverRouting = (draft: Draft, ctx: TickContext, fire: Fire) => {
         const tz = rule.timeZone;
         const when = `${toLocal(availableFrom, tz).date} ${toLocal(availableFrom, tz).time}`;
         draft.emit(
-          'TaskAdded',
+          'SubticketOpened',
           {
-            task: buildTask(
+            subticket: buildSubticket(
               {
                 kind: 'decide_compensation',
-                team: route.toTeam,
+                owningTeam: route.toTeam,
                 description: `${approver.team} is off duty until ${when}. You may offer up to ${limit ?? 0} EUR now within your own limit; anything above waits for ${approver.team}.`,
                 priority: draft.state.priority,
               },
@@ -320,22 +321,22 @@ const approverRouting = (draft: Draft, ctx: TickContext, fire: Fire) => {
 
 /** A task's team is off duty and the task cannot wait: hand it to the fallback team. */
 const taskRouting = (draft: Draft, ctx: TickContext, fire: Fire) => {
-  for (const task of draft.state.tasks) {
-    if (task.status !== 'open' || !task.dueAt) continue;
-    const rule = ctx.config.teams[task.team];
+  for (const task of draft.state.subtickets) {
+    if (!isOpenSubticket(task) || !task.dueAt) continue;
+    const rule = ctx.config.teams[task.owningTeam];
     if (canTakeWork(rule, ctx.now, task.priority)) continue;
     const nextAt = nextRegularStart(rule, ctx.now);
     if (new Date(task.dueAt).getTime() >= nextAt.getTime()) continue;
     const route = ctx.config.fallbackRoutes.find(
-      (r) => r.fromTeam === task.team && r.taskKinds.includes(task.kind),
+      (r) => r.fromTeam === task.owningTeam && r.taskKinds.includes(task.kind),
     );
     if (!route || !canTakeWork(ctx.config.teams[route.toTeam], ctx.now, task.priority)) continue;
-    const fromTeam = task.team;
+    const fromTeam = task.owningTeam;
     fire(`task_route:${task.id}`, (timerKey) =>
       draft.emit(
         'TaskHandedOver',
         {
-          taskId: task.id,
+          subticketId: task.id,
           fromTeam,
           toTeam: route.toTeam,
           reason: `${fromTeam} is off duty; ${route.source}`,

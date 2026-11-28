@@ -62,13 +62,13 @@ describe('Scenario S05: detected ahead of time, and reopen when "finished" is no
               affectedReservations: [
                 { reservationId: CARLOS, unitId: LOFT, relation: 'arriving', language: 'es' },
               ],
-              responsibleTeam: 'guest_comm_de_at',
+              owningTeam: 'guest_comm_de_at',
               guestVisibility: 'after_notice',
               isBuildingEmergency: false,
-              tasks: [
+              subtickets: [
                 {
                   kind: 'check_on_site',
-                  team: 'guest_comm_de_at',
+                  owningTeam: 'guest_comm_de_at',
                   description: 'Make sure the loft is clean for 5 guests before the 15:00 arrival.',
                   jobId: DEPARTURE_CLEAN,
                 },
@@ -153,12 +153,12 @@ describe('Scenario S05: detected ahead of time, and reopen when "finished" is no
           })),
         'S05 2026-11-28T16:30': async () =>
           void (await exec({
-            type: 'AddTask',
+            type: 'OpenSubticket',
             caseId: washerId,
             actor: lena,
-            task: {
+            subticket: {
               kind: 'contact_guest',
-              team: 'guest_comm_de_at',
+              owningTeam: 'guest_comm_de_at',
               description: 'Match tomorrow 13:00: find a laundromat or service for the kits.',
             },
           })),

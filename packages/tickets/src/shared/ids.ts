@@ -2,7 +2,18 @@
  * Id generation is injected so that replays and tests are deterministic.
  * Ids follow Arbio's convention: prefix + 12 hex characters (like unt-a80ad179fd0b).
  */
-export type IdPrefix = 'cas' | 'tsk' | 'act' | 'nte' | 'cns';
+/** cas case, tsk subticket, act action, nte note, cns owner consent, hnd handover, pro proposal, dec decision, sug rule suggestion, aut autonomy suggestion. */
+export type IdPrefix =
+  | 'cas'
+  | 'tsk'
+  | 'act'
+  | 'nte'
+  | 'cns'
+  | 'hnd'
+  | 'pro'
+  | 'dec'
+  | 'sug'
+  | 'aut';
 
 export interface IdGenerator {
   next(prefix: IdPrefix): string;

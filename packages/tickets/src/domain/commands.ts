@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DecisionSchema, ProposalSchema } from './agent.js';
 import {
   AffectedReservationSchema,
   ConsentChannelSchema,
@@ -14,70 +15,30 @@ import {
   IsoSchema,
   ReservationIdSchema,
 } from './common.js';
+import { ProposedCaseSchema, SubticketDraftSchema } from './drafts.js';
 import {
   ActionTypeSchema,
   CaseStatusSchema,
   CategorySchema,
   GuestRelationSchema,
   PrioritySchema,
-  ScopeSchema,
-  TaskKindSchema,
   TeamIdSchema,
   WaitingReasonSchema,
 } from './enums.js';
 import { GuestCaseInputSchema } from './guest-case.js';
+import { PriorityAssessmentSchema } from './priority.js';
+import { ChildRefSchema, ParentSummarySchema } from './tree.js';
 
-/** A task as requested; the core fills in id, status, timestamps and a default due time. */
-export const TaskDraftSchema = z.object({
-  kind: TaskKindSchema,
-  team: TeamIdSchema,
-  description: z.string().min(1).max(1000),
-  priority: PrioritySchema.optional(),
-  dueAt: IsoSchema.optional(),
-  jobId: z.number().int().optional(),
-  externalParty: ExternalPartySchema.optional(),
-  blockedBy: z
-    .object({
-      kind: z.enum(['task', 'action', 'owner_consent', 'external_party']),
-      ref: z.string(),
-    })
-    .optional(),
-  needsLead: z.boolean().optional(),
-});
-export type TaskDraft = z.infer<typeof TaskDraftSchema>;
+export {
+  type ProposedCase,
+  ProposedCaseSchema,
+  type SubticketDraft,
+  SubticketDraftSchema,
+  type WarningDraft,
+  WarningDraftSchema,
+} from './drafts.js';
 
-export const WarningDraftSchema = z.object({
-  code: z.string(),
-  message: z.string(),
-  dueAt: IsoSchema.nullable(),
-  ref: z.string().nullable(),
-});
-export type WarningDraft = z.infer<typeof WarningDraftSchema>;
-
-/** What a detector or the incident logic proposes. Pure data, no side effects. */
-export const ProposedCaseSchema = z.object({
-  detector: z.string(),
-  /** Running a detector twice must not open the same case twice. */
-  dedupeKey: z.string(),
-  title: z.string(),
-  category: CategorySchema,
-  priority: PrioritySchema,
-  scope: ScopeSchema,
-  unitIds: z.array(z.string()),
-  buildingId: z.string().nullable(),
-  propertyId: z.string().nullable(),
-  affectedReservations: z.array(AffectedReservationSchema),
-  responsibleTeam: TeamIdSchema,
-  guestVisibility: z.enum(['always', 'after_notice']),
-  isBuildingEmergency: z.boolean(),
-  tasks: z.array(TaskDraftSchema),
-  warnings: z.array(WarningDraftSchema),
-  notes: z.array(z.string()),
-  waitingReason: WaitingReasonSchema.nullable(),
-  expectedResolutionAt: IsoSchema.nullable(),
-});
-export type ProposedCase = z.infer<typeof ProposedCaseSchema>;
-
+/** caseId = the event stream (root ticket: incident or case). */
 const base = { caseId: z.string(), actor: ActorSchema };
 
 const cmd = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
@@ -87,12 +48,38 @@ export const CommandSchema = z.discriminatedUnion('type', [
   cmd('OpenCaseFromGuestCase', { guestCase: GuestCaseInputSchema }),
   cmd('OpenProactiveCase', { proposal: ProposedCaseSchema }),
   cmd('UpdateFacts', { guestCase: GuestCaseInputSchema }),
-  cmd('ChangePriority', { priority: PrioritySchema, reason: z.string().min(1) }),
-  cmd('AssignResponsibleTeam', { team: TeamIdSchema, reason: z.string().min(1) }),
-  cmd('AddTask', { task: TaskDraftSchema }),
-  cmd('HandOverTask', { taskId: z.string(), toTeam: TeamIdSchema, reason: z.string().min(1) }),
-  cmd('CompleteTask', { taskId: z.string(), outcome: z.string().optional() }),
-  cmd('CancelTask', { taskId: z.string(), reason: z.string().min(1) }),
+  cmd('ChangePriority', {
+    priority: PrioritySchema,
+    reason: z.string().min(1),
+    reasons: z.array(z.string()).default([]),
+  }),
+  /** Building-aware priority from assessPriority. The system may lower priority this way. */
+  cmd('ApplyPriorityAssessment', { assessment: PriorityAssessmentSchema }),
+  cmd('OpenSubticket', { subticket: SubticketDraftSchema }),
+  /** @deprecated Immediate handover (pre-ownership). Lane A replaces it with HandOverTicket. */
+  cmd('HandOverTask', { subticketId: z.string(), toTeam: TeamIdSchema, reason: z.string().min(1) }),
+  cmd('StartSubticket', { subticketId: z.string() }),
+  cmd('BlockSubticket', {
+    subticketId: z.string(),
+    blockedBy: z.object({
+      kind: z.enum(['subticket', 'action', 'owner_consent', 'external_party']),
+      ref: z.string(),
+    }),
+    reason: z.string().min(1),
+  }),
+  cmd('CompleteSubticket', { subticketId: z.string(), outcome: z.string().optional() }),
+  cmd('CancelSubticket', { subticketId: z.string(), reason: z.string().min(1) }),
+  /** Ownership. ticketId = this stream's root ticket or one of its subtickets. */
+  cmd('ClaimTicket', { ticketId: z.string() }),
+  cmd('ReleaseTicket', { ticketId: z.string(), reason: z.string().min(1) }),
+  cmd('HandOverTicket', {
+    ticketId: z.string(),
+    toTeam: TeamIdSchema,
+    toAssignee: z.string().min(1).optional(),
+    reason: z.string().min(1),
+  }),
+  cmd('AcceptHandover', { ticketId: z.string() }),
+  cmd('DeclineHandover', { ticketId: z.string(), reason: z.string().min(1) }),
   cmd('ChangeStatus', { to: CaseStatusSchema, reason: z.string().min(1) }),
   cmd('AddInternalNote', { text: z.string().min(1).max(4000) }),
   cmd('ProposeAction', {
@@ -127,7 +114,14 @@ export const CommandSchema = z.discriminatedUnion('type', [
     relation: GuestRelationSchema,
     reason: z.string().min(1),
   }),
+  /** Duplicate of another ticket: becomes terminal 'merged'. */
   cmd('MergeIntoIncident', { incidentId: z.string() }),
+  /** Child side of the tree: this case becomes a live child of an incident. */
+  cmd('AttachToIncident', { incidentId: z.string() }),
+  /** Service-only: keep the parent's copy of a child case current. */
+  cmd('SyncChildTicket', { child: ChildRefSchema }),
+  /** Service-only: keep a child case's copy of its parent incident current. */
+  cmd('SyncParentTicket', { parent: ParentSummarySchema }),
   cmd('AttachChildCase', {
     childCaseId: z.string(),
     childCategory: CategorySchema,
@@ -162,7 +156,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
     reason: z.string().min(1),
   }),
   cmd('RecordReservationChange', { change: ReservationChangeSchema }),
-  cmd('LinkJob', { jobId: z.number().int(), taskId: z.string().optional() }),
+  cmd('LinkJob', { jobId: z.number().int(), subticketId: z.string().optional() }),
   cmd('RecordJobChange', {
     jobId: z.number().int(),
     change: z.enum(['created', 'rescheduled', 'cancelled', 'finished', 'delayed', 'reassigned']),
@@ -176,6 +170,9 @@ export const CommandSchema = z.discriminatedUnion('type', [
     dueAt: IsoSchema.nullable(),
     ref: z.string().nullable(),
   }),
+  /** Agent loop. */
+  cmd('RecordProposal', { proposal: ProposalSchema }),
+  cmd('RecordDecision', { decision: DecisionSchema }),
   cmd('Reopen', { reason: z.string().min(1) }),
   cmd('Cancel', { reason: z.string().min(1) }),
 ]);

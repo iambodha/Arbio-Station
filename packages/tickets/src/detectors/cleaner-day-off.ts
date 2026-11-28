@@ -46,13 +46,13 @@ export const detectCleanerDayOff = (input: {
         buildingId: resolved.building.resourceId,
         propertyId: resolved.property.resourceId,
         affectedReservations: [],
-        responsibleTeam: resolved.region.propertyManagementTeam,
+        owningTeam: resolved.region.propertyManagementTeam,
         guestVisibility: 'after_notice',
         isBuildingEmergency: false,
-        tasks: [
+        subtickets: [
           {
             kind: 'reassign_cleaner',
-            team: resolved.region.propertyManagementTeam,
+            owningTeam: resolved.region.propertyManagementTeam,
             description: `Ask ${rule.partner} to reassign job ${job.jobId} (${job.scheduledDate} ${job.scheduledTime ?? ''}): ${name} works ${rule.source.toLowerCase()}.`,
             jobId: job.jobId,
             externalParty: { kind: 'cleaning_partner', name: rule.partner },

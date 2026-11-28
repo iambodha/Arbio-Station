@@ -91,12 +91,12 @@ export const setupS06 = async (world: TestWorld): Promise<S06State> => {
     reason: 'Next guest sleeps in the same room tonight',
   });
   await exec({
-    type: 'AddTask',
+    type: 'OpenSubticket',
     caseId: smoke.id,
     actor: lena,
-    task: {
+    subticket: {
       kind: 'replace_equipment',
-      team: 'property_management_at',
+      owningTeam: 'property_management_at',
       description:
         'End-of-life smoke detector in the kids room: bring a spare from the Vienna office and replace it before the 15:00 arrival (knowledge kne-43feb2ed2cf0).',
       dueAt: new Date('2026-11-28T15:00:00+01:00').toISOString(),
@@ -259,12 +259,12 @@ export const checkpointsS06 = (
     const exec = async (input: Parameters<typeof service.execute>[0]) =>
       must(await service.execute(input));
     const smoke = (await service.get(s.smokeId)) as Case;
-    const task = smoke.tasks.find((t) => t.kind === 'replace_equipment');
+    const task = smoke.subtickets.find((t) => t.kind === 'replace_equipment');
     await exec({
-      type: 'CompleteTask',
+      type: 'CompleteSubticket',
       caseId: s.smokeId,
       actor: katharina,
-      taskId: task?.id ?? '',
+      subticketId: task?.id ?? '',
       outcome: 'New detector fitted',
     });
     await exec({

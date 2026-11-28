@@ -90,12 +90,12 @@ export const setupS01 = async (world: TestWorld): Promise<S01State> => {
   });
   // Fix first, then hand over to a team (not a person): technicians are Property Management.
   await exec({
-    type: 'AddTask',
+    type: 'OpenSubticket',
     caseId: c.id,
     actor: lena,
-    task: {
+    subticket: {
       kind: 'organise_technician',
-      team: 'property_management_de',
+      owningTeam: 'property_management_de',
       description:
         'Boiler F.28 again after reset: get Haustechnik Kowalczyk (weekend emergency service).',
       externalParty: KOWALCZYK,
@@ -250,12 +250,12 @@ export const handlersS01 = (world: TestWorld, s: S01State): Record<string, Situa
         text: 'Ignition electrode broken this time, the part arrives on Monday. No safe temporary fix.',
       });
       await exec({
-        type: 'AddTask',
+        type: 'OpenSubticket',
         caseId: s.caseId,
         actor: sophie,
-        task: {
+        subticket: {
           kind: 'repair',
-          team: 'property_management_de',
+          owningTeam: 'property_management_de',
           description: 'Fit the ignition electrode when the part arrives Monday.',
           externalParty: KOWALCZYK,
           dueAt: berlin('2026-11-30T12:00:00'),
@@ -359,13 +359,15 @@ export const checkpointsS01 = (
         result: 'Kowalczyk confirmed 16:00',
       });
       const c = (await service.get(s.caseId)) as Case;
-      const leadTask = c.tasks.find((t) => t.kind === 'pm_lead_decision' && t.status === 'open');
+      const leadTask = c.subtickets.find(
+        (t) => t.kind === 'pm_lead_decision' && t.status === 'open',
+      );
       if (leadTask)
         await exec({
-          type: 'CompleteTask',
+          type: 'CompleteSubticket',
           caseId: s.caseId,
           actor: pmLeadBerlin,
-          taskId: leadTask.id,
+          subticketId: leadTask.id,
           outcome: 'Go ahead without owner (urgent heating, child)',
         });
       s.snapshots['12:45'] = (await service.get(s.caseId)) as Case;

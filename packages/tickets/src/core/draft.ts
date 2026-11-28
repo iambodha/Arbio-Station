@@ -1,5 +1,5 @@
 import type { Case } from '../domain/case.js';
-import { type Actor, actorIdOf } from '../domain/common.js';
+import { type Actor, actorIdOf, auditOf } from '../domain/common.js';
 import type { CaseStatus } from '../domain/enums.js';
 import { type DomainError, domainError } from '../domain/errors.js';
 import type { CaseEvent, CaseEventType, PayloadOf } from '../domain/events.js';
@@ -35,10 +35,16 @@ export class Draft {
   emit<T extends CaseEventType>(
     type: T,
     payload: PayloadOf<T>,
-    opts: { readonly timerKey?: string; readonly actor?: Actor } = {},
+    opts: {
+      readonly timerKey?: string;
+      readonly actor?: Actor;
+      /** staffId of the human who approved what an agent/system actor now does. */
+      readonly approvedBy?: string | null;
+    } = {},
   ): void {
     const actor = opts.actor ?? this.actor;
     const seq = (this.#state?.version ?? 0) + 1;
+    const { sessionId, mfaVerified } = auditOf(actor);
     const event = {
       eventId: `${this.caseId}:${seq}`,
       caseId: this.caseId,
@@ -47,6 +53,9 @@ export class Draft {
       payload,
       source: actor.source,
       actorId: actorIdOf(actor),
+      sessionId,
+      mfaVerified,
+      approvedBy: opts.approvedBy ?? null,
       occurredAt: this.occurredAt,
       timerKey: opts.timerKey ?? null,
     } as unknown as CaseEvent;

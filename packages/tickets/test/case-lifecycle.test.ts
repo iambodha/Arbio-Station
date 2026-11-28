@@ -25,7 +25,7 @@ describe('opening a case from a GuestCase', () => {
     const c = await openAnna(world, { suggestedPriority: 'medium' });
     expect(c.status).toBe('open');
     expect(c.guestOwnerTeam).toBe('guest_comm_de_at');
-    expect(c.responsibleTeam).toBe('guest_comm_de_at');
+    expect(c.owningTeam).toBe('guest_comm_de_at');
     expect(c.scope).toBe('unit');
     expect(c.refs).toEqual({
       reservationIds: ['rsv-3eeb36b503f1'],
@@ -42,7 +42,7 @@ describe('opening a case from a GuestCase', () => {
   });
 
   it('rejects untrusted fields: the extraction cannot set tiers, approvals or teams', () => {
-    const tampered = { ...guestCase(), tier: 'safe_auto', responsibleTeam: 'finops' };
+    const tampered = { ...guestCase(), tier: 'safe_auto', owningTeam: 'finops' };
     expect(GuestCaseInputSchema.safeParse(tampered).success).toBe(false);
   });
 
@@ -185,12 +185,12 @@ describe('state machine', () => {
     expect(denied.events[0]?.type).toBe('PolicyEvaluated');
 
     await run(world, {
-      type: 'AddTask',
+      type: 'OpenSubticket',
       caseId: c.id,
       actor: sophie,
-      task: {
+      subticket: {
         kind: 'repair',
-        team: 'property_management_de',
+        owningTeam: 'property_management_de',
         description: 'Fix boiler',
         jobId: 31360996,
       },
@@ -275,10 +275,10 @@ describe('cancel and guarded targets', () => {
     expect(cancelled.case.waitingOn).toBe('none');
     const after = mustFail(
       await world.service.execute({
-        type: 'AddTask',
+        type: 'OpenSubticket',
         caseId: c.id,
         actor: lena,
-        task: { kind: 'other', team: 'guest_comm_de_at', description: 'x' },
+        subticket: { kind: 'other', owningTeam: 'guest_comm_de_at', description: 'x' },
       }),
     );
     expect(after.code).toBe('CASE_IS_TERMINAL');
@@ -323,41 +323,46 @@ describe('tasks', () => {
     const world = await makeWorld();
     const c = await openAnna(world);
     const added = await run(world, {
-      type: 'AddTask',
+      type: 'OpenSubticket',
       caseId: c.id,
       actor: lena,
-      task: {
+      subticket: {
         kind: 'organise_technician',
-        team: 'guest_comm_de_at',
+        owningTeam: 'guest_comm_de_at',
         description: 'Find a technician',
       },
     });
-    const taskId = added.case.tasks[0]?.id ?? '';
+    const subticketId = added.case.subtickets[0]?.id ?? '';
     const handed = await run(world, {
       type: 'HandOverTask',
       caseId: c.id,
       actor: lena,
-      taskId,
+      subticketId,
       toTeam: 'property_management_de',
       reason: 'Technicians are PM',
     });
-    const task = handed.case.tasks[0];
-    expect(task?.team).toBe('property_management_de');
+    const task = handed.case.subtickets[0];
+    expect(task?.owningTeam).toBe('property_management_de');
     expect(task?.handovers).toHaveLength(1);
     expect(handed.case.guestOwnerTeam).toBe('guest_comm_de_at');
     const done = await run(world, {
-      type: 'CompleteTask',
+      type: 'CompleteSubticket',
       caseId: c.id,
       actor: sophie,
-      taskId,
+      subticketId,
       outcome: 'Booked',
     });
-    expect(done.case.tasks[0]?.status).toBe('done');
+    expect(done.case.subtickets[0]?.status).toBe('done');
     expect(
       mustFail(
-        await world.service.execute({ type: 'CompleteTask', caseId: c.id, actor: sophie, taskId }),
+        await world.service.execute({
+          type: 'CompleteSubticket',
+          caseId: c.id,
+          actor: sophie,
+          subticketId,
+        }),
       ).code,
-    ).toBe('TASK_NOT_OPEN');
+    ).toBe('SUBTICKET_NOT_OPEN');
   });
 });
 

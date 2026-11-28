@@ -60,8 +60,8 @@ describe('Scenario S01: unit case with approvals, owner consent and an honest wa
     expect(before.escalations).toContainEqual(
       expect.objectContaining({ step: 'pm_lead_decides', ref: s.consentId }),
     );
-    expect(before.tasks.find((t) => t.kind === 'pm_lead_decision')).toMatchObject({
-      team: 'property_management_de',
+    expect(before.subtickets.find((t) => t.kind === 'pm_lead_decision')).toMatchObject({
+      owningTeam: 'property_management_de',
       needsLead: true,
     });
     const after = s.snapshots['12:45'] as Case;
@@ -100,7 +100,7 @@ describe('Scenario S01: unit case with approvals, owner consent and an honest wa
     expect(c.waitingReason).toBe('spare_part');
     expect(c.expectedResolutionAt).toBe('2026-11-30T07:00:00.000Z');
     expect(closeBlockers(final)).toEqual(
-      expect.arrayContaining(['fix_not_confirmed', 'open_tasks', 'pending_actions']),
+      expect.arrayContaining(['fix_not_confirmed', 'open_subtickets', 'pending_actions']),
     );
     const error = mustFail(
       await world.service.execute({

@@ -12,9 +12,9 @@ describe('detector: smart lock battery low with an arrival within 24 h', () => {
     expect(found).toHaveLength(1);
     expect(found[0]?.unitIds).toEqual(['unt-04d1cfc2733a']);
     expect(found[0]?.affectedReservations[0]?.reservationId).toBe('rsv-198d6c3f0eda');
-    expect(found[0]?.tasks[0]).toMatchObject({
+    expect(found[0]?.subtickets[0]).toMatchObject({
       kind: 'replace_lock_battery',
-      team: 'property_management_de',
+      owningTeam: 'property_management_de',
     });
     expect(found[0]?.warnings[0]?.code).toBe('conflicting_backup_codes');
   });

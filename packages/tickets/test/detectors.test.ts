@@ -57,11 +57,11 @@ describe('detector: cleaner assigned on a day off (people.json availability)', (
     expect(keys).not.toContain('cleaner_day_off:31961140:Dario Lukić');
     const mirela = found.find((p) => p.dedupeKey.startsWith('cleaner_day_off:31505322'));
     expect(mirela).toMatchObject({
-      responsibleTeam: 'property_management_at',
+      owningTeam: 'property_management_at',
       affectedReservations: [],
       category: 'cleaning',
     });
-    expect(mirela?.tasks[0]).toMatchObject({
+    expect(mirela?.subtickets[0]).toMatchObject({
       kind: 'reassign_cleaner',
       externalParty: { kind: 'cleaning_partner', name: 'Sauber & Co Wien' },
     });
@@ -97,8 +97,8 @@ describe('detector: equipment out of order with a current or upcoming guest', ()
       ['rsv-844fbcc19919', 'in_stay'],
       ['rsv-7d4f21c4d58c', 'arriving'],
     ]);
-    expect(p?.tasks.find((t) => t.kind === 'repair')?.jobId).toBe(31143390);
-    expect(p?.tasks.map((t) => t.kind)).toContain('update_guest_info');
+    expect(p?.subtickets.find((t) => t.kind === 'repair')?.jobId).toBe(31143390);
+    expect(p?.subtickets.map((t) => t.kind)).toContain('update_guest_info');
     expect(p?.notes.join(' ')).toContain('Automatic reply told rsv-7d4f21c4d58c');
   });
 });

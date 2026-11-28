@@ -79,19 +79,19 @@ export const detectDoubleBookings = (
             relation: 'double_booked' as const,
             language: r.guest.preferredLanguage,
           })),
-          responsibleTeam: 'central_ops',
+          owningTeam: 'central_ops',
           // §10.4: hold the replacement before saying anything to the guest.
           guestVisibility: 'after_notice',
           isBuildingEmergency: false,
-          tasks: [
+          subtickets: [
             {
               kind: 'fix_calendar',
-              team: 'central_ops',
+              owningTeam: 'central_ops',
               description: `Two paid bookings overlap on ${resolved.name}: ${label(earlier)} and ${label(later)}. Fix the calendars on the channels.`,
             },
             {
               kind: 'find_replacement_unit',
-              team: 'central_ops',
+              owningTeam: 'central_ops',
               description: `Hold a replacement for ${later.resourceId} (booked later, ${later.reservationCreatedAt}) before anyone tells the guest. Candidates: ${
                 candidates.map((c) => `${c.name} (${c.tier.replaceAll('_', ' ')})`).join(', ') ||
                 'none free'
@@ -99,20 +99,20 @@ export const detectDoubleBookings = (
             },
             {
               kind: 'contact_guest',
-              team: 'guest_comm_de_at',
+              owningTeam: 'guest_comm_de_at',
               description:
                 'Once the replacement is held: one option, an honest apology, any downgrade said clearly, and ask whether the guest is happy to move. No answer is not a yes (HOW_WE_WORK §10.5–7).',
             },
             {
               kind: 'decide_compensation',
-              team: 'guest_experience',
+              owningTeam: 'guest_experience',
               description: 'Decide compensation for the guest who has to move (HOW_WE_WORK §10).',
               priority: 'medium',
               ...(firstDeadline ? { dueAt: firstDeadline } : {}),
             },
             {
               kind: 'move_cleaning',
-              team: 'central_ops',
+              owningTeam: 'central_ops',
               description:
                 'After the move: make sure the cleanings of both flats are right, block the empty flat and tell Property Management (HOW_WE_WORK §10.6).',
               priority: 'medium',

@@ -8,16 +8,7 @@ import type { Case } from '../../src/domain/case.js';
 import { closeBlockers } from '../../src/domain/status.js';
 import { toGuestView } from '../../src/guest-view/project.js';
 import { replaySituations, type SituationHandler } from '../../src/simulation/harness.js';
-import {
-  bot,
-  felix,
-  lena,
-  makeWorld,
-  must,
-  pmLeadBerlin,
-  system,
-  type TestWorld,
-} from '../fixtures.js';
+import { bot, felix, lena, makeWorld, must, system, type TestWorld } from '../fixtures.js';
 
 const ROBERT = 'rsv-e4c67947410e'; // Expedia, 3–6 Dec, booked 26 Nov 22:14
 const MEI = 'rsv-35d51096e409'; // Airbnb, 4–7 Dec, booked 12 Nov
@@ -48,7 +39,7 @@ describe('Scenario S08: double booking found ahead of time', () => {
       must(await world.service.execute(input));
     };
 
-    // Saturday: Central Ops holds the loft for Robert, the PM lead approves (Guest Experience off).
+    // Saturday: Central Ops holds the loft for Robert; a move is one tap for Guest Communication (spec, RULES D11).
     await exec({ type: 'ChangeStatus', caseId, actor: felix, to: 'in_progress', reason: 'On it' });
     await exec({
       type: 'ProposeAction',
@@ -60,7 +51,7 @@ describe('Scenario S08: double booking found ahead of time', () => {
     });
     const c = (await world.service.get(caseId)) as Case;
     const move = c.actions.find((a) => a.type === 'relocate_guest');
-    await exec({ type: 'ApproveAction', caseId, actor: pmLeadBerlin, actionId: move?.id ?? '' });
+    await exec({ type: 'ApproveAction', caseId, actor: lena, actionId: move?.id ?? '' });
     await exec({
       type: 'ExecuteAction',
       caseId,
@@ -111,12 +102,12 @@ describe('Scenario S08: double booking found ahead of time', () => {
             text: 'Automatic check-in message went to the Expedia guest for the OLD flat.',
           });
           await exec({
-            type: 'AddTask',
+            type: 'OpenSubticket',
             caseId,
             actor: system,
-            task: {
+            subticket: {
               kind: 'contact_guest',
-              team: 'guest_comm_de_at',
+              owningTeam: 'guest_comm_de_at',
               description:
                 'A booking moved by hand stops the automatic messages: send the new check-in details by hand (HOW_WE_WORK §10).',
               priority: 'high',
@@ -146,17 +137,19 @@ describe('Scenario S08: double booking found ahead of time', () => {
   });
 
   it('goes to central_ops with high priority; Guest Communication stays guest owner; GX decides compensation', () => {
-    expect(opened.responsibleTeam).toBe('central_ops');
+    expect(opened.owningTeam).toBe('central_ops');
     expect(opened.priority).toBe('high');
     expect(opened.guestOwnerTeam).toBe('guest_comm_de_at');
-    expect(opened.tasks.map((t) => [t.kind, t.team])).toEqual([
+    expect(opened.subtickets.map((t) => [t.kind, t.owningTeam])).toEqual([
       ['fix_calendar', 'central_ops'],
       ['find_replacement_unit', 'central_ops'],
       ['contact_guest', 'guest_comm_de_at'],
       ['decide_compensation', 'guest_experience'],
       ['move_cleaning', 'central_ops'],
     ]);
-    expect(opened.tasks[1]?.description).toContain('Kanalblick Loft (same building same type)');
+    expect(opened.subtickets[1]?.description).toContain(
+      'Kanalblick Loft (same building same type)',
+    );
   });
 
   it('warns about the 48 h platform cancellation penalty for each booking', () => {

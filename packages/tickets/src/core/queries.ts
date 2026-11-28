@@ -1,10 +1,11 @@
 import type { CoreConfig } from '../config/index.js';
 import type { ArbioDataSource } from '../data/source.js';
-import type { Action, Case, ExternalReport, OwnerConsent, Task } from '../domain/case.js';
+import type { Action, Case, ExternalReport, OwnerConsent, Subticket } from '../domain/case.js';
 import {
   type CaseStatus,
   type Category,
   type GuestFacingStatus,
+  OPEN_SUBTICKET_STATUSES,
   PRIORITY_RANK,
   type Priority,
   type TeamId,
@@ -13,10 +14,11 @@ import {
 
 /** Small read helpers over a Case. Pure. */
 
-export const openTasks = (c: Case): readonly Task[] => c.tasks.filter((t) => t.status === 'open');
+export const openSubtickets = (c: Case): readonly Subticket[] =>
+  c.subtickets.filter((t) => OPEN_SUBTICKET_STATUSES.includes(t.status));
 
-export const findTask = (c: Case, taskId: string): Task | undefined =>
-  c.tasks.find((t) => t.id === taskId);
+export const findSubticket = (c: Case, taskId: string): Subticket | undefined =>
+  c.subtickets.find((t) => t.id === taskId);
 
 export const findAction = (c: Case, actionId: string): Action | undefined =>
   c.actions.find((a) => a.id === actionId);

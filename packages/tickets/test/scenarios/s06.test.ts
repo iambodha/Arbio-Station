@@ -66,8 +66,8 @@ describe('Scenario S06: late check-out vs. same-day arrival, and a separate safe
 
   it('the delay and the same-day arrival create a visible conflict task on the arriving guest case', () => {
     const berger = s.snapshots['berger@10:20'] as Case;
-    const task = berger.tasks.find((t) => t.kind === 'resolve_cleaning_conflict');
-    expect(task?.team).toBe('guest_comm_de_at');
+    const task = berger.subtickets.find((t) => t.kind === 'resolve_cleaning_conflict');
+    expect(task?.owningTeam).toBe('guest_comm_de_at');
     expect(task?.externalParty).toEqual({ kind: 'cleaning_partner', name: 'Sauber & Co Wien' });
     expect(task?.description).toContain('~213 min (median_of_past_jobs, n=4)');
     // 12:00 + 213 min = 15:33 → honest ready time 15:45 (rounded up to the quarter hour)

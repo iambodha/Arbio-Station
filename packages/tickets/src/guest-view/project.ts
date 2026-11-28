@@ -108,9 +108,7 @@ export const toGuestView = (
   ctx: { readonly data: ArbioDataSource; readonly incident?: Case | null },
 ): GuestView | null => {
   const source =
-    c.status === 'merged' && ctx.incident && ctx.incident.id === c.parentIncidentId
-      ? ctx.incident
-      : c;
+    c.status === 'merged' && ctx.incident && ctx.incident.id === c.parentId ? ctx.incident : c;
   const me =
     source.affectedReservations.find((r) => r.reservationId === reservationId) ??
     c.affectedReservations.find((r) => r.reservationId === reservationId);

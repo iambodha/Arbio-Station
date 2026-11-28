@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DecisionSchema, ProposalSchema } from './agent.js';
 import {
   ActionSchema,
   ActorRefSchema,
@@ -14,7 +15,7 @@ import {
   OwnerConsentSchema,
   OwnerReplySchema,
   ReservationChangeSchema,
-  TaskSchema,
+  SubticketSchema,
   WarningSchema,
 } from './case.js';
 import { ApproverSchema, IsoSchema } from './common.js';
@@ -24,10 +25,18 @@ import {
   CategorySchema,
   EventSourceSchema,
   PrioritySchema,
+  RootTicketKindSchema,
   ScopeSchema,
+  SubticketStatusSchema,
   TeamIdSchema,
   WaitingReasonSchema,
 } from './enums.js';
+import {
+  ChildRefSchema,
+  NextActorSchema,
+  ParentSummarySchema,
+  PendingHandoverSchema,
+} from './tree.js';
 
 /**
  * CaseEvent: the audit log and the timeline. Every state change of a case is one of these.
@@ -39,8 +48,15 @@ const envelope = {
   caseId: z.string(),
   /** 1-based position in the case's stream. */
   seq: z.number().int().positive(),
+  /** Actor type is derived from source (actorTypeOf): staff, guest, agent (bot), system, external. */
   source: EventSourceSchema,
   actorId: z.string().nullable(),
+  /** Auth session (staff) or guest token id; null for system and bots. */
+  sessionId: z.string().nullable(),
+  /** True only when the acting staff session passed TOTP 2FA. */
+  mfaVerified: z.boolean(),
+  /** For agent/system actions that a human approved: that human's staffId. */
+  approvedBy: z.string().nullable(),
   occurredAt: IsoSchema,
   /** Set by tick(): the timer that produced this event fires only once. */
   timerKey: z.string().nullable(),
@@ -57,8 +73,16 @@ export const PolicySubjectSchema = z.enum([
   'request_owner_consent',
   'record_owner_reply',
   'override_owner_consent',
-  'complete_task',
+  'complete_subticket',
   'change_priority',
+  'apply_priority',
+  'claim_ticket',
+  'release_ticket',
+  'hand_over',
+  'accept_handover',
+  'decline_handover',
+  'record_decision',
+  'release_backup_code',
   'command',
 ]);
 
@@ -66,13 +90,14 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
   ev(
     'CaseOpened',
     z.object({
+      ticketKind: RootTicketKindSchema,
       title: z.string(),
       category: CategorySchema,
       priority: PrioritySchema,
       scope: ScopeSchema,
       refs: CaseRefsSchema,
       affectedReservations: z.array(AffectedReservationSchema),
-      responsibleTeam: TeamIdSchema,
+      owningTeam: TeamIdSchema,
       guestOwnerTeam: TeamIdSchema.nullable(),
       guestVisibility: z.enum(['always', 'after_notice']),
       linkedConversationIds: z.array(z.string()),
@@ -102,25 +127,85 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
       to: PrioritySchema,
       dueAt: IsoSchema.nullable(),
       reason: z.string(),
+      /** Human-readable reasons (e.g. from assessPriority). */
+      reasons: z.array(z.string()),
     }),
   ),
-  ev(
-    'ResponsibleTeamChanged',
-    z.object({ from: TeamIdSchema, to: TeamIdSchema, reason: z.string() }),
-  ),
-  ev('TaskAdded', z.object({ task: TaskSchema })),
+  ev('SubticketOpened', z.object({ subticket: SubticketSchema })),
+  /** @deprecated Immediate handover from the pre-ownership model. Lane A replaces it with HandoverRequested/Accepted. */
   ev(
     'TaskHandedOver',
     z.object({
-      taskId: z.string(),
+      subticketId: z.string(),
       fromTeam: TeamIdSchema,
       toTeam: TeamIdSchema,
       reason: z.string(),
       dueAt: IsoSchema.nullable(),
     }),
   ),
-  ev('TaskCompleted', z.object({ taskId: z.string(), outcome: z.string().nullable() })),
-  ev('TaskCancelled', z.object({ taskId: z.string(), reason: z.string() })),
+  ev('SubticketCompleted', z.object({ subticketId: z.string(), outcome: z.string().nullable() })),
+  ev('SubticketCancelled', z.object({ subticketId: z.string(), reason: z.string() })),
+  ev(
+    'SubticketStatusChanged',
+    z.object({
+      subticketId: z.string(),
+      from: SubticketStatusSchema,
+      to: SubticketStatusSchema,
+      reason: z.string(),
+    }),
+  ),
+  /** Ownership: ticketId is this stream's root ticket or one of its subtickets. */
+  ev('TicketClaimed', z.object({ ticketId: z.string(), assignee: z.string(), team: TeamIdSchema })),
+  ev(
+    'TicketReleased',
+    z.object({ ticketId: z.string(), previousAssignee: z.string(), reason: z.string() }),
+  ),
+  ev('HandoverRequested', z.object({ ticketId: z.string(), handover: PendingHandoverSchema })),
+  ev(
+    'HandoverAccepted',
+    z.object({
+      ticketId: z.string(),
+      handoverId: z.string(),
+      owningTeam: TeamIdSchema,
+      assignee: z.string().nullable(),
+    }),
+  ),
+  ev(
+    'HandoverDeclined',
+    z.object({ ticketId: z.string(), handoverId: z.string(), reason: z.string() }),
+  ),
+  ev(
+    'HandoverEscalated',
+    z.object({
+      ticketId: z.string(),
+      handoverId: z.string(),
+      waitedMinutes: z.number().int().nonnegative(),
+      escalatedTo: NextActorSchema,
+    }),
+  ),
+  ev(
+    'ShiftEndPrompted',
+    z.object({ ticketId: z.string(), assignee: z.string(), offDutyAt: IsoSchema }),
+  ),
+  /** Tree across streams: a case became the child of an incident (it stays live). */
+  ev('AttachedToIncident', z.object({ incidentId: z.string() })),
+  ev('ChildTicketUpdated', z.object({ child: ChildRefSchema })),
+  ev('ParentTicketUpdated', z.object({ parent: ParentSummarySchema })),
+  /** Agent loop: what the agent proposed and what a human decided. */
+  ev('ProposalRecorded', z.object({ proposal: ProposalSchema })),
+  ev('DecisionRecorded', z.object({ decision: DecisionSchema })),
+  /** A backup access code was shown to the verified guest. Resource ids only, NEVER the code. */
+  ev(
+    'AccessCodeReleased',
+    z.object({
+      reservationId: z.string(),
+      actionId: z.string(),
+      /** smart lock id (sml-…) or key box reference (unit id + source). */
+      resourceRef: z.string(),
+      kind: z.enum(['smart_lock_code', 'key_box']),
+      channel: z.enum(['guest_app', 'voice', 'chat']),
+    }),
+  ),
   ev(
     'StatusChanged',
     z.object({ from: CaseStatusSchema, to: CaseStatusSchema, reason: z.string() }),
@@ -191,7 +276,10 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
   ev('FixReported', z.object({ by: ActorRefSchema, text: z.string() })),
   ev(
     'FixConfirmed',
-    z.object({ by: z.enum(['guest', 'staff']), reservationId: z.string().nullable() }),
+    z.object({
+      by: z.enum(['guest', 'staff', 'parent_incident']),
+      reservationId: z.string().nullable(),
+    }),
   ),
   ev('FixDisputed', z.object({ reservationId: z.string().nullable(), text: z.string() })),
   ev(
@@ -214,7 +302,7 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   ev('ReservationChangeRecorded', z.object({ change: ReservationChangeSchema })),
-  ev('JobLinked', z.object({ jobId: z.number().int(), taskId: z.string().nullable() })),
+  ev('JobLinked', z.object({ jobId: z.number().int(), subticketId: z.string().nullable() })),
   ev(
     'JobChangeRecorded',
     z.object({
@@ -231,16 +319,16 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
   ev(
     'SlaDueSoon',
     z.object({
-      target: z.enum(['case', 'task']),
-      taskId: z.string().nullable(),
+      target: z.enum(['ticket', 'subticket']),
+      subticketId: z.string().nullable(),
       dueAt: IsoSchema,
     }),
   ),
   ev(
     'SlaBreached',
     z.object({
-      target: z.enum(['case', 'task']),
-      taskId: z.string().nullable(),
+      target: z.enum(['ticket', 'subticket']),
+      subticketId: z.string().nullable(),
       dueAt: IsoSchema,
     }),
   ),

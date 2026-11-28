@@ -77,7 +77,7 @@ describe('Scenario S04 + S02: building incident, proactive lock task, S01 not me
   it("Sarah's cold shower becomes a building-scope incident handled by property_management_de, waiting on the building management", async () => {
     expect(incident.scope).toBe('building');
     expect(incident.refs.buildingId).toBe('bld-c4dd6b9eba2c');
-    expect(incident.responsibleTeam).toBe('property_management_de');
+    expect(incident.owningTeam).toBe('property_management_de');
     expect(incident.guestOwnerTeam).toBe('guest_comm_de_at');
     expect(incident.status).toBe('waiting_on_external');
     expect(incident.waitingOn).toBe('external_party');
@@ -85,10 +85,10 @@ describe('Scenario S04 + S02: building incident, proactive lock task, S01 not me
     expect(incident.childCaseIds).toEqual([state.sarahCaseId]);
     const sarahCase = (await world.service.get(state.sarahCaseId)) as Case;
     expect(sarahCase.status).toBe('merged');
-    expect(sarahCase.parentIncidentId).toBe(state.incidentId);
-    expect(incident.tasks.find((t) => t.kind === 'contact_building_management')?.team).toBe(
-      'property_management_de',
-    );
+    expect(sarahCase.parentId).toBe(state.incidentId);
+    expect(
+      incident.subtickets.find((t) => t.kind === 'contact_building_management')?.owningTeam,
+    ).toBe('property_management_de');
   });
 
   it("Daniel's reservation in Studio 11 is linked proactively and his guest view warns him", () => {
@@ -136,23 +136,27 @@ describe('Scenario S04 + S02: building incident, proactive lock task, S01 not me
     const lock = (await world.service.get(state.lockCaseId)) as Case;
     expect(lock.origin.detector).toBe('lock_battery_low');
     expect(lock.createdAt).toBe('2026-11-28T09:00:00.000Z');
-    expect(lock.parentIncidentId).toBeNull();
-    const task = lock.tasks.find((t) => t.kind === 'replace_lock_battery');
-    expect(task?.team).toBe('property_management_de');
+    expect(lock.parentId).toBeNull();
+    const task = lock.subtickets.find((t) => t.kind === 'replace_lock_battery');
+    expect(task?.owningTeam).toBe('property_management_de');
     expect(task?.dueAt).toBe('2026-11-28T14:00:00.000Z'); // 15:00 check-in
     const history = await world.service.history(state.lockCaseId);
-    expect(history.some((e) => e.type === 'SlaBreached' && e.payload.taskId === task?.id)).toBe(
-      true,
-    );
+    expect(
+      history.some((e) => e.type === 'SlaBreached' && e.payload.subticketId === task?.id),
+    ).toBe(true);
     expect(lock.priority).toBe('urgent');
-    expect(lock.internalNotes.map((n) => n.text).join(' ')).toMatch(/2580.*1937/);
+    const notes = lock.internalNotes.map((n) => n.text).join(' ');
+    expect(notes).toContain('kne-c0ef2ad3446e');
+    expect(notes).toContain('operationalInfo.notes');
+    // Access codes never reach events (SECURITY.md): not in notes, warnings or any payload.
+    expect(JSON.stringify(history)).not.toMatch(/2580|1937|833445/);
     expect(lock.actions.find((a) => a.type === 'send_backup_key_code')?.state).toBe('executed');
   });
 
   it('S01 (Loft 31, back building, own boiler) is NOT merged although same property and also no heating', async () => {
     expect(state.escalateAnnaError).toBe('MERGE_NOT_ALLOWED');
     const anna = (await world.service.get(state.annaCaseId)) as Case;
-    expect(anna.parentIncidentId).toBeNull();
+    expect(anna.parentId).toBeNull();
     expect(anna.status).not.toBe('merged');
     const candidates = findIncidentCandidates(
       await world.service.list(),

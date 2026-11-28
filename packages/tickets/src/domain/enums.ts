@@ -125,13 +125,35 @@ export const ActionTypeSchema = z.enum([
   'block_calendar',
   'cancel_reservation',
   'contact_owner',
+  /** Releases a backup access code to the verified guest of a reservation (never stored). */
+  'release_backup_code',
 ]);
 export type ActionType = z.infer<typeof ActionTypeSchema>;
 
-export const TaskStatusSchema = z.enum(['open', 'done', 'cancelled']);
-export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+/** Lifecycle of a subticket (work for exactly one team). open/in_progress/blocked are "open". */
+export const SubticketStatusSchema = z.enum([
+  'open',
+  'in_progress',
+  'blocked',
+  'done',
+  'cancelled',
+]);
+export type SubticketStatus = z.infer<typeof SubticketStatusSchema>;
 
-export const TaskKindSchema = z.enum([
+export const OPEN_SUBTICKET_STATUSES: readonly SubticketStatus[] = [
+  'open',
+  'in_progress',
+  'blocked',
+];
+
+/** Ticket tree kinds: incident (building scope, optional) → case (one guest problem) → subticket. */
+export const TicketKindSchema = z.enum(['incident', 'case', 'subticket']);
+export type TicketKind = z.infer<typeof TicketKindSchema>;
+
+export const RootTicketKindSchema = z.enum(['incident', 'case']);
+export type RootTicketKind = z.infer<typeof RootTicketKindSchema>;
+
+export const WorkKindSchema = z.enum([
   'contact_guest',
   'organise_technician',
   'contact_building_management',
@@ -151,7 +173,7 @@ export const TaskKindSchema = z.enum([
   'update_guest_info',
   'other',
 ]);
-export type TaskKind = z.infer<typeof TaskKindSchema>;
+export type WorkKind = z.infer<typeof WorkKindSchema>;
 
 /** How a reservation relates to a case. Drives what that guest sees. */
 export const GuestRelationSchema = z.enum(['reporter', 'in_stay', 'arriving', 'double_booked']);
@@ -180,3 +202,23 @@ export const EventSourceSchema = z.enum([
   'external_party',
 ]);
 export type EventSource = z.infer<typeof EventSourceSchema>;
+
+/** Audit actor type (spec wording). Derived from the event source. */
+export const ActorTypeSchema = z.enum(['staff', 'guest', 'agent', 'system', 'external']);
+export type ActorType = z.infer<typeof ActorTypeSchema>;
+
+export const actorTypeOf = (source: EventSource): ActorType => {
+  switch (source) {
+    case 'staff':
+      return 'staff';
+    case 'guest':
+      return 'guest';
+    case 'bot':
+      return 'agent';
+    case 'external_party':
+      return 'external';
+    case 'system':
+    case 'arbio_data':
+      return 'system';
+  }
+};

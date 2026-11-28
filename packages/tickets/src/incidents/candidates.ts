@@ -1,7 +1,7 @@
 import type { CoreConfig, SharedBuildingSystem } from '../config/index.js';
 import type { ArbioDataSource } from '../data/source.js';
 import type { AffectedReservation, Case } from '../domain/case.js';
-import type { ProposedCase, TaskDraft } from '../domain/commands.js';
+import type { ProposedCase, SubticketDraft } from '../domain/commands.js';
 import { type Category, PRIORITY_RANK, type Priority } from '../domain/enums.js';
 import { isTerminal } from '../domain/status.js';
 import { addMinutes, iso, minutesBetween, toLocal } from '../shared/time.js';
@@ -44,7 +44,7 @@ export const assessBuildingScope = (
   data: ArbioDataSource,
   config: CoreConfig,
 ): BuildingScopeAssessment | null => {
-  if (!isUnitLevel(c) || isTerminal(c.status) || c.parentIncidentId) return null;
+  if (!isUnitLevel(c) || isTerminal(c.status) || c.parentId) return null;
   const unitId = c.refs.unitIds[0];
   if (!unitId) return null;
   const match = sharedSystemFor(unitId, c.category, data, config);
@@ -81,7 +81,7 @@ export const findIncidentCandidates = (
   const incidents = open.filter((c) => c.scope === 'building');
   const groups = new Map<string, Case[]>();
   for (const c of open) {
-    if (!isUnitLevel(c) || c.parentIncidentId) continue;
+    if (!isUnitLevel(c) || c.parentId) continue;
     const unitId = c.refs.unitIds[0];
     const match = unitId ? sharedSystemFor(unitId, c.category, data, config) : null;
     if (!match) continue;
@@ -148,7 +148,7 @@ export const proposeBuildingIncident = (
     relation: reporterIds.has(s.reservation.resourceId) ? 'reporter' : s.relation,
     language: s.reservation.guest.preferredLanguage,
   }));
-  const responsibleTeam = resolved?.region.propertyManagementTeam ?? 'property_management_de';
+  const owningTeam = resolved?.region.propertyManagementTeam ?? 'property_management_de';
   const bm = resolved?.buildingManagement;
   const bmName = bm
     ? [bm.firstName, bm.lastName].filter(Boolean).join(' ')
@@ -157,25 +157,25 @@ export const proposeBuildingIncident = (
     resolved?.unit.profile.locationInBuilding?.split(',')[0]?.trim() ?? assessment.buildingId;
   const propertyName = resolved?.property.profile?.name ?? '';
   const isEmergency = config.buildingEmergency.categories.includes(assessment.category);
-  const tasks: TaskDraft[] = [
+  const subtickets: SubticketDraft[] = [
     {
       kind: 'contact_building_management',
-      team: responsibleTeam,
+      owningTeam: owningTeam,
       description: `Call the building management (${assessment.sharedSystem.runBy}) emergency line, ask for a plan and log every call (HOW_WE_WORK §11.4).`,
       externalParty: { kind: 'building_management', name: bmName },
     },
     {
       kind: 'contact_guest',
-      team: 'guest_comm_de_at',
+      owningTeam: 'guest_comm_de_at',
       description:
         'Tell each affected guest what applies to them and update in-stay guests at least every 30 minutes (HOW_WE_WORK §11.3–4).',
     },
     ...stays
       .filter((s) => s.relation === 'arriving')
       .map(
-        (s): TaskDraft => ({
+        (s): SubticketDraft => ({
           kind: 'contact_guest',
-          team: 'guest_comm_de_at',
+          owningTeam: 'guest_comm_de_at',
           description: `Warn the guest arriving ${toLocal(s.times.checkInAt, tz).date} (${s.reservation.resourceId}) before arrival.`,
           dueAt: iso(s.times.checkInAt),
         }),
@@ -193,10 +193,10 @@ export const proposeBuildingIncident = (
     buildingId: assessment.buildingId,
     propertyId: assessment.propertyId,
     affectedReservations,
-    responsibleTeam,
+    owningTeam,
     guestVisibility: 'always',
     isBuildingEmergency: isEmergency,
-    tasks,
+    subtickets,
     warnings: [],
     notes: [
       assessment.reason,

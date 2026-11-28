@@ -60,8 +60,9 @@ export const detectLowLockBatteries = (
       ];
       if (conflict) {
         notes.push(
+          // Codes are access secrets: name the sources, never the values (SECURITY.md).
           `Sources disagree on the backup key box code: ${conflict.codes
-            .map((c) => `${c.code} (${c.source})`)
+            .map((c) => c.source)
             .join(' vs ')}. Check on site before giving a code to a guest.`,
         );
       }
@@ -83,13 +84,13 @@ export const detectLowLockBatteries = (
             language: arrival.reservation.guest.preferredLanguage,
           },
         ],
-        responsibleTeam: resolved.region.propertyManagementTeam,
+        owningTeam: resolved.region.propertyManagementTeam,
         guestVisibility: 'after_notice',
         isBuildingEmergency: false,
-        tasks: [
+        subtickets: [
           {
             kind: 'replace_lock_battery',
-            team: resolved.region.propertyManagementTeam,
+            owningTeam: resolved.region.propertyManagementTeam,
             description: `Replace the batteries of "${device.name}" before ${checkIn.time} check-in (in the lock on the door, not the keypad). Then test the guest's code.`,
             priority: 'high',
             dueAt: iso(arrival.times.checkInAt),

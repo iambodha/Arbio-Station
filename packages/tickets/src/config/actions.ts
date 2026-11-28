@@ -151,11 +151,11 @@ export const ACTION_POLICY: Readonly<Record<ActionType, ActionPolicyRule>> = {
   },
   relocate_guest: {
     tier: 'one_tap',
-    approver: { kind: 'on_duty_guest_experience_else_pm_lead' },
+    approver: { kind: 'team', team: 'guest_comm_de_at' },
     ownerConsent: 'never',
     pmLeadMayOverrideConsent: false,
     needsAmount: false,
-    why: 'HOW_WE_WORK §10. Pages disagree on who agrees to a move; see RULES.md.',
+    why: 'HOW_WE_WORK §10: hold the unit before telling the guest, one option, honest about downgrades. One tap for Guest Communication (Arbio feedback spec; RULES.md D11).',
   },
   book_hotel: {
     tier: 'one_tap',
@@ -180,6 +180,14 @@ export const ACTION_POLICY: Readonly<Record<ActionType, ActionPolicyRule>> = {
     pmLeadMayOverrideConsent: false,
     needsAmount: false,
     why: 'Cancelling within 48 h of arrival is penalised by the platforms (HOW_WE_WORK §10).',
+  },
+  release_backup_code: {
+    tier: 'one_tap',
+    approver: { kind: 'team', team: 'guest_comm_de_at' },
+    ownerConsent: 'never',
+    pmLeadMayOverrideConsent: false,
+    needsAmount: false,
+    why: 'Shows a backup access code to the verified guest of this reservation, within the booking window. The code is never stored, logged or put into proposals (SECURITY.md).',
   },
   contact_owner: {
     tier: 'human_only',

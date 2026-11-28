@@ -1,5 +1,5 @@
 import type { Case } from './case.js';
-import { type CaseStatus, TERMINAL_STATUSES } from './enums.js';
+import { type CaseStatus, OPEN_SUBTICKET_STATUSES, TERMINAL_STATUSES } from './enums.js';
 
 /**
  * The case state machine. Anything not listed is an INVALID_TRANSITION.
@@ -105,7 +105,11 @@ export const closeBlockers = (c: Case): readonly string[] => {
     );
     if (!told) blockers.push(`guest_not_told:${reservationId}`);
   }
-  if (c.tasks.some((t) => t.status === 'open')) blockers.push('open_tasks');
+  // Rollup: a parent cannot close while a child (subticket or child case) is open.
+  if (c.subtickets.some((t) => OPEN_SUBTICKET_STATUSES.includes(t.status))) {
+    blockers.push('open_subtickets');
+  }
+  if (c.childCases.some((ch) => ch.open)) blockers.push('open_child_cases');
   if (c.actions.some((a) => a.state === 'proposed' || a.state === 'approved')) {
     blockers.push('pending_actions');
   }

@@ -293,7 +293,7 @@ export class CaseService {
   }
 
   async list(): Promise<readonly Case[]> {
-    const ids = await this.#deps.store.caseIds();
+    const ids = await this.#deps.store.streamIds();
     const cases = await Promise.all(ids.map((id) => this.get(id)));
     return cases.filter((c): c is Case => c !== null);
   }
@@ -401,8 +401,8 @@ export class CaseService {
     if (!target) return this.openProactive(proposal, actor);
     this.#byDedupeKey.set(proposal.dedupeKey, target.id);
     let last: Result<CaseResult, DomainError> = ok({ case: target, events: [] });
-    for (const task of proposal.tasks) {
-      last = await this.#apply({ type: 'AddTask', caseId: target.id, actor, task });
+    for (const subticket of proposal.subtickets) {
+      last = await this.#apply({ type: 'OpenSubticket', caseId: target.id, actor, subticket });
       if (!last.ok) return last;
     }
     for (const w of proposal.warnings) {
@@ -455,7 +455,7 @@ export class CaseService {
       (c) =>
         !isTerminal(c.status) &&
         (c.linkedJobIds.includes(jobId) ||
-          c.tasks.some((t) => t.jobId === jobId) ||
+          c.subtickets.some((t) => t.jobId === jobId) ||
           (reservationId !== null && c.refs.reservationIds.includes(reservationId))),
     );
   }

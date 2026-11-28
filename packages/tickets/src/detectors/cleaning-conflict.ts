@@ -61,11 +61,11 @@ export const detectCleaningConflicts = (input: {
             language: reservation.guest.preferredLanguage,
           },
         ],
-        responsibleTeam: 'guest_comm_de_at',
-        tasks: [
+        owningTeam: 'guest_comm_de_at',
+        subtickets: [
           {
             kind: 'move_cleaning',
-            team: 'guest_comm_de_at',
+            owningTeam: 'guest_comm_de_at',
             description: `Remove or move departure cleaning job ${job.jobId} so no cleaner turns up mid-stay (HOW_WE_WORK §3).`,
             jobId: job.jobId,
             externalParty: partner,
@@ -94,11 +94,11 @@ export const detectCleaningConflicts = (input: {
             language: reservation.guest.preferredLanguage,
           },
         ],
-        responsibleTeam: 'guest_comm_de_at',
-        tasks: [
+        owningTeam: 'guest_comm_de_at',
+        subtickets: [
           {
             kind: 'move_cleaning',
-            team: 'guest_comm_de_at',
+            owningTeam: 'guest_comm_de_at',
             description: `Move cleaning job ${job.jobId} to ${out_.time} together with the check-out (HOW_WE_WORK §1).`,
             jobId: job.jobId,
             externalParty: partner,
@@ -130,11 +130,11 @@ export const detectCleaningConflicts = (input: {
             language: arriving.guest.preferredLanguage,
           },
         ],
-        responsibleTeam: 'guest_comm_de_at',
-        tasks: [
+        owningTeam: 'guest_comm_de_at',
+        subtickets: [
           {
             kind: 'resolve_cleaning_conflict',
-            team: 'guest_comm_de_at',
+            owningTeam: 'guest_comm_de_at',
             description: `Cleaning job ${job.jobId} starts ${toLocal(readiness.cleaningStartAt ?? readiness.checkInAt, tz).time} and takes ~${Math.round(
               readiness.duration.minutes,
             )} min (${readiness.duration.source}, n=${readiness.duration.sampleSize}): ready about ${ready}, check-in is ${checkIn}. Agree a time with ${partner.name} and tell the arriving guest until when (HOW_WE_WORK §9).`,

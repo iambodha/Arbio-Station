@@ -91,7 +91,7 @@ describe('tick: SLA timers', () => {
     });
     world.clock.advanceMinutes(60);
     const events = await world.service.tickAll();
-    expect(events.filter((e) => e.type === 'SlaBreached' && e.payload.target === 'case')).toEqual(
+    expect(events.filter((e) => e.type === 'SlaBreached' && e.payload.target === 'ticket')).toEqual(
       [],
     );
   });
@@ -121,23 +121,23 @@ describe('tick: building emergency (HOW_WE_WORK §11)', () => {
     expect(types(await world.service.tickAll())).toEqual(['GuestUpdateDue']);
     world.clock.advanceMinutes(10);
     const at15 = await world.service.tickAll();
-    expect(types(at15)).toEqual(['EscalationStepReached', 'TaskAdded']);
+    expect(types(at15)).toEqual(['EscalationStepReached', 'SubticketOpened']);
     world.clock.advanceMinutes(45);
     const at60 = await world.service.tickAll();
     expect(types(at60)).toContain('EscalationStepReached');
     const state = (await world.service.get(incident.id)) as Case;
-    const leadTask = state.tasks.find((t) => t.kind === 'pm_lead_decision');
-    expect(leadTask?.team).toBe('property_management_de');
+    const leadTask = state.subtickets.find((t) => t.kind === 'pm_lead_decision');
+    expect(leadTask?.owningTeam).toBe('property_management_de');
     expect(leadTask?.needsLead).toBe(true);
-    expect(state.tasks.find((t) => t.kind === 'call_building_management_again')?.team).toBe(
-      'guest_comm_de_at',
-    );
+    expect(
+      state.subtickets.find((t) => t.kind === 'call_building_management_again')?.owningTeam,
+    ).toBe('guest_comm_de_at');
     // only a lead may complete the lead's decision task
     const denied = await run(world, {
-      type: 'CompleteTask',
+      type: 'CompleteSubticket',
       caseId: incident.id,
       actor: sophie,
-      taskId: leadTask?.id ?? '',
+      subticketId: leadTask?.id ?? '',
     });
     expect(denied.events[0]?.type).toBe('PolicyEvaluated');
   });
@@ -197,10 +197,10 @@ describe('tick: owner consent and routing', () => {
       'pm_lead_decides',
     );
     const state = (await world.service.get(c.id)) as Case;
-    expect(state.tasks.at(-1)).toMatchObject({
+    expect(state.subtickets.at(-1)).toMatchObject({
       kind: 'pm_lead_decision',
       needsLead: true,
-      team: 'property_management_de',
+      owningTeam: 'property_management_de',
     });
   });
 
@@ -225,9 +225,9 @@ describe('tick: owner consent and routing', () => {
       fallbackLimitEur: 100,
     });
     const state = (await world.service.get(c.id)) as Case;
-    expect(state.tasks.at(-1)).toMatchObject({
+    expect(state.subtickets.at(-1)).toMatchObject({
       kind: 'decide_compensation',
-      team: 'guest_comm_de_at',
+      owningTeam: 'guest_comm_de_at',
     });
   });
 
@@ -235,12 +235,12 @@ describe('tick: owner consent and routing', () => {
     const world = await makeWorld();
     const c = await openAnna(world);
     await run(world, {
-      type: 'AddTask',
+      type: 'OpenSubticket',
       caseId: c.id,
       actor: lena,
-      task: {
+      subticket: {
         kind: 'decide_compensation',
-        team: 'guest_experience',
+        owningTeam: 'guest_experience',
         description: 'Missing essential item',
         priority: 'high',
       },

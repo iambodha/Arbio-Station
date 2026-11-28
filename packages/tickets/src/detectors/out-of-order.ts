@@ -1,6 +1,6 @@
 import type { CoreConfig } from '../config/index.js';
 import type { ArbioDataSource } from '../data/source.js';
-import type { ProposedCase, TaskDraft } from '../domain/commands.js';
+import type { ProposedCase, SubticketDraft } from '../domain/commands.js';
 import type { Job } from '../jobs/job.js';
 import { addMinutes } from '../shared/time.js';
 
@@ -40,26 +40,26 @@ export const detectOutOfOrderEquipment = (input: {
             ),
           ),
       );
-      const tasks: TaskDraft[] = [
+      const subtickets: SubticketDraft[] = [
         ...stays.map(
-          (s): TaskDraft => ({
+          (s): SubticketDraft => ({
             kind: 'contact_guest',
-            team: 'guest_comm_de_at',
+            owningTeam: 'guest_comm_de_at',
             description: `Tell the guest of ${s.reservation.resourceId} (${s.relation === 'arriving' ? 'before arrival' : 'now'}) that the ${item.name.toLowerCase()} is out of order and offer an alternative.`,
           }),
         ),
         {
           kind: 'repair',
-          team: resolved.region.propertyManagementTeam,
+          owningTeam: resolved.region.propertyManagementTeam,
           description: `Chase the repair of the ${item.name.toLowerCase()}: ${item.statusNote ?? 'no status note'}${repair ? ` (job ${repair.jobId})` : ''}.`,
           ...(repair ? { jobId: repair.jobId } : {}),
           priority: 'medium',
         },
       ];
       if (promised.length > 0) {
-        tasks.push({
+        subtickets.push({
           kind: 'update_guest_info',
-          team: 'guest_comm_de_at',
+          owningTeam: 'guest_comm_de_at',
           description: `Automatic replies told guests there is a working ${item.name.toLowerCase()}. Fix the unit data / knowledge the replies use.`,
           priority: 'medium',
         });
@@ -80,10 +80,10 @@ export const detectOutOfOrderEquipment = (input: {
           relation: s.relation,
           language: s.reservation.guest.preferredLanguage,
         })),
-        responsibleTeam: 'guest_comm_de_at',
+        owningTeam: 'guest_comm_de_at',
         guestVisibility: 'after_notice',
         isBuildingEmergency: false,
-        tasks,
+        subtickets,
         warnings: [],
         notes: [
           `units.json ${unit.resourceId} ${item.resourceId}: status out_of_order, "${item.statusNote ?? ''}".`,

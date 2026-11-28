@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { ExternalPartyKindSchema, StaffRoleSchema, TeamIdSchema } from './enums.js';
+import {
+  EventSourceSchema,
+  ExternalPartyKindSchema,
+  GuestRelationSchema,
+  StaffRoleSchema,
+  TeamIdSchema,
+} from './enums.js';
 
 /** ISO 8601 instant with offset or Z. All instants in events and cases use this. */
 export const IsoSchema = z.iso.datetime({ offset: true });
@@ -9,6 +15,15 @@ export const HourMinuteSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const CaseIdSchema = z.string().regex(/^cas-[0-9a-f]{12}$/);
 export const ReservationIdSchema = z.string().regex(/^rsv-[0-9a-f]{12}$/);
 export const UnitIdSchema = z.string().regex(/^unt-[0-9a-f]{12}$/);
+
+/** A reservation touched by a ticket, and how (drives what that guest sees). */
+export const AffectedReservationSchema = z.object({
+  reservationId: ReservationIdSchema,
+  unitId: UnitIdSchema,
+  relation: GuestRelationSchema,
+  language: z.string(),
+});
+export type AffectedReservation = z.infer<typeof AffectedReservationSchema>;
 
 export const ExternalPartySchema = z.object({
   kind: ExternalPartyKindSchema,
@@ -21,12 +36,21 @@ export type ExternalParty = z.infer<typeof ExternalPartySchema>;
  * and enforces what each kind of actor may do.
  */
 export const ActorSchema = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('guest'), reservationId: ReservationIdSchema }),
+  z.object({
+    source: z.literal('guest'),
+    reservationId: ReservationIdSchema,
+    /** Guest token id (jti), recorded in the audit envelope. */
+    sessionId: z.string().optional(),
+  }),
   z.object({
     source: z.literal('staff'),
     staffId: z.string().min(1),
     team: TeamIdSchema,
     roles: z.array(StaffRoleSchema),
+    /** Auth session id, recorded in the audit envelope. */
+    sessionId: z.string().optional(),
+    /** True only when the session passed TOTP 2FA. Set by the API layer, never by clients. */
+    mfaVerified: z.boolean().optional(),
   }),
   z.object({ source: z.literal('bot'), botId: z.string().min(1) }),
   z.object({ source: z.literal('system') }),
@@ -53,6 +77,30 @@ export const actorIdOf = (actor: Actor): string | null => {
 };
 
 export const SYSTEM_ACTOR: Actor = { source: 'system' };
+
+/** Reference to who did something, as stored on entities (notes, actions, handovers). */
+export const ActorRefSchema = z.object({
+  source: EventSourceSchema,
+  actorId: z.string().nullable(),
+});
+export type ActorRef = z.infer<typeof ActorRefSchema>;
+
+export const actorRefOf = (actor: Actor): ActorRef => ({
+  source: actor.source,
+  actorId: actorIdOf(actor),
+});
+
+/** Session id and MFA flag of an actor, for the audit envelope. */
+export const auditOf = (actor: Actor): { sessionId: string | null; mfaVerified: boolean } => {
+  switch (actor.source) {
+    case 'staff':
+      return { sessionId: actor.sessionId ?? null, mfaVerified: actor.mfaVerified === true };
+    case 'guest':
+      return { sessionId: actor.sessionId ?? null, mfaVerified: false };
+    default:
+      return { sessionId: null, mfaVerified: false };
+  }
+};
 
 /** Who must approve an action. Resolved against the case when the action is proposed. */
 export const ApproverSchema = z.discriminatedUnion('kind', [

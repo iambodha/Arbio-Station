@@ -188,8 +188,8 @@ describe('Scenario S12: review threat and compensation approval levels', () => {
   });
 
   it('Guest Experience is off on Saturday: the core says until when and lets Guest Communication act within its limit', () => {
-    const fallback = afterTick.tasks.find((t) => t.kind === 'decide_compensation');
-    expect(fallback?.team).toBe('guest_comm_de_at');
+    const fallback = afterTick.subtickets.find((t) => t.kind === 'decide_compensation');
+    expect(fallback?.owningTeam).toBe('guest_comm_de_at');
     expect(fallback?.description).toContain('up to 100 EUR');
   });
 

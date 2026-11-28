@@ -1,4 +1,4 @@
-import type { ActionType, Category, Priority, TaskKind, TeamId } from '../domain/enums.js';
+import type { ActionType, Category, Priority, TeamId, WorkKind } from '../domain/enums.js';
 import {
   ACTION_POLICY,
   type ActionPolicyRule,
@@ -6,6 +6,7 @@ import {
   COMPENSATION_SHARE_OF_NIGHTLY_RATE,
   type CompensationStep,
 } from './actions.js';
+import { STAFF_DIRECTORY, type StaffMember } from './staff.js';
 import {
   CLEANER_AVAILABILITY,
   type CleanerAvailabilityRule,
@@ -30,7 +31,7 @@ export interface FallbackRoute {
   readonly fromTeam: TeamId;
   /** ... this team takes it, within its own limits. */
   readonly toTeam: TeamId;
-  readonly taskKinds: readonly TaskKind[];
+  readonly taskKinds: readonly WorkKind[];
   readonly actionTypes: readonly ActionType[];
   readonly source: string;
 }
@@ -86,6 +87,32 @@ export interface CoreConfig {
   readonly cleaning: {
     readonly fallbackDurationMinutes: number;
     readonly roundToMinutes: number;
+  };
+  /** People and their hours (people.json), for nextActor and shift-end prompts. */
+  readonly staff: readonly StaffMember[];
+  readonly handover: {
+    /** A handover not accepted within this many minutes is escalated by tick. */
+    readonly acceptWithinMinutes: number;
+  };
+  readonly shift: {
+    /** tick prompts a handover this many minutes before an assignee goes off duty. */
+    readonly promptMinutesBefore: number;
+  };
+  readonly learning: {
+    /** Same correction this many times → RuleSuggestion. */
+    readonly ruleSuggestionThreshold: number;
+    /** Acceptance rate (unchanged) needed for an AutonomySuggestion … */
+    readonly autonomyAcceptanceThreshold: number;
+    /** … over at least this many decisions. */
+    readonly autonomyMinDecisions: number;
+  };
+  readonly priority: {
+    /** How the severity of a category feeds assessPriority. */
+    readonly severityByCategory: Readonly<Record<Category, 'minor' | 'major' | 'severe'>>;
+    /** A relocation must start within this many hours of now. */
+    readonly relocationStartWithinHours: number;
+    /** An arrival in the affected unit within this many hours raises the repair. */
+    readonly arrivalSoonHours: number;
   };
 }
 
@@ -172,7 +199,46 @@ export const defaultConfig: CoreConfig = {
     fallbackDurationMinutes: 180,
     roundToMinutes: 15,
   },
+  staff: STAFF_DIRECTORY,
+  handover: { acceptWithinMinutes: 15 },
+  shift: { promptMinutesBefore: 30 },
+  learning: {
+    ruleSuggestionThreshold: 3,
+    autonomyAcceptanceThreshold: 0.9,
+    autonomyMinDecisions: 20,
+  },
+  priority: {
+    severityByCategory: {
+      heating_hot_water: 'severe',
+      water: 'severe',
+      power: 'severe',
+      access: 'severe',
+      safety: 'severe',
+      pests: 'severe',
+      cleaning: 'major',
+      equipment: 'major',
+      internet: 'major',
+      mould_damp: 'major',
+      double_booking: 'major',
+      relocation: 'major',
+      noise: 'minor',
+      stay_change: 'minor',
+      compensation: 'minor',
+      parking: 'minor',
+      item_request: 'minor',
+      other: 'minor',
+    },
+    relocationStartWithinHours: 24,
+    arrivalSoonHours: 24,
+  },
 };
 
-export type { ActionPolicyRule, CompensationStep, RegionConfig, TeamAvailabilityRule };
-export { ACTION_POLICY, CLEANER_AVAILABILITY, COMPENSATION_LADDER, REGIONS, TEAM_AVAILABILITY };
+export type { ActionPolicyRule, CompensationStep, RegionConfig, StaffMember, TeamAvailabilityRule };
+export {
+  ACTION_POLICY,
+  CLEANER_AVAILABILITY,
+  COMPENSATION_LADDER,
+  REGIONS,
+  STAFF_DIRECTORY,
+  TEAM_AVAILABILITY,
+};
