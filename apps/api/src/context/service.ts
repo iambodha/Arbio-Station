@@ -120,10 +120,22 @@ export type CaseAnchorResolver = (
   caseId: string,
 ) => Promise<CaseAnchors | null>;
 
+/** Of the given case ids, those the actor may know about (owned by the cases module). */
+export type CaseAuthorizer = (
+  ctx: RequestContext,
+  caseIds: readonly string[],
+) => Promise<readonly string[]>;
+
 export interface ContextServiceDeps {
   readonly db: Db;
   readonly now?: () => Date;
   readonly caseAnchors?: CaseAnchorResolver;
+  /**
+   * Tenant- and actor-aware case authorization for `getSource().linkedCaseIds`. Without it a
+   * guest gets no case ids at all; other principals get the cases linked through evidence they
+   * may see themselves.
+   */
+  readonly authorizedCaseIds?: CaseAuthorizer;
 }
 
 export interface RankTarget {
@@ -574,23 +586,37 @@ export const createContextService = (deps: ContextServiceDeps) => {
         .where(and(eq(sources.id, sourceId), visibilityFilter(audience, sources)));
       // Invisible and missing look the same (no existence oracle).
       if (!row) throw new EvidenceServiceError('not_found', 'source not found');
-      const linked = await db
-        .selectDistinct({ caseId: evidenceLinks.targetId })
-        .from(evidenceLinks)
-        .innerJoin(
-          evidence,
-          and(
-            eq(evidence.tenantId, evidenceLinks.tenantId),
-            eq(evidence.id, evidenceLinks.evidenceId),
-          ),
-        )
-        .where(
-          and(
-            eq(evidenceLinks.tenantId, ctx.tenantId),
-            eq(evidenceLinks.targetKind, 'case'),
-            eq(evidence.sourceId, row.id),
-          ),
-        );
+      // Case ids are not the source's content: a guest viewing a shared FAQ or their own thread
+      // must not learn ids of cases about other stays. Only links through evidence the actor may
+      // see count, and the case authorizer (or, without one, "guests get none") decides.
+      const linkedIds =
+        audience.guest && !deps.authorizedCaseIds
+          ? []
+          : (
+              await db
+                .selectDistinct({ caseId: evidenceLinks.targetId })
+                .from(evidenceLinks)
+                .innerJoin(
+                  evidence,
+                  and(
+                    eq(evidence.tenantId, evidenceLinks.tenantId),
+                    eq(evidence.id, evidenceLinks.evidenceId),
+                  ),
+                )
+                .where(
+                  and(
+                    eq(evidenceLinks.tenantId, ctx.tenantId),
+                    eq(evidenceLinks.targetKind, 'case'),
+                    eq(evidence.sourceId, row.id),
+                    visibilityFilter(audience, evidence),
+                  ),
+                )
+                .orderBy(asc(evidenceLinks.targetId))
+            ).map((l) => l.caseId);
+      const allowed = deps.authorizedCaseIds
+        ? new Set(await deps.authorizedCaseIds(ctx, linkedIds))
+        : null;
+      const linked = allowed ? linkedIds.filter((id) => allowed.has(id)) : linkedIds;
       const system = row.system as EvidenceSource['source']['system'];
       return {
         source: {
@@ -620,7 +646,7 @@ export const createContextService = (deps: ContextServiceDeps) => {
         },
         content: row.content as EvidenceSource['content'],
         redactions: row.redactions,
-        linkedCaseIds: linked.map((l) => l.caseId) as EvidenceSource['linkedCaseIds'],
+        linkedCaseIds: linked as EvidenceSource['linkedCaseIds'],
       };
     },
 
