@@ -316,6 +316,8 @@ export class SessionRuntime {
    * generation. Only these may be linked to that connection's assistant transcript items.
    */
   private readonly providedSources = new Map<number, Set<string>>();
+  private lastVoiceActivityAt = 0;
+  private missedVadTimer: NodeJS.Timeout | null = null;
   /** Test/diagnostic counters; contain no content. */
   readonly stats = {
     staleOutputsDropped: 0, audioFramesRouted: 0, outboundAudio: 0, haltedAudioDropped: 0,
@@ -729,6 +731,7 @@ export class SessionRuntime {
     for (const slot of this.translators.values()) { try { slot.conn?.interrupt(); } catch { /* ignore */ } }
     // Lookups belong to the AI conversation epoch being left: none may answer afterwards.
     this.dropLookups(() => true, 'mode_change');
+    this.clearMissedVadTimer();
     const epoch = this.store.changeMode(this.sessionId, mode, actor);
     this.supervisorPending = null;
     this.replyOwed = false;
@@ -767,7 +770,10 @@ export class SessionRuntime {
       delete slot.haltEndsOnAnyNewItem;
     }
     // A stopped AI turn must not resume speaking because its pending lookup answered later.
-    if (recipients.includes('guest')) this.dropLookups(() => true, 'stopped');
+    if (recipients.includes('guest')) {
+      this.dropLookups(() => true, 'stopped');
+      this.clearMissedVadTimer();
+    }
     this.interruptOutputs(recipients, slots, false);
     this.log('stop_speaking', actor, { scope: throttleKey });
     this.sink.stopped(this.sessionId, record.modeEpoch, recipients);
@@ -848,6 +854,7 @@ export class SessionRuntime {
     this.ended = true;
     this.supervisorPending = null;
     this.replyOwed = false;
+    this.clearMissedVadTimer();
     this.dropLookups(() => true, 'shutdown');
     this.lookupBudgets.clear();
     this.providedSources.clear();
@@ -1022,6 +1029,7 @@ export class SessionRuntime {
     });
     if (!item) return 'storage_limited';
     this.emitSpeechTrace(item);
+    this.clearMissedVadTimer();
     let reply = false;
     if (record.mode === 'ai') {
       const voice = this.voice;
@@ -1066,6 +1074,7 @@ export class SessionRuntime {
       };
     } else if (slot.kind === 'voice' && item.kind === 'assistant') {
       if (record.mode !== 'ai') { this.stats.staleOutputsDropped += 1; return; }
+      this.noteVoiceActivity();
       entry = {
         ...common, participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: languageResult.success ? languageResult.data : record.language,
         // Source linkage only to evidence this runtime delivered to this same connection.
@@ -1136,7 +1145,54 @@ export class SessionRuntime {
     } else if (committedId && output) this.slotItems.set(slot.gen, committedId);
     if (entry.final && entry.kind === 'original' && entry.role === 'guest' && committedId && entry.text.trim()) {
       this.requestGuidance({ role: 'guest', text: entry.text, triggerItemId: committedId, reply: false });
+      if (record.mode === 'ai' && entry.provider === 'gradium-stt') {
+        this.scheduleMissedVadRescue(entry.text, record.modeEpoch);
+      }
     }
+  }
+
+  private clearMissedVadTimer(): void {
+    if (this.missedVadTimer !== null) {
+      clearTimeout(this.missedVadTimer);
+      this.missedVadTimer = null;
+    }
+  }
+
+  private noteVoiceActivity(): void {
+    this.lastVoiceActivityAt = this.now();
+    this.clearMissedVadTimer();
+  }
+
+  /**
+   * If live Gradium STT commits a substantive guest utterance while Gemini Live's audio VAD
+   * failed to detect/answer it within 2.2s, nudge Gemini Live with the transcribed text so
+   * the guest never sits in silence or has to ask a second time.
+   */
+  private scheduleMissedVadRescue(rawText: string, epoch: number): void {
+    this.clearMissedVadTimer();
+    const cleaned = rawText.replace(/\s+/g, ' ').trim();
+    if (cleaned.split(/\s+/).length < 2) return;
+    if (/^(?:ok|okay|thanks|thank\s+you|danke|vielen\s+dank|merci|cool|got\s+it|alright|alles\s+klar|bye|goodbye|tschüss)[.!?]*$/i.test(cleaned)) {
+      return;
+    }
+    const committedAt = this.now();
+    this.missedVadTimer = setTimeout(() => {
+      this.missedVadTimer = null;
+      if (this.ended) return;
+      const current = this.record();
+      const voice = this.voice;
+      if (!current || current.status !== 'active' || current.mode !== 'ai' || current.modeEpoch !== epoch) return;
+      if (!voice?.conn || !this.isLive(voice)) return;
+      if (this.lastVoiceActivityAt >= committedAt) return;
+      if (this.lookups.size > 0 || this.toolCalls.size > 0) return;
+      this.noteVoiceActivity();
+      try {
+        voice.conn.sendText(cleaned);
+      } catch {
+        this.onProviderError(voice, { code: 'send_failed', message: 'Voice rejected rescue text.' });
+      }
+    }, 2_200);
+    this.missedVadTimer.unref?.();
   }
 
   private onProviderAudio(slot: Slot<unknown>, audio: { pcm: Uint8Array; sampleRate: number; modeEpoch: number; recipient: SourceRole; source: 'arbio-station' | 'translation'; itemId?: string }): void {
@@ -1150,6 +1206,7 @@ export class SessionRuntime {
     let source: 'arbio-station' | 'translation';
     if (slot.kind === 'voice') {
       if (record.mode !== 'ai' || audio.recipient !== 'guest') return;
+      this.noteVoiceActivity();
       recipient = 'guest'; source = 'arbio-station';
     } else {
       if (record.mode !== 'translated' || audio.recipient !== other(slot.role)) return;
@@ -1204,6 +1261,7 @@ export class SessionRuntime {
 
   /** A lookup may start/answer only on the current, connected AI voice of the same epoch. */
   private lookupCurrent(slot: Slot<VoiceConnection>, epoch: number): boolean {
+    if (slot.kind === 'voice') this.noteVoiceActivity();
     if (this.ended || !this.isLive(slot) || !slot.conn) return false;
     const record = this.record();
     return record !== undefined && record.status === 'active' && record.mode === 'ai' && slot.epoch === epoch && record.modeEpoch === epoch;

@@ -673,4 +673,48 @@ describe('SessionRuntime orchestration', () => {
     for (const digest of Object.values(record.tokenHashes)) expect(body).not.toContain(digest);
     expect(body).toContain('does not mean live API access');
   });
+
+  it('rescues a missed Gemini Live audio turn via sendText when gradium-stt heard a substantive question and voice stayed silent', async () => {
+    vi.useFakeTimers();
+    try {
+      const { providers, controller } = setup();
+      const { runtime } = await joined(controller);
+      const stt = providers.open('stt')[0]!;
+      const voice = providers.open('voice')[0]!;
+
+      stt.callbacks.onTranscript({
+        participantId: 'p_guest',
+        role: 'guest',
+        kind: 'original',
+        language: 'en',
+        text: 'Can you tell me the apartment features?',
+        sourceIds: [],
+        delivery: 'received',
+        provider: 'gradium-stt',
+        modeEpoch: 0,
+        final: true
+      });
+      await vi.advanceTimersByTimeAsync(2_300);
+      expect(voice.texts).toEqual(['Can you tell me the apartment features?']);
+
+      // Closing acknowledgements ("thank you") do NOT trigger unsolicited rescue prompts
+      stt.callbacks.onTranscript({
+        participantId: 'p_guest',
+        role: 'guest',
+        kind: 'original',
+        language: 'en',
+        text: 'thank you',
+        sourceIds: [],
+        delivery: 'received',
+        provider: 'gradium-stt',
+        modeEpoch: 0,
+        final: true
+      });
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(voice.texts).toHaveLength(1);
+      await runtime.end('operator', 'done');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

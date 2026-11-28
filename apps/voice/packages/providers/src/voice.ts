@@ -1907,16 +1907,15 @@ export async function connectVoice(
             },
           },
         },
-        // Gemini Live defaults to HIGH start/end sensitivity: speaker echo or a breath
-        // cuts Arbio Station off mid-sentence, and it jumps in at the first short pause.
-        // LOW/LOW plus a modest silence window lets the guest finish a thought and
-        // stops spurious barge-ins that sounded like skipped words.
+        // START_SENSITIVITY_HIGH ensures soft/casual laptop mic questions are never missed,
+        // while END_SENSITIVITY_LOW + an 850ms silence window lets the guest pause briefly
+        // mid-sentence without getting cut off before finishing their thought.
         realtimeInputConfig: {
           automaticActivityDetection: {
-            startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
+            startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
             endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
             prefixPaddingMs: 200,
-            silenceDurationMs: 700,
+            silenceDurationMs: 850,
           },
         },
         contextWindowCompression: {
@@ -2142,8 +2141,11 @@ export async function connectVoice(
       recordBoundedKey(appliedGuidanceSignatures, signature, MAX_APPLIED_GUIDANCE_CACHE);
       recordBoundedKey(appliedGuidanceTextKeys, textKey, MAX_APPLIED_GUIDANCE_CACHE);
 
-      // Never inject clientContent mid-utterance, during Extended Thinking IN_PROGRESS, or while suppressed after Stop
-      if (isInteractionBusy() || suppressCurrentTurnAudio) {
+      // Never inject clientContent mid-utterance, while guest speech is buffered/awaiting first model audio,
+      // during Extended Thinking IN_PROGRESS, or while suppressed after Stop
+      const guestSpeechAwaitingReply =
+        inputTranscriptBuffer.trim().length > 0 || pendingSpeechEndAt !== null;
+      if (isInteractionBusy() || guestSpeechAwaitingReply || suppressCurrentTurnAudio) {
         if (deferredGuidanceQueue.length >= MAX_DEFERRED_GUIDANCE) {
           deferredGuidanceQueue.shift();
         }
