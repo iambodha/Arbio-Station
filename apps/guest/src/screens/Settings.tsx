@@ -103,7 +103,7 @@ export default function Settings() {
       <Group title={t('settings.a11y')}>
         {A11Y.map((a) => (
           <Row key={a.attr} label={t(a.label)}>
-            <Switch checked={!!a11y[a.attr]}label={t(a.label)} onChange={(v) => { setA11y(a.attr, v); setA({ ...a11y, [a.attr]: v }); }} />
+            <Switch checked={!!a11y[a.attr]} label={t(a.label)} onChange={(v) => { setA11y(a.attr, v); setA({ ...a11y, [a.attr]: v }); }} />
           </Row>
         ))}
       </Group>

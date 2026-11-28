@@ -12,10 +12,6 @@ import { Sheet } from './Sheet';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
-// Kept for existing imports; the theme store lives in ./theme.
-export { getThemePref, setThemePref, initTheme } from './theme';
-export type { ThemePref } from './theme';
-
 function useUnread(reservationId: string): number {
   const [n, setN] = useState(0);
   useEffect(() => {

@@ -3,8 +3,6 @@ import properties from '../../../../arbio_data/data/properties.json';
 import reservations from '../../../../arbio_data/data/reservations.json';
 import smartLocks from '../../../../arbio_data/data/smart_locks.json';
 import knowledge from '../../../../arbio_data/data/knowledge.json';
-import conversations from '../../../../arbio_data/data/conversations.json';
-import situations from '../../../../arbio_data/data/situations.json';
 
 // Raw* = only the fields the app reads. Anything else in the JSON is deliberately untyped.
 export type RawNamedText = { name: string; description: string };
@@ -74,8 +72,6 @@ export const raw = {
     accessCodes: [...packLocks.accessCodes, ...inventedLocks.accessCodes],
   } satisfies RawSmartLocks,
   knowledge: knowledge as unknown as RawKnowledge[],
-  conversations: conversations as unknown[],
-  situations: situations as unknown[],
 };
 
 export function findReservation(idOrExternalId: string): RawReservation | null {
