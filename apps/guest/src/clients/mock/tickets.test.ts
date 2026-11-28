@@ -16,10 +16,10 @@ describe('mock tickets', () => {
     expect(SEEDS.tickets.length).toBeGreaterThanOrEqual(6);
     for (const t of SEEDS.tickets) expect(() => ticketSchema.parse(t)).not.toThrow();
   });
-  it('Anna waits on the guest with four options', async () => {
+  it('Anna waits on the guest with five options', async () => {
     const c = await annaCase();
     expect(c.stage).toBe('waiting_on_you');
-    expect(c.question!.options.map(o => o.label)).toEqual(['Today 16:00', 'Monday 08:00', "I'll be home", "Don't enter"]);
+    expect(c.question!.options.map(o => o.label)).toEqual(['Today 16:00', 'Monday 08:00', "I'll be home", "Don't enter", 'Other time']);
     expect(c.ownerLabel).toBe('Our maintenance team');
   });
   it('answering Today 16:00 is only proposed; double answer adds one event, one history row, one notification', async () => {
