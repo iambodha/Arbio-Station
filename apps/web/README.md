@@ -40,6 +40,8 @@ In dev, every case change also writes staff Markdown to `docs/cases/<reservation
 
 "Talk to Station" uses Vibbodh's runtime (`apps/web` socket and audio code, `apps/server` session API). If the server is not running, has no provider keys, or the socket drops, the app falls back to a scripted mock Station, labelled "Demo voice"; typing always works. His server speaks en/de/fr only, so Italian sessions use English for now. With `?demo=1` and a live session, Station shows "Copy team join link" (also logged to the console) that a teammate opens to join as the human.
 
+Staff workspace (`/staff`): set `VITE_STAFF_MOCK=1` to run it on fixtures with no API or login (shows a "MOCK DATA" tag).
+
 ## What is mocked, and who connects it
 
 Every screen reads only `toGuestView()` output (`src/domain/toGuestView.ts`) and the clients in `src/clients/index.ts`. Swap a client to connect a real service; look for `TODO(connect)`.

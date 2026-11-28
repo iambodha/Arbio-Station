@@ -22,9 +22,8 @@ import Device from './screens/Device';
 import Settings from './screens/Settings';
 import Roadmap from './screens/Roadmap';
 import StaffApp from './staff/StaffApp';
-import Inbox from './staff/Inbox';
-import TicketTree from './staff/TicketTree';
-import { BuildingDetail, BuildingList } from './staff/Buildings';
+import OperationsSheet from './staff/operations/OperationsSheet';
+import CaseWorkspace from './staff/case-workspace/CaseWorkspace';
 
 const TITLES: Record<string, string> = {
   issues: 'issues.title', 'issues/new': 'report.title', emergency: 'report.emergency.title', requests: 'requests.title',
@@ -93,10 +92,8 @@ const router = createBrowserRouter([{
       children: [{
         errorElement: <RouteError />,
         children: [
-          { index: true, element: <Inbox /> },
-          { path: 'tickets/:ticketId', element: <TicketTree /> },
-          { path: 'buildings', element: <BuildingList /> },
-          { path: 'buildings/:buildingId', element: <BuildingDetail /> },
+          { index: true, element: <OperationsSheet /> },
+          { path: 'cases/:caseId', element: <CaseWorkspace /> },
           { path: '*', element: <NotFound /> },
         ],
       }],

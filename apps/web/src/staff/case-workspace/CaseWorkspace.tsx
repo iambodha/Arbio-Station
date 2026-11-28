@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
-import type { CaseCommand, CaseWorkspace as WS, Decision } from '../types';
+import type { CaseCommand, CaseWorkspace as WS, CopilotCommand, CopilotMessage, Decision } from '../types';
+import { CopilotPanel } from './copilot/CopilotPanel';
+import { EvidencePanel } from './evidence/EvidencePanel';
 import { WorkspaceHeader, BackButton } from './WorkspaceHeader';
 import { ApprovalCard } from './timeline/ApprovalCard';
 import { CaseBrief } from './timeline/CaseBrief';
@@ -14,7 +16,8 @@ type Tab = 'evidence' | 'case' | 'copilot';
 interface ViewProps {
   ws: WS; pending: ReadonlySet<string>; actionError: Record<string, string>;
   onDecide(cardId: string, d: Decision, body?: { values?: Record<string, string>; note?: string }): void;
-  onCommand(cmd: CaseCommand): void; left: ReactNode; right: ReactNode; tab: Tab; onTab(t: Tab): void;
+  onCommand(cmd: CaseCommand): void; streaming: CopilotMessage | null;
+  onAsk(input: { text: string } | { command: CopilotCommand }): void; tab: Tab; onTab(t: Tab): void;
 }
 const sec = 'border-b border-[var(--ark-divider-medium)] px-[18px] py-3.5';
 const h2 = 'mb-2 font-mono text-[11px] font-normal uppercase tracking-[0.02em] text-[var(--ark-text-subtle)]';
@@ -29,7 +32,7 @@ export function NotFoundCase() {
   );
 }
 
-export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, left, right, tab, onTab }: ViewProps) {
+export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, streaming, onAsk, tab, onTab }: ViewProps) {
   const known = new Set(ws.evidence.map(e => e.id));
   const open = ws.approvals.filter(a => a.status === 'open');
   const decided = ws.approvals.filter(a => a.status !== 'open');
@@ -46,7 +49,7 @@ export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, l
         ))}
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 min-[1100px]:grid-cols-[300px_minmax(0,1fr)_360px]">
-        <aside aria-label="Evidence" className={`${panel('evidence')} overflow-auto border-r border-[var(--ark-divider-medium)]`}>{left}</aside>
+        <div className={`${panel('evidence')} overflow-auto border-r border-[var(--ark-divider-medium)]`}><EvidencePanel evidence={ws.evidence} /></div>
         <main aria-label="Case" className={`${panel('case')} overflow-auto border-r border-[var(--ark-divider-medium)] pb-10`}>
           <CaseBrief brief={ws.brief} briefAt={ws.briefAt} confidence={ws.row.confidence} known={known} />
           <Plan steps={ws.plan} />
@@ -64,7 +67,9 @@ export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, l
           )}
           <Timeline events={ws.timeline} known={known} />
         </main>
-        <aside aria-label="Copilot" className={`${panel('copilot', true)} min-h-0 flex-col overflow-hidden`}>{right}</aside>
+        <div className={`${panel('copilot', true)} min-h-0 flex-col overflow-hidden`}><CopilotPanel caseId={ws.row.caseId} messages={ws.copilot} streaming={streaming} paused={ws.row.aiState === 'paused'}
+          evidenceIds={known} onAsk={onAsk} onHandBack={() => onCommand('handBack')} />
+        </div>
       </div>
     </div>
   );
@@ -79,6 +84,6 @@ export default function CaseWorkspace() {
   if (!w.ws) return <Loading label="Loading case…" />;
   return (
     <WorkspaceView ws={w.ws} pending={w.pending} actionError={w.actionError} onDecide={w.decide} onCommand={w.command}
-      left={<div>Evidence</div>} right={<div>Copilot</div>} tab={tab} onTab={setTab} />
+      streaming={w.streaming} onAsk={w.ask} tab={tab} onTab={setTab} />
   );
 }

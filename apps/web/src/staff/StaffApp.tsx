@@ -1,46 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet } from 'react-router';
-import { subscribeStream, type StaffActorView } from '@arbio-station/api-client';
-import { API_URL } from '../clients/api/config';
 import { Button } from '../ui/Button';
 import { Divider } from '../ui/Divider';
 import { Loading } from '../ui/Loading';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
-import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLead, staff, teamLabel } from './api';
+import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLead, staff } from './api';
+import { MOCK_MODE, getClient } from './client';
 
-type Session = { actor: StaffActorView; demoMode: boolean };
+type Session = { name: string; initials: string; lead: boolean; demoMode: boolean };
 const SessionCtx = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionCtx)!;
-
-/** Calls `refetch` (debounced 300 ms) whenever the API commits a domain event. */
-export function useLive(refetch: () => void) {
-  const ref = useRef(refetch);
-  ref.current = refetch;
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = subscribeStream({
-      baseUrl: API_URL,
-      onMessage: m => { if (m.event === 'event') { clearTimeout(timer); timer = setTimeout(() => ref.current(), 300); } },
-      onError: () => undefined,
-    });
-    return () => { clearTimeout(timer); off(); };
-  }, []);
-}
-
-/** Load → refetch helper for staff screens. */
-export function useLoad<T>(load: () => Promise<T>, deps: readonly unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const live = useRef(true);
-  const run = useCallback(() => {
-    load().then(d => { if (live.current) { setData(d); setError(null); } }, (e: unknown) => { if (live.current) setError(errorText(e)); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  useEffect(() => { live.current = true; run(); return () => { live.current = false; }; }, [run]);
-  useLive(run);
-  return { data, error, reload: run };
-}
 
 type Gate = { step: 'loading' } | { step: 'login' } | { step: 'totp' } | { step: 'mfa_setup' } | { step: 'in'; session: Session };
 
@@ -48,9 +18,14 @@ type Gate = { step: 'loading' } | { step: 'login' } | { step: 'totp' } | { step:
 export default function StaffApp() {
   const [gate, setGate] = useState<Gate>({ step: 'loading' });
   const check = useCallback(async () => {
+    if (MOCK_MODE) {
+      const a = await getClient().me();
+      setGate({ step: 'in', session: { name: a.name, initials: a.initials, lead: true, demoMode: false } });
+      return;
+    }
     try {
       const [{ actor }, health] = await Promise.all([staff.me(), staff.health().catch(() => ({ status: 'ok' as const, demoMode: false }))]);
-      setGate({ step: 'in', session: { actor, demoMode: health.demoMode === true } });
+      setGate({ step: 'in', session: { name: actor.staffId, initials: actor.staffId.slice(0, 2).toUpperCase(), lead: isLead(actor.roles), demoMode: health.demoMode === true } });
     } catch (e) {
       setGate(errorCode(e) === 'MFA_SETUP_REQUIRED' ? { step: 'mfa_setup' } : { step: 'login' });
     }
@@ -112,29 +87,31 @@ function Totp({ onDone, onBack }: { onDone(): void; onBack(): void }) {
   );
 }
 
-const NAV_CLS = ({ isActive }: { isActive: boolean }) => `ark-focusable rounded-sm hover:text-[var(--ark-text-default)] ${isActive ? 'font-medium text-[var(--ark-text-default)]' : ''}`;
+const NAV_CLS = ({ isActive }: { isActive: boolean }) => `ark-focusable rounded-sm px-2 py-1 hover:text-[var(--ark-text-default)] ${isActive ? 'font-medium text-[var(--ark-text-default)]' : 'text-[var(--ark-text-subtle)]'}`;
 
 function Frame({ onSignOut }: { onSignOut(): void }) {
-  const { actor, demoMode } = useSession();
+  const { name, initials, lead, demoMode } = useSession();
   return (
-    <div className="min-h-dvh">
-      <aside className="flex items-center gap-6 px-5 py-4 sm:fixed sm:inset-y-0 sm:left-0 sm:w-[200px] sm:flex-col sm:items-start sm:py-7 sm:pl-9">
-        <Link to="/staff" className="ark-focusable ark-t-display-24 rounded-sm">Arbio <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Staff</span></Link>
-        <nav aria-label="Staff" className="ark-t-display-16 flex gap-4 text-[var(--ark-text-subtle)] sm:mt-6 sm:flex-col sm:gap-3">
-          <NavLink end to="/staff" className={NAV_CLS}>Inbox</NavLink>
-          <NavLink to="/staff/buildings" className={NAV_CLS}>Buildings</NavLink>
-        </nav>
-        <div className="ark-t-display-14 ml-auto flex flex-col items-end gap-2 text-[var(--ark-text-subtle)] sm:mt-auto sm:ml-0 sm:items-start">
-          <span>{actor.staffId}</span>
-          <span className="ark-t-mono-11uc">{teamLabel(actor.team)}{isLead(actor.roles) ? ' · lead' : ''}</span>
-          <TextLink muted onClick={onSignOut}>Sign out</TextLink>
-        </div>
-      </aside>
-      <main id="main" className="mx-auto flex max-w-[760px] flex-col px-5 pt-2 pb-28 sm:ml-[200px] sm:px-8 sm:py-12 lg:mx-auto">
-        {demoMode && isLead(actor.roles) && <DemoBar />}
-        <GuestLinkTool />
-        <Outlet />
-      </main>
+    <div className="flex min-h-dvh flex-col bg-[var(--ark-background-default)] text-[var(--ark-text-default)]">
+      <header className="ark-t-display-14 flex h-12 shrink-0 items-center gap-4 border-b border-[var(--ark-divider-medium)] px-4">
+        <Link to="/staff" className="ark-focusable rounded-sm font-medium tracking-[-0.01em]">arbio <b className="ml-1.5 rounded bg-[var(--ark-brand)] px-1.5 py-px font-medium text-[#121212]">station</b></Link>
+        <nav aria-label="Staff"><NavLink end to="/staff" className={NAV_CLS}>Operations</NavLink></nav>
+        {MOCK_MODE && <span className="ark-t-mono-11uc rounded border border-transparent bg-[var(--ark-amber)] px-1.5 py-0.5 text-[#121212]">Mock data</span>}
+        <span className="flex-1" />
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ark-text-subtle)]"><i aria-hidden className="inline-block h-[7px] w-[7px] rounded-full bg-[#3fa66b]" />Live</span>
+        {!MOCK_MODE && (
+          <details className="relative">
+            <summary className="ark-focusable cursor-pointer list-none rounded-sm px-2 text-[var(--ark-text-subtle)]" aria-label="More tools">⋯</summary>
+            <div className="absolute right-0 top-8 z-10 w-[min(560px,90vw)] rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background-default)] p-4 shadow-lg">
+              {demoMode && lead && <DemoBar />}
+              <GuestLinkTool />
+            </div>
+          </details>
+        )}
+        <span title={name} aria-label={name} className="grid h-[26px] w-[26px] place-items-center rounded-full bg-[var(--ark-background-tint)] text-[11px]">{initials}</span>
+        <TextLink muted onClick={onSignOut}>Sign out</TextLink>
+      </header>
+      <main id="main" className="flex h-[calc(100dvh-48px)] min-h-0 flex-col"><Outlet /></main>
     </div>
   );
 }

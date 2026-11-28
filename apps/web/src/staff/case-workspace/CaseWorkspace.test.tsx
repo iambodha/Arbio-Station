@@ -11,7 +11,7 @@ const render = (over: Partial<Parameters<typeof WorkspaceView>[0]> = {}, ws: WS 
   renderToString(
     <MemoryRouter>
       <WorkspaceView ws={ws} pending={new Set()} actionError={{}} onDecide={() => {}} onCommand={() => {}}
-        left={<div />} right={<div />} tab="case" onTab={() => {}} {...over} />
+        streaming={null} onAsk={() => {}} tab="case" onTab={() => {}} {...over} />
     </MemoryRouter>,
   );
 
@@ -41,5 +41,13 @@ describe('WorkspaceView', () => {
 describe('NotFoundCase', () => {
   it('says so', () => {
     expect(renderToString(<MemoryRouter><NotFoundCase /></MemoryRouter>)).toContain('Case not found');
+  });
+});
+
+describe('WorkspaceView with real panels', () => {
+  it('renders evidence cards and a citation button for cas-heating', () => {
+    const html = render({}, WORKSPACES['cas-heating']!);
+    expect(html).toContain('id="ev-E1"');
+    expect(html).toMatch(/<button[^>]*>E1<\/button>/);
   });
 });
