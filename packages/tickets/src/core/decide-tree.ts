@@ -216,6 +216,9 @@ export const completeSubticket = (
       `Only the ${sub.owningTeam} lead may complete this subticket`,
     );
   }
+  if (sub.needsLead) {
+    policy(draft, 'complete_subticket', true, 'team_lead_decides', cmd.outcome ?? 'Decided');
+  }
   draft.emit('SubticketCompleted', { subticketId: sub.id, outcome: cmd.outcome ?? null });
   releaseBlocked(draft, { kind: 'subticket', ref: sub.id }, `Blocking subticket ${sub.id} is done`);
   return autoClose(draft);

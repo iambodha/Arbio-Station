@@ -242,6 +242,7 @@ describe('subticket lifecycle: open → in_progress → done, ⇄ blocked, → c
       actor: pmLeadBerlin,
       subticketId: taskId,
     });
+    expect(lastPolicy(done.events)).toMatchObject({ allowed: true, rule: 'team_lead_decides' });
     expect(sub(done.case, taskId)?.status).toBe('done');
   });
 
