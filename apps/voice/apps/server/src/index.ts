@@ -77,7 +77,25 @@ async function main(): Promise<void> {
   v2t.setBroadcasters({
     onDraftChanged: (sessionId, draft) => app.hub.caseDraft(sessionId, draft),
     onTicketStatusChanged: (sessionId, tickets) => app.hub.ticketStatus(sessionId, tickets),
-    onTraceStep: (sessionId, step) => app.hub.trace(sessionId, step)
+    onTraceStep: (sessionId, step) => app.hub.trace(sessionId, step),
+    // Tell the guest, in their chat, that a real ticket exists (the text path otherwise only
+    // has fixed templates such as "I cannot confirm that…").
+    onArbioTicket: (sessionId, ticketId) => {
+      const record = controller.store.get(sessionId);
+      if (!record) return;
+      const text: Record<string, string> = {
+        en: `I've reported this to the Arbio team (ticket ${ticketId}). You'll see updates under Issues.`,
+        de: `Ich habe das an das Arbio-Team gemeldet (Ticket ${ticketId}). Updates sehen Sie unter Probleme.`,
+        fr: `J'ai transmis cela à l'équipe Arbio (ticket ${ticketId}). Vous verrez les mises à jour sous Problèmes.`
+      };
+      try {
+        controller.store.appendTranscript(sessionId, {
+          participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: record.language,
+          text: text[record.language] ?? text.en!, sourceIds: [], delivery: 'generated', recipient: 'guest',
+          provider: 'arbio-intake', modeEpoch: record.modeEpoch, final: true
+        });
+      } catch { /* session ended meanwhile */ }
+    }
   });
 
   await new Promise<void>((resolve, reject) => {

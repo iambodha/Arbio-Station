@@ -464,6 +464,8 @@ export interface V2TOrchestrator {
     onDraftChanged?: (sessionId: string, draft: CaseDraftSnapshot) => void;
     onTicketStatusChanged?: (sessionId: string, tickets: GuestTicketStatusView[]) => void;
     onTraceStep?: (sessionId: string, step: ExecutionTraceStep) => void;
+    /** The Arbio API opened (or first linked) a real ticket for this conversation. */
+    onArbioTicket?: (sessionId: string, ticketId: string) => void;
   }): void;
   recordTraceStep(step: ExecutionTraceStep): void;
   getSessionTrace(sessionId: string): ExecutionTraceStep[];
@@ -542,6 +544,9 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
   let onDraftChanged = options.onDraftChanged;
   let onTicketStatusChanged = options.onTicketStatusChanged;
   let onTraceStep = options.onTraceStep;
+  let onArbioTicket: (sessionId: string, ticketId: string) => void = () => undefined;
+  /** Tickets already announced to the guest, per session (announce each real ticket once). */
+  const announcedArbioTickets = new Map<string, Set<string>>();
 
   const drafts = new Map<string, CaseDraftSnapshot>();
   const photoBlobs = new Map<string, Map<string, { mimeType: string; base64Data: string }>>();
@@ -1257,7 +1262,16 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     const sessionId = payload.case.sessionId;
     if (!bridge || !sessionId) return;
     try {
-      await bridge.sendGuestCase(sessionId, payload);
+      const result = await bridge.sendGuestCase(sessionId, payload);
+      const ticketId = result?.ticketId;
+      if (ticketId) {
+        const seen = announcedArbioTickets.get(sessionId) ?? new Set<string>();
+        if (!seen.has(ticketId)) {
+          seen.add(ticketId);
+          announcedArbioTickets.set(sessionId, seen);
+          onArbioTicket(sessionId, ticketId);
+        }
+      }
     } catch {
       warn('Arbio intake (guest-case) failed; the case stays only in the local draft mirror.');
     }
@@ -2873,6 +2887,7 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
       if (hooks.onDraftChanged) onDraftChanged = hooks.onDraftChanged;
       if (hooks.onTicketStatusChanged) onTicketStatusChanged = hooks.onTicketStatusChanged;
       if (hooks.onTraceStep) onTraceStep = hooks.onTraceStep;
+      if (hooks.onArbioTicket) onArbioTicket = hooks.onArbioTicket;
     },
     recordTraceStep,
     getSessionTrace,
