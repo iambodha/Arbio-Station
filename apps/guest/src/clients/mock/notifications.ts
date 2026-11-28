@@ -7,7 +7,8 @@ import { SEEDS } from './seeds';
 type Row = AppNotification & { reservationId: string };
 const store = createStore<Row[]>('arbio.notifications', () => structuredClone(SEEDS.notifications));
 const subs = new Set<() => void>();
-const emit = () => subs.forEach(cb => cb());
+export const emitNotifications = () => subs.forEach(cb => cb());
+const emit = emitNotifications;
 
 export function addNotification(reservationId: string, n: Omit<AppNotification, 'id' | 'at' | 'read'>): void {
   const rows = store.get();

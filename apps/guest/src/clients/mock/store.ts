@@ -12,7 +12,8 @@ export function createStore<T>(key: string, seed: () => T, storage: Storage_ | u
     if (mem !== undefined) return mem;
     try {
       const s = storage?.getItem(key);
-      if (s) return (mem = JSON.parse(s) as T);
+      const v = s ? (JSON.parse(s) as T | null) : null;
+      if (v !== null) return (mem = v);
     } catch { /* corrupt or blocked: reseed */ }
     return (mem = seed());
   };

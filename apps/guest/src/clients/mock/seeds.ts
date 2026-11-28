@@ -74,14 +74,14 @@ const tickets: Ticket[] = [
   ticket({
     id: 'tkt-carlos-remote', title: 'Garage remote not found', unitId: KANALBLICK, reservationId: RSV.carlos, team: 'local-ops',
     status: 'assigned', urgency: urg('P3', 'Guests parked on the street'),
-    guestStatus: 'We are checking where the garage remote is. Your garage space is still booked until 1 Dec.',
+    guestStatus: "We are checking where the garage remote is. We'll update you by 17:00. Your garage space stays booked until 2 Dec.",
     timeline: [ev('2026-11-28T15:12:00+01:00', 'We received your message about the garage remote.', true, 'created'), ev('2026-11-28T15:20:00+01:00', 'Our local team is looking into it.')],
   }),
   // S12: Owen, compensation
   ticket({
     id: 'tkt-owen-comp', title: 'Compensation for a night without heating', unitId: LOFT31, reservationId: RSV.owen, team: 'guest-support',
     status: 'waiting', waitingOn: 'guest', urgency: urg('P3', 'Post-stay compensation request, review pending'),
-    guestStatus: 'We propose a partial refund. The amount is not confirmed yet.',
+    guestStatus: 'We propose a partial refund (proposed, amount not confirmed). Please answer by 29 Nov, 12:00.',
     timeline: [
       ev('2026-11-28T08:12:00+01:00', 'We received your message about the compensation we promised.', true, 'created'),
       ev('2026-11-28T14:30:00+01:00', 'We are sorry nobody got back to you. We propose a partial refund; the amount is not confirmed yet.'),
@@ -97,13 +97,13 @@ const meta: Record<string, Meta> = {
 
 const questions: Record<string, GuestQuestion> = {
   'tkt-anna-heating': q('q-anna-entry', 'allow_entry', 'When can the technician come in?', [
-    { id: 'today-1600', label: 'Today 16:00', primary: true },
-    { id: 'monday-0800', label: 'Monday 08:00' },
-    { id: 'home', label: "I'll be home" },
-    { id: 'no-entry', label: "Don't enter" },
+    { id: 'today-1600', label: 'Today 16:00', primary: true, kind: 'accept' },
+    { id: 'monday-0800', label: 'Monday 08:00', kind: 'accept' },
+    { id: 'home', label: "I'll be home", kind: 'accept' },
+    { id: 'no-entry', label: "Don't enter", kind: 'decline' },
   ], { detail: 'Today 16:00 has a weekend surcharge that we pay. Monday 08:00 is the normal rate. If you pick a time, we will confirm it by 12:00.' }),
   'tkt-owen-comp': q('q-owen-comp', 'accept_compensation', 'Do you accept a partial refund for the night without heating?', [
-    { id: 'accept', label: 'Accept', primary: true }, { id: 'decline', label: 'Decline' },
+    { id: 'accept', label: 'Accept', primary: true, kind: 'accept' }, { id: 'decline', label: 'Decline', kind: 'decline' },
   ], { proposed: true, detail: 'The amount is proposed and not confirmed yet. Please answer by 29 Nov, 12:00.' }),
 };
 

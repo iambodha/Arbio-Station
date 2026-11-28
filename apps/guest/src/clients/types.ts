@@ -4,7 +4,7 @@ import type { GuestStage } from '../domain/stage';
 export type UploadRef = { id: string; url: string; kind: 'image' | 'video'; name: string };
 export type GuestQuestion = {
   id: string; kind: 'allow_entry' | 'confirm_fixed' | 'accept_move' | 'accept_compensation' | 'pick_slot' | 'pay';
-  prompt: string; detail?: string; options: { id: string; label: string; primary?: boolean }[];
+  prompt: string; detail?: string; options: { id: string; label: string; primary?: boolean; kind?: 'accept' | 'decline' | 'other' }[];
   proposed: boolean; answeredOptionId?: string; answeredAt?: string;
 };
 export type GuestCaseView = {

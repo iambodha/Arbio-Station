@@ -5,6 +5,7 @@ export const STAGE_ORDER: Exclude<GuestStage, 'waiting_on_you'>[] = ['reported',
 
 /** The one place to adapt when the real ticket service lands (spec §6). */
 export function mapTicketToGuestStage(t: Ticket): GuestStage {
+  if (t.status !== 'resolved' && t.status !== 'closed' && t.timeline.filter(e => e.guestVisible).at(-1)?.text.startsWith('[on_the_way]')) return 'on_the_way';
   switch (t.status) {
     case 'new': return 'reported';
     case 'triaged': return 'understood';
@@ -13,8 +14,6 @@ export function mapTicketToGuestStage(t: Ticket): GuestStage {
     case 'closed': return 'resolved';
     case 'waiting': {
       if (t.waitingOn === 'guest') return 'waiting_on_you';
-      const latest = t.timeline.filter(e => e.guestVisible).at(-1);
-      if (latest?.text.startsWith('[on_the_way]')) return 'on_the_way';
       return t.dueBy ? 'scheduled' : 'in_progress';
     }
   }

@@ -8,6 +8,7 @@ import { mapTicketToGuestStage } from '../../domain/stage';
 import type { GuestAction, GuestCaseView, GuestQuestion, NewCaseInput, TicketServiceClient, UploadRef } from '../types';
 import { latency, createStore } from './store';
 import { SEEDS } from './seeds';
+import { updateBy } from './deadline';
 import { addHistory } from './history';
 import { addNotification } from './notifications';
 
@@ -33,9 +34,9 @@ function view(s: State, t: Ticket): GuestCaseView {
   return {
     id: t.id, reservationId: t.reservationId ?? '', title: t.title, category: s.meta[t.id]?.category ?? 'other',
     stage: mapTicketToGuestStage(t), ownerLabel: OWNER[t.team],
-    nextMoment: t.dueBy ? { text: t.guestStatus, at: t.dueBy } : null,
+    nextMoment: t.dueBy && t.status !== 'closed' && t.status !== 'resolved' ? { text: t.guestStatus, at: t.dueBy } : null,
     createdAt: t.timeline[0]!.at, updatedAt: t.timeline.at(-1)!.at,
-    updates: visible.map(e => ({ at: e.at, text: e.text })), photos: s.meta[t.id]?.photos ?? [],
+    updates: visible.map(e => ({ at: e.at, text: e.text.replace(/^\[on_the_way\]\s*/, '') })), photos: s.meta[t.id]?.photos ?? [],
     question: s.questions[t.id] ?? null, urgent: t.urgency.level === 'P0' || t.urgency.level === 'P1',
   };
 }
@@ -57,30 +58,31 @@ function commit(s: State, t: Ticket, note: { title: string; body: string; type: 
   return view(store.get(), t);
 }
 
-const SLOTS: Record<string, { dueBy: string; text: string }> = {
-  'today-1600': { dueBy: '2026-11-28T16:00:00+01:00', text: 'You chose today 16:00. A technician comes between 16:00 and 18:00. We pay the weekend surcharge.' },
-  'monday-0800': { dueBy: '2026-11-30T08:00:00+01:00', text: 'You chose Monday 08:00. A technician comes between 08:00 and 10:00 at the normal rate.' },
-};
+const SLOTS: Record<string, string> = { 'today-1600': 'today 16:00', 'monday-0800': 'Monday 08:00' };
 
 function applyAnswer(t: Ticket, q: GuestQuestion, optionId: string, note?: string): Ticket {
-  const label = q.options.find(o => o.id === optionId)?.label ?? optionId;
+  const opt = q.options.find(o => o.id === optionId);
+  const label = opt?.label ?? optionId;
+  const by = updateBy(t.unitId);
   const n = note ? ` Your note: ${note}` : '';
   const upd = (patch: Partial<Ticket>, text: string, kind: Ticket['timeline'][number]['kind'] = 'guest-update'): Ticket =>
     ({ ...t, ...patch, timeline: [...t.timeline, event(text + n, kind)] });
   switch (q.kind) {
     case 'allow_entry': {
-      const slot = SLOTS[optionId];
-      const text = slot?.text ?? (optionId === 'home' ? "You will be home. We'll let you know the time as soon as it is booked." : "Understood, nobody will enter without you. We'll ask for a time again by tomorrow.");
-      return upd({ status: 'waiting', waitingOn: 'vendor', ...(slot ? { dueBy: slot.dueBy } : {}), guestStatus: text }, text);
+      // proposed only: a slot is not "scheduled" until staff confirm it
+      const text = SLOTS[optionId] ? `You chose ${SLOTS[optionId]} (proposed). We confirm the time by ${by}.`
+        : optionId === 'home' ? `You will be home. We confirm the visit time by ${by}.`
+        : `Understood, nobody will enter without you. We'll ask again by ${by}.`;
+      return upd({ status: 'waiting', waitingOn: 'vendor', guestStatus: text }, text);
     }
     case 'confirm_fixed':
-      return optionId === 'yes'
-        ? upd({ status: 'closed', waitingOn: undefined, guestStatus: 'Fixed. Thank you for confirming.' }, 'Confirmed fixed by guest.', 'status')
-        : upd({ status: 'in-progress', waitingOn: undefined, guestStatus: 'We reopened this and are on it.' }, 'Reopened by guest', 'status');
+      return opt?.kind === 'decline'
+        ? upd({ status: 'in-progress', waitingOn: undefined, guestStatus: `We reopened this. We'll update you by ${by}.` }, 'Reopened by guest', 'status')
+        : upd({ status: 'closed', waitingOn: undefined, guestStatus: 'Fixed. Thank you for confirming.' }, 'Confirmed fixed by guest.', 'status');
     default:
-      return optionId === 'decline'
-        ? upd({ status: 'in-progress', waitingOn: undefined, guestStatus: `You declined: ${label}. We will suggest another option.` }, `You declined: ${label}.`)
-        : upd({ status: 'waiting', waitingOn: 'approval', guestStatus: `Thanks, you chose: ${label}. We will confirm it with you.` }, `You chose: ${label}.`);
+      return opt?.kind === 'decline'
+        ? upd({ status: 'in-progress', waitingOn: undefined, guestStatus: `You declined this offer. We'll suggest another option by ${by}.` }, `You declined this offer. We'll suggest another option by ${by}.`)
+        : upd({ status: 'waiting', waitingOn: 'approval', guestStatus: `Thanks, you chose: ${label}. We confirm by ${by}.` }, `You chose: ${label}. We confirm by ${by}.`);
   }
 }
 
@@ -131,8 +133,8 @@ export const mockTickets: TicketServiceClient = {
       id, title: input.description.trim().slice(0, 80) || 'New report', caseIds: [`case-${id}`], unitId, reservationId: input.reservationId,
       city: resolveUnit(unitId).city.city || 'Berlin', scope: 'unit', team: TEAM[input.category] ?? 'maintenance', status: 'new',
       urgency: { level, baseLevel: level, modifiers: [], reason: 'Reported by guest' },
-      guestStatus: 'We received your report and are looking at it.', proposedActions: [], linkedTicketIds: [],
-      timeline: [{ at, actor: 'guest', kind: 'created', text: 'We received your report.', guestVisible: true }],
+      guestStatus: `We received your report. We'll update you by ${updateBy(unitId)}.`, proposedActions: [], linkedTicketIds: [],
+      timeline: [{ at, actor: 'guest', kind: 'created', text: `We received your report. We'll update you by ${updateBy(unitId)}.`, guestVisible: true }],
     });
     store.set({ ...s, tickets: [...s.tickets, t], meta: { ...s.meta, [id]: { category: input.category, photos: input.photos } } });
     addHistory(input.reservationId, { type: 'issue', title: t.title, link: `/issues/${id}` });
@@ -144,7 +146,7 @@ export const mockTickets: TicketServiceClient = {
     await latency();
     const s = store.get();
     const t = find(s, caseId);
-    return commit(s, { ...t, status: 'in-progress', waitingOn: undefined, guestStatus: 'We reopened this and are on it.',
-      timeline: [...t.timeline, event(`Reopened by guest${note ? `: ${note}` : ''}`, 'status')] }, { type: 'issue', title: `Reopened: ${t.title}`, body: note });
+    return commit(s, { ...t, status: 'in-progress', waitingOn: undefined, guestStatus: `We reopened this. We'll update you by ${updateBy(t.unitId)}.`,
+      timeline: [...t.timeline, event(`Reopened by guest${note ? `: ${note}` : ''}. We'll update you by ${updateBy(t.unitId)}.`, 'status')] }, { type: 'issue', title: `Reopened: ${t.title}`, body: note });
   },
 };

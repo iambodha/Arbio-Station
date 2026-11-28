@@ -30,5 +30,11 @@ describe('mapTicketToGuestStage', () => {
     expect(st({ ...t, timeline: [...base.timeline, ev('[on_the_way] a'), ev('Delayed')] })).toBe('scheduled');
     expect(st({ ...t, timeline: [...base.timeline, ev('[on_the_way] internal', false)] })).toBe('scheduled');
   });
+  it.each(['assigned', 'in-progress', 'triaged'] as const)('on_the_way applies for status %s, not for resolved/closed', status => {
+    const timeline = [...base.timeline, { at: '2026-11-28T15:00:00+01:00', actor: 'system', kind: 'note' as const, text: '[on_the_way] Coming', guestVisible: true }];
+    expect(st({ status, timeline })).toBe('on_the_way');
+    expect(st({ status: 'resolved', timeline })).toBe('fixed_pending_confirmation');
+    expect(st({ status: 'closed', timeline })).toBe('resolved');
+  });
   it('orders stages', () => { expect(STAGE_ORDER).toHaveLength(7); expect(STAGE_ORDER).not.toContain('waiting_on_you'); });
 });
