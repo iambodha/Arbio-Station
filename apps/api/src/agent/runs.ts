@@ -44,6 +44,7 @@ import type { CentralPlanner, PlanResult, PlanTrigger } from './planner.js';
 import type { ActionProposalPort, RunEventSink, SnapshotSubject } from './ports.js';
 import { RULES_PLANNER_ID } from './rules-planner.js';
 import { createInMemoryRunStore, type RunStore } from './run-store.js';
+import { redactTrace, sanitizeText } from './sanitize.js';
 import type { ContextSnapshot, SnapshotRole } from './snapshot.js';
 
 export interface StartRunRequest {
@@ -388,14 +389,18 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
         status: 'running',
         plannerId: planned ? `llm:${planned.provider}/${planned.model}` : RULES_PLANNER_ID,
         degraded: !planned,
-        degradedReason: planned ? null : (deps.gateway.status.reason ?? 'llm unavailable'),
+        degradedReason: planned
+          ? null
+          : redactString(deps.gateway.status.reason ?? 'llm unavailable'),
         model: null,
         promptTemplateId: null,
         policyVersion: null,
         contextSnapshotId: null,
         budget: budgetLimits,
         usage: budget.usageForRun(),
-        instruction: req.trigger.instruction ? clip(req.trigger.instruction, 4000) : null,
+        instruction: req.trigger.instruction
+          ? clip(sanitizeText(req.trigger.instruction).text, 4000)
+          : null,
         requestedBy: actorRefOf(ctx.actor),
         createdAt: now(),
         startedAt: now(),
@@ -431,7 +436,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
               actionIds: opts.refs?.actionIds ?? [],
               toolId: opts.refs?.toolId ?? null,
             },
-            detail: opts.detail ?? null,
+            detail: redactTrace(opts.detail ?? null),
           });
           await store.appendStep(runId, step);
           await appendFrame(runId, { type: 'run.step', data: { runId, step } });
@@ -439,6 +444,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
         frame: (f) => appendFrame(runId, f),
         patch(p) {
           Object.assign(current, p);
+          if (current.degradedReason) current.degradedReason = redactString(current.degradedReason);
         },
       };
 

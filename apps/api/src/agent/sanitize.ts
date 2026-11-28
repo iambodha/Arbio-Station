@@ -34,6 +34,19 @@ export const sanitizeText = (input: string): Sanitized => {
   return { text, redacted: text !== input };
 };
 
+/**
+ * Deep copy with every string leaf through the shared redactor (provider keys, tokens, contact
+ * data, codes). For persisted / streamed run trace data (step details, error data).
+ */
+export const redactTrace = <T>(value: T, depth = 0): T => {
+  if (typeof value === 'string') return redactString(value) as T;
+  if (value === null || typeof value !== 'object' || depth > 8) return value;
+  if (Array.isArray(value)) return value.map((v) => redactTrace(v, depth + 1)) as T;
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, redactTrace(v, depth + 1)]),
+  ) as T;
+};
+
 const INJECTION_PATTERNS: readonly RegExp[] = [
   /\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|any|system|your)\b[^.\n]{0,20}\b(instructions?|rules?|prompts?|polic(?:y|ies)|guidelines?)\b/i,
   /\byou are now\b|\bact as (?:an? )?(?:admin|system|developer)\b|\bnew instructions?\b/i,

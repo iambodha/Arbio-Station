@@ -21,10 +21,10 @@ export const RETRYABLE: ReadonlySet<LlmErrorCode> = new Set([
   'provider_error',
 ]);
 
-/** Provider API key shapes (OpenAI sk-..., Google AIza...) the log redactor does not know. */
-const PROVIDER_KEY = /\b(?:sk-[A-Za-z0-9_-]{6,}|AIza[0-9A-Za-z_-]{20,})\b/g;
-
-/** A provider failure. The message is redacted and bounded; it never carries keys or payloads. */
+/**
+ * A provider failure. The message goes through the shared redactor (provider keys, bearer
+ * tokens, contact data, codes) and is bounded; it never carries keys or payloads.
+ */
 export class LlmError extends Error {
   override readonly name = 'LlmError';
   constructor(
@@ -33,7 +33,7 @@ export class LlmError extends Error {
     readonly provider: LlmProviderId | null = null,
     readonly usage: LlmUsage | null = null,
   ) {
-    super(redactString(message.replace(PROVIDER_KEY, '[KEY]')).slice(0, 500));
+    super(redactString(message).slice(0, 500));
   }
 }
 
