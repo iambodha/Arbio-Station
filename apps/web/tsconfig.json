@@ -5,6 +5,7 @@
     "strict": true, "noUncheckedIndexedAccess": true, "esModuleInterop": true,
     "resolveJsonModule": true, "skipLibCheck": true, "noEmit": true, "allowImportingTsExtensions": true,
     "types": ["node", "vite/client"],
+    "customConditions": ["source"],
     "paths": {
       "@arbio-station/contracts": ["../voice/packages/contracts/src/index.ts"]
     }

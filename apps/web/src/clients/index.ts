@@ -6,10 +6,12 @@ import { mockRequests } from './mock/requests';
 import { resetAllStores } from './mock/store';
 import { mockTickets } from './mock/tickets';
 import { mockUpload } from './mock/upload';
+import { withApi } from './api/tickets';
 
-// Mocks only for now; swap per client when the real services land (see TODO(connect) in each mock).
+// Tickets use the case API when this browser holds a guest token for the reservation (D5), else the mock.
+// The rest stays mocked (see TODO(connect) in each mock).
 export const clients = {
-  tickets: mockTickets, requests: mockRequests, notices: mockNotices, history: mockHistory,
+  tickets: withApi(mockTickets), requests: mockRequests, notices: mockNotices, history: mockHistory,
   device: mockDevice, upload: mockUpload, notifications: mockNotifications,
 };
 

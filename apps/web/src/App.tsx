@@ -21,6 +21,10 @@ import Station from './screens/Station';
 import Device from './screens/Device';
 import Settings from './screens/Settings';
 import Roadmap from './screens/Roadmap';
+import StaffApp from './staff/StaffApp';
+import Inbox from './staff/Inbox';
+import TicketTree from './staff/TicketTree';
+import { BuildingDetail, BuildingList } from './staff/Buildings';
 
 const TITLES: Record<string, string> = {
   issues: 'issues.title', 'issues/new': 'report.title', emergency: 'report.emergency.title', requests: 'requests.title',
@@ -39,8 +43,9 @@ function titleKey(path: string): string {
 function useDocumentTitle() {
   const t = useT();
   const { pathname } = useLocation();
+  const staff = pathname.startsWith('/staff');
   const title = t(titleKey(pathname)).replace(/\.$/, '');
-  useEffect(() => { document.title = `${title} · ${t('shell.brand')}`; }, [title, t]);
+  useEffect(() => { if (!staff) document.title = `${title} · ${t('shell.brand')}`; }, [title, t, staff]);
 }
 
 function Root() {
@@ -79,6 +84,19 @@ const router = createBrowserRouter([{
           { path: 'device', element: <Device /> },
           { path: 'settings', element: <Settings /> },
           { path: 'roadmap', element: <Roadmap /> },
+          { path: '*', element: <NotFound /> },
+        ],
+      }],
+    },
+    {
+      path: '/staff', element: <StaffApp />,
+      children: [{
+        errorElement: <RouteError />,
+        children: [
+          { index: true, element: <Inbox /> },
+          { path: 'tickets/:ticketId', element: <TicketTree /> },
+          { path: 'buildings', element: <BuildingList /> },
+          { path: 'buildings/:buildingId', element: <BuildingDetail /> },
           { path: '*', element: <NotFound /> },
         ],
       }],

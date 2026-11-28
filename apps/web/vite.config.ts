@@ -55,6 +55,7 @@ export default defineConfig({
   root: import.meta.dirname,
   plugins: [react(), tailwindcss(), caseMarkdownWriter()],
   resolve: {
+    conditions: ['source', 'module', 'browser', 'development|production'],
     alias: { '@arbio-station/contracts': new URL('../voice/packages/contracts/src/index.ts', import.meta.url).pathname }
   },
   server: {
