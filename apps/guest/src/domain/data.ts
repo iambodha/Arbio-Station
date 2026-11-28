@@ -53,11 +53,26 @@ export type RawKnowledge = {
   links: { resourceType: string; resourceId: string }[];
 };
 
+// Invented (S05): the data pack has no codes for Carlos. His house door code changes at midnight into December.
+// TODO(connect): the lock service replaces this once it is wired in.
+const KANALBLICK_DOOR = 'sml-invented-kanalblick-house';
+const inventedLocks: RawSmartLocks = {
+  devices: [{ resourceId: KANALBLICK_DOOR, name: 'Kanalblick house door' }],
+  accessCodes: [
+    { smartLockResourceId: KANALBLICK_DOOR, reservationResourceId: 'rsv-7d4f21c4d58c', code: '2611', validFrom: '2026-11-28T12:00:00+01:00', validUntil: '2026-11-30T23:59:59+01:00', status: 'active' },
+    { smartLockResourceId: KANALBLICK_DOOR, reservationResourceId: 'rsv-7d4f21c4d58c', code: '0112', validFrom: '2026-12-01T00:00:00+01:00', validUntil: '2026-12-02T11:00:00+01:00', status: 'active' },
+  ],
+};
+const packLocks = smartLocks as unknown as RawSmartLocks;
+
 export const raw = {
   units: units as unknown as RawUnit[],
   properties: properties as unknown as RawLayer[],
   reservations: reservations as unknown as RawReservation[],
-  smartLocks: smartLocks as unknown as RawSmartLocks,
+  smartLocks: {
+    devices: [...packLocks.devices, ...inventedLocks.devices],
+    accessCodes: [...packLocks.accessCodes, ...inventedLocks.accessCodes],
+  } satisfies RawSmartLocks,
   knowledge: knowledge as unknown as RawKnowledge[],
   conversations: conversations as unknown[],
   situations: situations as unknown[],

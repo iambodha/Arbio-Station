@@ -1,5 +1,4 @@
 import type { CaseCategory, Ticket } from '@arbio-station/contracts';
-import type { AccessCodeView } from '../../domain/types';
 import type { AppNotification, GuestQuestion, HistoryEntry, Notice, StayRequest } from '../types';
 
 export const RSV = {
@@ -16,12 +15,6 @@ export const DEMO_PRESETS: { label: string; reservationId: string; now: string }
   { label: 'Arjun, 28 Nov 12:00', reservationId: RSV.arjun, now: '2026-11-28T12:00:00+01:00' },
   { label: 'Laura, 28 Nov 11:00 (IT)', reservationId: RSV.laura, now: '2026-11-28T11:00:00+01:00' },
   { label: 'Owen, 28 Nov 15:00', reservationId: RSV.owen, now: '2026-11-28T15:00:00+01:00' },
-];
-
-// Invented (S05): the data pack has no codes for Carlos. The house door code changes at midnight into December.
-export const CARLOS_CODES: AccessCodeView[] = [
-  { code: '2611', lockId: 'sml-invented-kanalblick-house', accessPoint: 'Kanalblick house door', validFrom: '2026-11-28T12:00:00+01:00', validUntil: '2026-11-30T23:59:59+01:00', status: 'active' },
-  { code: '0112', lockId: 'sml-invented-kanalblick-house', accessPoint: 'Kanalblick house door', validFrom: '2026-12-01T00:00:00+01:00', validUntil: '2026-12-02T11:00:00+01:00', status: 'active' },
 ];
 
 type Meta = { category: CaseCategory; photos: never[] };

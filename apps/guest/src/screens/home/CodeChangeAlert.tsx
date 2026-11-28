@@ -4,7 +4,6 @@ import { upcomingCodeChanges } from '../../domain/codes';
 import { formatDate, useT } from '../../i18n/i18n';
 import { useStay } from '../../StayContext';
 import { StatusDot } from '../../ui/StatusDot';
-import { useAccessCodes } from './useAccessCodes';
 
 export const WHEN: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 
@@ -13,7 +12,7 @@ export function CodeChangeAlert({ className = '' }: { className?: string }) {
   const t = useT();
   const { stay } = useStay();
   const [shown, setShown] = useState<string | null>(null);
-  const changes = upcomingCodeChanges(useAccessCodes(), now());
+  const changes = upcomingCodeChanges(stay.accessCodes, now());
   if (changes.length === 0) return null;
 
   return (

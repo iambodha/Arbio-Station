@@ -5,7 +5,6 @@ import { useStay } from '../StayContext';
 import { Divider } from '../ui/Divider';
 import type { AccessCodeView } from '../domain/types';
 import { CodeChangeAlert, WHEN } from './home/CodeChangeAlert';
-import { useAccessCodes } from './home/useAccessCodes';
 
 function CopyButton({ value }: { value: string }) {
   const t = useT();
@@ -38,7 +37,7 @@ export default function Stay() {
     [t('stay.fact.channel'), stay.channel],
   ];
 
-  const codes = useAccessCodes();
+  const codes = stay.accessCodes;
   const codesFor = (lockId: string | null) =>
     lockId ? codes.filter(c => c.lockId === lockId).sort((a, b) => Date.parse(a.validFrom) - Date.parse(b.validFrom)) : [];
   // Codes whose lock no check-in step points at still get shown, labelled with the door.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { upcomingCodeChanges } from './codes';
-import { CARLOS_CODES } from '../clients/mock/seeds';
+import { toGuestView } from './toGuestView';
+
+const CARLOS_CODES = toGuestView('rsv-7d4f21c4d58c')!.accessCodes;
 
 describe('upcomingCodeChanges', () => {
   it('Carlos: house code changes at midnight, 4 h ahead', () => {

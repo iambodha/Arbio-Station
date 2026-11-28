@@ -45,6 +45,11 @@ describe('toGuestView', () => {
     expect(v.night).toEqual({ current: 3, total: 5 });
   });
 
+  it('gives Carlos his invented house-door codes (the data pack has none)', () => {
+    const v = toGuestView('rsv-7d4f21c4d58c')!;
+    expect(v.accessCodes.map(c => [c.code, c.accessPoint])).toEqual([['2611', 'Kanalblick house door'], ['0112', 'Kanalblick house door']]);
+  });
+
   it('only exposes published, ai-eligible guest-faq tips', () => {
     const v = toGuestView('rsv-3eeb36b503f1')!;
     expect(v.guideTips.length).toBeGreaterThan(0);
