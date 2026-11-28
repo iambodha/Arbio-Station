@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import type { SourceReference, VoiceContextResult } from '@arbio-station/contracts';
+import type { SourceReference, VoiceContextResult } from '@arbio-station/voice-contracts';
 import { SessionController } from './controller';
 import { LIMITS } from './limits';
 import { MemoryPersistence } from './persistence';

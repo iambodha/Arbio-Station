@@ -1,4 +1,4 @@
-import type { CaseIntakePayload } from '@arbio-station/contracts';
+import type { CaseIntakePayload } from '@arbio-station/voice-contracts';
 import type {
   PhotoAnalysisInput,
   PhotoAnalysisResult,

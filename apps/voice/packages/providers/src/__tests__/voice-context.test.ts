@@ -20,7 +20,7 @@ import type {
   TranscriptItem,
   VoiceContextRequest,
   VoiceContextResult,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   CONTEXT_LOOKUP_TOOL_NAME,
   DEFAULT_GEMINI_VOICE_NAME,

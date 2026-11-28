@@ -13,7 +13,7 @@ import {
   type Team,
   type TicketStatus,
   type UrgencyLevel
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 
 export type TicketEvent = z.infer<typeof ticketEventSchema>;
 export type TicketWaitingOn = NonNullable<ParentTicket['waitingOn']>;

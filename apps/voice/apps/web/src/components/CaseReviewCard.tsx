@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, CheckCircle2, ClipboardList, Clock, Plus, Send, Trash2 } from 'lucide-react';
-import type { CaseDraftSnapshot, GuestTicketStatusView, TicketStatus, UrgencyLevel } from '@arbio-station/contracts';
+import type { CaseDraftSnapshot, GuestTicketStatusView, TicketStatus, UrgencyLevel } from '@arbio-station/voice-contracts';
 import type { CaseFact, CasePhoto, CaseSubmitResponse } from '../lib/protocol';
 
 export const MAX_CASE_PHOTO_BYTES = 1024 * 1024;

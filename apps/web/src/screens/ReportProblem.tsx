@@ -1,4 +1,4 @@
-import type { CaseCategory } from '@arbio-station/contracts';
+import type { CaseCategory } from '@arbio-station/voice-contracts';
 import { Bug, CircleHelp, KeyRound, ShieldAlert, Sparkles, Thermometer, Volume2, WashingMachine, Wifi, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useId, useState } from 'react';

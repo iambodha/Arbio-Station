@@ -1,4 +1,4 @@
-import type { CaseCategory } from '@arbio-station/contracts';
+import type { CaseCategory } from '@arbio-station/voice-contracts';
 import type { GuestStage } from '../domain/stage';
 
 export type UploadRef = { id: string; url: string; kind: 'image' | 'video'; name: string };

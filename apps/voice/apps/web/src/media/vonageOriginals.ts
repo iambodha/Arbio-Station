@@ -1,4 +1,4 @@
-import type { RoomCredentials } from '@arbio-station/contracts';
+import type { RoomCredentials } from '@arbio-station/voice-contracts';
 import type { PeerState } from '../lib/sessionReducer';
 
 export interface VonageOriginalsCallbacks {

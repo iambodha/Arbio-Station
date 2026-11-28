@@ -1,5 +1,5 @@
 import { Languages } from 'lucide-react';
-import type { SessionSnapshot } from '@arbio-station/contracts';
+import type { SessionSnapshot } from '@arbio-station/voice-contracts';
 
 function modeLabel(mode: SessionSnapshot['mode']): string {
   if (mode === 'ai') return 'Arbio Station conversation';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ServerEvent, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type { ServerEvent, SessionSnapshot, TranscriptItem } from '@arbio-station/voice-contracts';
 import { generatedOutputItemIds, PostStopSuppression, resolvePostStopSuppression } from './postStopSuppression';
 import { uint8ArrayToBase64 } from '../media/pcm';
 

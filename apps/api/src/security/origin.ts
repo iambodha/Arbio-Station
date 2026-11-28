@@ -36,7 +36,15 @@ export const corsPolicy = (allowed: readonly string[]): MiddlewareHandler<AppEnv
     origin: (origin) => (allowed.includes(origin) ? origin : null),
     credentials: true,
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
-    exposeHeaders: ['X-Request-Id', 'Retry-After'],
+    allowHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Request-Id',
+      // v1 conventions (ADR 0005): idempotent mutations, optimistic concurrency, SSE resume.
+      'Idempotency-Key',
+      'If-Match',
+      'Last-Event-ID',
+    ],
+    exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', 'Location', 'Idempotency-Replayed'],
     maxAge: 600,
   });

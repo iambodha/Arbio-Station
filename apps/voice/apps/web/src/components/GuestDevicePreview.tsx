@@ -1,4 +1,4 @@
-import type { SessionSnapshot } from '@arbio-station/contracts';
+import type { SessionSnapshot } from '@arbio-station/voice-contracts';
 import { CaptionList } from './CaptionList';
 import { LanguagePair } from './LanguagePair';
 import { SourceCards } from './SourceCards';

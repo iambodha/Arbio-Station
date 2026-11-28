@@ -9,7 +9,7 @@ import type {
   KbUpdateDraft,
   ParentTicket,
   ProactiveSignal
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import {
   ARBIO_MCP_TOOL_NAMES,
   ArbioMcpError,

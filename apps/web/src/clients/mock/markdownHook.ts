@@ -1,4 +1,4 @@
-import type { CaseCategory, Ticket } from '@arbio-station/contracts';
+import type { CaseCategory, Ticket } from '@arbio-station/voice-contracts';
 import { renderCaseMarkdown } from '../../domain/caseMarkdown';
 import { mapTicketToGuestStage } from '../../domain/stage';
 import { getLocale } from '../../i18n/i18n';

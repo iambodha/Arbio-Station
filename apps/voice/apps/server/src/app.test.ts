@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import type { ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-station/contracts';
+import type { ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-station/voice-contracts';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64, wifiSource, type FakeProviders } from '../../../packages/core/src/testing/fakes';
 import { createArbioStationServer, type ArbioStationServer } from './app';

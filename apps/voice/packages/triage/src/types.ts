@@ -16,7 +16,7 @@ import type {
   reporterSchema,
   resolvabilitySchema,
   sentimentSchema,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 
 export type CaseLanguage = 'en' | 'de' | 'fr' | 'it';
 export type CaseChannel = z.infer<typeof caseChannelSchema>;

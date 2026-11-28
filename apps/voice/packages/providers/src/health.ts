@@ -1,4 +1,4 @@
-import type { ProviderConfig, ProviderHealth } from '@arbio-station/contracts';
+import type { ProviderConfig, ProviderHealth } from '@arbio-station/voice-contracts';
 import {
   nonEmpty,
   normalizePemPrivateKey,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
-import type { ProviderHealth, SessionSnapshot } from '@arbio-station/contracts';
+import type { ProviderHealth, SessionSnapshot } from '@arbio-station/voice-contracts';
 import { fetchHealth } from '../lib/api';
 import type { ClientError, ConnectionState, PeerState } from '../lib/sessionReducer';
 

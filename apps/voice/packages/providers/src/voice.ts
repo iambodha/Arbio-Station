@@ -28,7 +28,7 @@ import type {
   VoiceContextResult,
   VoiceToolRequest,
   VoiceToolResult,
-} from '@arbio-station/contracts';
+} from '@arbio-station/voice-contracts';
 import { PUBLIC_WEB_LOOKUP_OVERLAY, VOICE_SYSTEM_PROMPT } from '@arbio-station/prompts';
 import {
   AudioStreamTracker,

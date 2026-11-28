@@ -1,4 +1,4 @@
-import type { ServerEvent, SessionSnapshot } from '@arbio-station/contracts';
+import type { ServerEvent, SessionSnapshot } from '@arbio-station/voice-contracts';
 
 type AudioEvent = Extract<ServerEvent, { type: 'audio' }>;
 type Recipient = 'guest' | 'human';

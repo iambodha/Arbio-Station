@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { SessionSnapshot, SourceReference } from '@arbio-station/contracts';
+import type { SessionSnapshot, SourceReference } from '@arbio-station/voice-contracts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildLocalGuidance,

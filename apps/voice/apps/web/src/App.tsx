@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CircleAlert, LoaderCircle, X } from 'lucide-react';
-import type { Role } from '@arbio-station/contracts';
+import type { Role } from '@arbio-station/voice-contracts';
 import { createSession } from './lib/api';
 import { buildSessionPath, readCreatedLinks, rememberCreatedLinks, rememberToken, resolveBrowserAccess, type AccessReady, type AccessResolution } from './lib/auth';
 import { errorMessageForRole } from './lib/errorPresentation';

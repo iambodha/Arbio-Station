@@ -1,6 +1,6 @@
 import { getGuestToken } from './api/guestToken';
 import type { MicrophoneState } from '../../../voice/apps/web/src/lib/sessionReducer';
-import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/voice-contracts';
 // Vibbodh's browser runtime, reused as is (apps/web owns these files).
 import { ArbioStationSocketClient } from '../../../voice/apps/web/src/lib/wsClient';
 import { MicrophoneCapture } from '../../../voice/apps/web/src/media/microphoneCapture';
