@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto';
+import type { ArbioDataSource, Clock } from '@arbio-station/tickets';
+import type { MiddlewareHandler } from 'hono';
+import { errors, jwtVerify, SignJWT } from 'jose';
+import { z } from 'zod';
+import type { AppContext, AppEnv, GuestActor } from '../context.js';
+import { ApiError } from '../errors.js';
+
+/** Same shape as the core's reservation ids (rsv- + 12 hex). */
+export const ReservationIdSchema = z.string().regex(/^rsv-[0-9a-f]{12}$/);
+
+/**
+ * Guest access: an HS256 JWT (jose) for exactly one reservation, valid until check-out + 24 h,
+ * with a random jti that becomes the guest's sessionId in the audit envelope.
+ * Sent as `Authorization: Bearer <token>`, never in a URL (URLs end up in logs and referrers).
+ */
+
+export const GUEST_TOKEN_ISSUER = 'arbio-station';
+export const GUEST_TOKEN_AUDIENCE = 'arbio-guest';
+export const GUEST_TOKEN_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/** Check-out instant of a reservation, or undefined if unknown. */
+export type CheckOutLookup = (reservationId: string) => Date | undefined;
+
+/** Check-out times from the data pack (or any ArbioDataSource). */
+export const checkOutLookupFrom =
+  (data: ArbioDataSource): CheckOutLookup =>
+  (reservationId) => {
+    const reservation = data.reservation(reservationId);
+    return reservation ? data.reservationTimes(reservation).checkOutAt : undefined;
+  };
+
+export interface GuestTokenConfig {
+  readonly secret: string;
+  readonly clock: Clock;
+  readonly checkOutOf: CheckOutLookup;
+  /** Revocation hook for stolen links (e.g. a table of revoked jtis). Default: none revoked. */
+  readonly isRevoked?: (jti: string) => boolean | Promise<boolean>;
+}
+
+export interface GuestClaims {
+  readonly reservationId: string;
+  readonly jti: string;
+  readonly expiresAt: Date;
+}
+
+export interface IssuedGuestToken extends GuestClaims {
+  readonly token: string;
+}
+
+export interface GuestTokens {
+  issue(reservationId: string): Promise<IssuedGuestToken>;
+  /** Verifies signature, issuer, audience, expiry and scope; throws a 401 ApiError. */
+  verify(token: string): Promise<GuestClaims>;
+}
+
+const ClaimsSchema = z.object({
+  sub: ReservationIdSchema,
+  jti: z.string().min(16),
+  exp: z.number().int(),
+  scope: z.literal('guest'),
+});
+
+export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
+  const key = new TextEncoder().encode(config.secret);
+  return {
+    issue: async (reservationId) => {
+      const id = ReservationIdSchema.safeParse(reservationId);
+      const checkOut = id.success ? config.checkOutOf(id.data) : undefined;
+      if (!id.success || !checkOut) {
+        throw new ApiError(404, 'NOT_FOUND', 'Unknown reservation');
+      }
+      const now = config.clock.now();
+      const expiresAt = new Date(checkOut.getTime() + GUEST_TOKEN_GRACE_MS);
+      if (expiresAt.getTime() <= now.getTime()) {
+        throw new ApiError(403, 'FORBIDDEN', 'This stay has ended');
+      }
+      const jti = randomUUID();
+      const token = await new SignJWT({ scope: 'guest' })
+        .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+        .setIssuer(GUEST_TOKEN_ISSUER)
+        .setAudience(GUEST_TOKEN_AUDIENCE)
+        .setSubject(id.data)
+        .setJti(jti)
+        .setIssuedAt(Math.floor(now.getTime() / 1000))
+        .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
+        .sign(key);
+      return { token, reservationId: id.data, jti, expiresAt };
+    },
+    verify: async (token) => {
+      let payload: unknown;
+      try {
+        ({ payload } = await jwtVerify(token, key, {
+          algorithms: ['HS256'],
+          issuer: GUEST_TOKEN_ISSUER,
+          audience: GUEST_TOKEN_AUDIENCE,
+          requiredClaims: ['sub', 'jti', 'exp'],
+          currentDate: config.clock.now(),
+        }));
+      } catch (error) {
+        if (error instanceof errors.JWTExpired) {
+          throw new ApiError(401, 'GUEST_TOKEN_EXPIRED', 'Guest link expired');
+        }
+        throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Invalid guest token');
+      }
+      const claims = ClaimsSchema.safeParse(payload);
+      if (!claims.success) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Invalid guest token');
+      if (await config.isRevoked?.(claims.data.jti)) {
+        throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest link revoked');
+      }
+      return {
+        reservationId: claims.data.sub,
+        jti: claims.data.jti,
+        expiresAt: new Date(claims.data.exp * 1000),
+      };
+    },
+  };
+};
+
+/**
+ * Guard for /guest/*: c.var.guestActor = { source: 'guest', reservationId, sessionId: jti }.
+ * Every guest query must be filtered by that reservation (use assertOwnReservation).
+ */
+export const requireGuest =
+  (tokens: GuestTokens): MiddlewareHandler<AppEnv> =>
+  async (c, next) => {
+    const header = c.req.header('authorization') ?? '';
+    const match = /^Bearer ([A-Za-z0-9._-]{20,4096})$/.exec(header);
+    if (!match?.[1]) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
+    const claims = await tokens.verify(match[1]);
+    const actor: GuestActor = {
+      source: 'guest',
+      reservationId: claims.reservationId,
+      sessionId: claims.jti,
+    };
+    c.set('guestActor', actor);
+    await next();
+  };
+
+/** Rejects any access to another reservation than the guest's own (403). */
+export const assertOwnReservation = (c: AppContext, reservationId: string): GuestActor => {
+  const actor = c.get('guestActor');
+  if (!actor) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
+  if (actor.reservationId !== reservationId) {
+    throw new ApiError(403, 'FORBIDDEN_RESERVATION', 'Not your reservation');
+  }
+  return actor;
+};
+
+/** Route guard: the `:param` (default reservationId) must be the guest's own reservation. */
+export const ownReservationParam =
+  (param = 'reservationId'): MiddlewareHandler<AppEnv> =>
+  async (c, next) => {
+    assertOwnReservation(c, c.req.param(param) ?? '');
+    await next();
+  };
