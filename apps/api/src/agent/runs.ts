@@ -549,6 +549,8 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
               yield f;
               if (isTerminalFrame(f)) return;
             }
+            // Resumed at (or past) the terminal frame: the run is over, nothing more will come.
+            if (backlog.some(isTerminalFrame)) return;
             for (const f of backlog) seen.add(f.id);
             while (true) {
               while (queue.length > 0) {

@@ -751,3 +751,57 @@ describe('review #6: cancellation reaches retrieval, the rules path, proposals a
     expect(frames.some((f) => f.type === 'copilot.message')).toBe(false);
   });
 });
+
+describe('review #7: resuming a finished stream returns instead of hanging', () => {
+  it('cursor = the terminal frame of a completed run → the stream ends with no frames', async () => {
+    const service = createIntelligenceService({
+      ...worldOf([s09]),
+      gateway: noLlm(),
+      ids: sequentialIds(),
+    });
+    const handle = await service.startRun(voiceCtx(), {
+      subject: { caseId: s09.caseId },
+      purpose: 'plan',
+      trigger: { kind: 'manual', ref: null },
+    });
+    await handle.done;
+    const frames = await within(collect(service.streamRun(staffCtx(), handle.runId)));
+    const last = frames.at(-1);
+    expect(last?.type).toBe('run.completed');
+    await expect(
+      within(collect(service.streamRun(staffCtx(), handle.runId, last?.id)), 1000),
+    ).resolves.toEqual([]);
+  });
+
+  it('cursor = the terminal frame of a failed run → the stream ends with no frames', async () => {
+    const ports = worldOf([s09]);
+    const service = createIntelligenceService({
+      ...ports,
+      context: {
+        ...ports.context,
+        rankEvidence: async () => {
+          throw new Error('index offline');
+        },
+      },
+      gateway: noLlm(),
+      ids: sequentialIds(),
+    });
+    const handle = await service.startRun(voiceCtx(), {
+      subject: { caseId: s09.caseId },
+      purpose: 'plan',
+      trigger: { kind: 'manual', ref: null },
+    });
+    expect((await handle.done).run.status).toBe('failed');
+    const frames = await within(collect(service.streamRun(staffCtx(), handle.runId)));
+    const last = frames.at(-1);
+    expect(last?.type).toBe('run.failed');
+    await expect(
+      within(collect(service.streamRun(staffCtx(), handle.runId, last?.id)), 1000),
+    ).resolves.toEqual([]);
+    // an earlier cursor still replays up to and including the terminal frame
+    const resumed = await within(
+      collect(service.streamRun(staffCtx(), handle.runId, frames[0]?.id)),
+    );
+    expect(resumed.map((f) => f.id)).toEqual(frames.slice(1).map((f) => f.id));
+  });
+});
