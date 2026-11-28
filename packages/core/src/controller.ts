@@ -1,4 +1,4 @@
-import type { ConversationMode, Guidance, Language, Role, RoomCredentials, SessionCreated, SessionSnapshot } from '@arbio-station/contracts';
+import type { CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, Role, RoomCredentials, SessionCreated, SessionSnapshot } from '@arbio-station/contracts';
 import { buildExport, type SessionExport } from './export';
 import type { SessionPersistence } from './persistence';
 import type { ContextPort, ProviderPort } from './ports';
@@ -53,10 +53,17 @@ export class SessionController {
     snapshotChanged: id => { for (const sink of this.sinks) sink.snapshotChanged(id); },
     guidance: (id, guidance: Guidance) => { for (const sink of this.sinks) sink.guidance(id, guidance); },
     audio: (id, audio: OutboundAudio) => { for (const sink of this.sinks) sink.audio(id, audio); },
-    stopped: (id, epoch, recipients) => { for (const sink of this.sinks) sink.stopped(id, epoch, recipients); }
+    stopped: (id, epoch, recipients) => { for (const sink of this.sinks) sink.stopped(id, epoch, recipients); },
+    caseDraft: (id, draft: CaseDraftSnapshot) => { for (const sink of this.sinks) sink.caseDraft?.(id, draft); },
+    ticketStatus: (id, tickets: GuestTicketStatusView[]) => { for (const sink of this.sinks) sink.ticketStatus?.(id, tickets); },
+    trace: (id, step: ExecutionTraceStep) => {
+      for (const sink of this.sinks) {
+        try { sink.trace?.(id, step); } catch { /* trace observers must never disrupt runtime */ }
+      }
+    }
   };
 
-  async createSession(input: { language: Language; humanLanguage: Language; transport: 'local' | 'vonage' }): Promise<SessionCreated> {
+  async createSession(input: { language: Language; humanLanguage: Language; transport: 'local' | 'vonage'; unitId?: string; reservationId?: string }): Promise<SessionCreated> {
     let transport: 'local' | 'vonage' = 'local';
     let vonageSessionId: string | undefined;
     let fallback: string | undefined;
@@ -71,7 +78,15 @@ export class SessionController {
         }
       }
     }
-    const created = this.store.create({ language: input.language, humanLanguage: input.humanLanguage, transport, requestedTransport: input.transport, ...(vonageSessionId ? { vonageSessionId } : {}) });
+    const created = this.store.create({
+      language: input.language,
+      humanLanguage: input.humanLanguage,
+      transport,
+      requestedTransport: input.transport,
+      ...(vonageSessionId ? { vonageSessionId } : {}),
+      ...(input.unitId !== undefined ? { unitId: input.unitId } : {}),
+      ...(input.reservationId !== undefined ? { reservationId: input.reservationId } : {})
+    });
     const { record, tokens } = created;
     if (fallback) {
       this.store.logEvent(record.id, 'transport_fallback', 'system', { reason: fallback });

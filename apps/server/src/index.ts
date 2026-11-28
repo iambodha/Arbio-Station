@@ -1,10 +1,11 @@
 import { join } from 'node:path';
 import * as contextModule from '@arbio-station/context';
 import * as providersModule from '@arbio-station/providers';
-import { JsonFilePersistence, SessionController } from '@arbio-station/core';
+import { JsonFilePersistence, SessionController, type ContextPort } from '@arbio-station/core';
 import { createArbioStationServer } from './app';
 import { ConfigError, HUMAN_INTERPRETATION, loadServerConfig, providerConfigFrom, readVonagePrivateKey } from './config';
 import { recordingEnabled, SessionRecorder } from './recorder';
+import { createV2TOrchestrator } from './v2t';
 import { bindContext, bindProviders } from './wiring';
 
 /**
@@ -21,7 +22,20 @@ async function main(): Promise<void> {
   const contextOptions: { dataDir: string; qontextApiKey?: string; qontextApiUrl?: string } = { dataDir: join(config.dataDir, 'context') };
   if (providerConfig.qontextApiKey) contextOptions.qontextApiKey = providerConfig.qontextApiKey;
   if (providerConfig.qontextApiUrl) contextOptions.qontextApiUrl = providerConfig.qontextApiUrl;
-  const context = await bindContext(contextModule, contextOptions);
+  const baseContext = await bindContext(contextModule, contextOptions);
+  const v2t = createV2TOrchestrator({
+    dataDir: config.dataDir,
+    ...(config.arbioDataDir ? { arbioDataDir: config.arbioDataDir } : {}),
+    providerConfig,
+    ...(config.ticketingApiUrl ? { ticketingApiUrl: config.ticketingApiUrl } : {}),
+    ...(config.ticketingApiToken ? { ticketingApiToken: config.ticketingApiToken } : {}),
+    repository: baseContext.repository,
+    warn: log
+  });
+  const context: ContextPort = {
+    ...baseContext,
+    executeVoiceTool: input => v2t.executeVoiceTool(input)
+  };
 
   const recorder = recordingEnabled(process.env) ? new SessionRecorder({ dataDir: config.dataDir, log, warn: log }) : null;
   const controller = new SessionController({
@@ -31,7 +45,18 @@ async function main(): Promise<void> {
   });
   recorder?.attach(controller);
   controller.startSweeper();
-  const app = createArbioStationServer({ controller, allowedOrigins: config.allowedOrigins, allowedHosts: config.allowedHosts, warn: log });
+  const app = createArbioStationServer({
+    controller,
+    allowedOrigins: config.allowedOrigins,
+    allowedHosts: config.allowedHosts,
+    warn: log,
+    v2t
+  });
+  v2t.setBroadcasters({
+    onDraftChanged: (sessionId, draft) => app.hub.caseDraft(sessionId, draft),
+    onTicketStatusChanged: (sessionId, tickets) => app.hub.ticketStatus(sessionId, tickets),
+    onTraceStep: (sessionId, step) => app.hub.trace(sessionId, step)
+  });
 
   await new Promise<void>((resolve, reject) => {
     app.server.once('error', reject);

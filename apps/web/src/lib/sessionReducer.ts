@@ -1,4 +1,12 @@
-import type { Guidance, ServerEvent, SessionSnapshot, TranscriptItem } from '@arbio-station/contracts';
+import type {
+  CaseDraftSnapshot,
+  ExecutionTraceStep,
+  GuestTicketStatusView,
+  Guidance,
+  ServerEvent,
+  SessionSnapshot,
+  TranscriptItem
+} from '@arbio-station/contracts';
 import { participantLabel } from './routing';
 
 export type ConnectionState = 'idle' | 'connecting' | 'authenticating' | 'connected' | 'reconnecting' | 'disconnected' | 'closed';
@@ -15,6 +23,9 @@ export interface ClientState {
   connection: ConnectionState;
   snapshot: SessionSnapshot | null;
   guidance: Guidance[];
+  traceSteps: ExecutionTraceStep[];
+  caseDraft: CaseDraftSnapshot | null;
+  guestTickets: GuestTicketStatusView[];
   microphone: MicrophoneState;
   inputLevel: number;
   playback: PlaybackState;
@@ -29,6 +40,9 @@ export const initialClientState: ClientState = {
   connection: 'idle',
   snapshot: null,
   guidance: [],
+  traceSteps: [],
+  caseDraft: null,
+  guestTickets: [],
   microphone: 'idle',
   inputLevel: 0,
   playback: 'idle',
@@ -43,6 +57,12 @@ export type ClientAction =
   | { type: 'connection'; connection: ConnectionState; reconnectAttempt?: number }
   | { type: 'snapshot'; snapshot: SessionSnapshot }
   | { type: 'guidance'; guidance: Guidance }
+  | { type: 'trace-step'; step: ExecutionTraceStep }
+  | { type: 'trace-replace'; steps: ExecutionTraceStep[] }
+  | { type: 'trace-clear' }
+  | { type: 'case-draft'; draft: CaseDraftSnapshot | null }
+  | { type: 'ticket-status'; tickets: GuestTicketStatusView[] }
+  | { type: 'upsert-guest-ticket'; ticket: GuestTicketStatusView }
   | { type: 'server-error'; error: ClientError }
   | { type: 'local-error'; error: ClientError }
   | { type: 'clear-error' }
@@ -55,11 +75,41 @@ export type ClientAction =
   | { type: 'reset-media' };
 
 const MAX_GUIDANCE = 100;
+const MAX_TRACE_STEPS = 250;
 
 function upsertGuidance(existing: Guidance[], next: Guidance): Guidance[] {
   const index = existing.findIndex((item) => item.id === next.id);
   const copy = index === -1 ? [...existing, next] : existing.map((item) => (item.id === next.id ? next : item));
   return copy.slice(-MAX_GUIDANCE);
+}
+
+function compareTraceSteps(a: ExecutionTraceStep, b: ExecutionTraceStep): number {
+  const timeA = Date.parse(a.startedAt);
+  const timeB = Date.parse(b.startedAt);
+  if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
+    return timeA - timeB;
+  }
+  return 0;
+}
+
+function upsertTraceStep(existing: ExecutionTraceStep[], next: ExecutionTraceStep): ExecutionTraceStep[] {
+  const index = existing.findIndex((item) => item.id === next.id);
+  const merged =
+    index === -1
+      ? [...existing, next]
+      : existing.map((item) => (item.id === next.id ? next : item));
+  merged.sort(compareTraceSteps);
+  return merged.slice(-MAX_TRACE_STEPS);
+}
+
+function replaceTraceSteps(steps: ExecutionTraceStep[]): ExecutionTraceStep[] {
+  const byId = new Map<string, ExecutionTraceStep>();
+  for (const step of steps) {
+    byId.set(step.id, step);
+  }
+  const merged = [...byId.values()];
+  merged.sort(compareTraceSteps);
+  return merged.slice(-MAX_TRACE_STEPS);
 }
 
 export function clientReducer(state: ClientState, action: ClientAction): ClientState {
@@ -79,6 +129,23 @@ export function clientReducer(state: ClientState, action: ClientAction): ClientS
       };
     case 'guidance':
       return { ...state, guidance: upsertGuidance(state.guidance, action.guidance) };
+    case 'trace-step':
+      return { ...state, traceSteps: upsertTraceStep(state.traceSteps, action.step) };
+    case 'trace-replace':
+      return { ...state, traceSteps: replaceTraceSteps(action.steps) };
+    case 'trace-clear':
+      return { ...state, traceSteps: [] };
+    case 'case-draft':
+      return { ...state, caseDraft: action.draft };
+    case 'ticket-status':
+      return { ...state, guestTickets: action.tickets };
+    case 'upsert-guest-ticket': {
+      const exists = state.guestTickets.some((item) => item.ticketId === action.ticket.ticketId);
+      const guestTickets = exists
+        ? state.guestTickets.map((item) => (item.ticketId === action.ticket.ticketId ? action.ticket : item))
+        : [action.ticket, ...state.guestTickets];
+      return { ...state, guestTickets };
+    }
     case 'server-error':
     case 'local-error':
       return { ...state, lastError: action.error };
@@ -186,6 +253,9 @@ export function buildCaptionRows(items: TranscriptItem[], includeSuperseded = fa
 export function reduceServerEvent(state: ClientState, event: ServerEvent): ClientState {
   if (event.type === 'snapshot') return clientReducer(state, { type: 'snapshot', snapshot: event.session });
   if (event.type === 'guidance') return clientReducer(state, { type: 'guidance', guidance: event.guidance });
+  if (event.type === 'case_draft') return clientReducer(state, { type: 'case-draft', draft: event.draft });
+  if (event.type === 'ticket_status') return clientReducer(state, { type: 'ticket-status', tickets: event.tickets });
+  if (event.type === 'trace') return clientReducer(state, { type: 'trace-step', step: event.step });
   if (event.type === 'error') return clientReducer(state, { type: 'server-error', error: { code: event.code, message: event.message } });
   return state;
 }

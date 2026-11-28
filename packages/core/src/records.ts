@@ -11,7 +11,7 @@ export interface SessionEvent {
   detail?: Record<string, string | number | boolean>;
 }
 export interface SessionRecord {
-  id: string; unitId: string; createdAt: string; endedAt?: string; status: 'active' | 'ended';
+  id: string; unitId: string; reservationId?: string; createdAt: string; endedAt?: string; status: 'active' | 'ended';
   mode: 'ai' | 'direct' | 'translated'; modeEpoch: number; version: number;
   language: 'en' | 'de' | 'fr'; humanLanguage: 'en' | 'de' | 'fr';
   transport: 'local' | 'vonage'; requestedTransport: 'local' | 'vonage'; vonageSessionId?: string;
@@ -61,7 +61,7 @@ const eventSchema = z.object({
 }).strict();
 
 export const sessionRecordSchema = z.object({
-  id, unitId: id, createdAt: iso, endedAt: iso.optional(), status: z.enum(['active', 'ended']), mode: modeSchema,
+  id, unitId: id, reservationId: z.string().min(1).max(120).optional(), createdAt: iso, endedAt: iso.optional(), status: z.enum(['active', 'ended']), mode: modeSchema,
   modeEpoch: z.number().int().nonnegative(), version: z.number().int().nonnegative(), language: languageSchema,
   humanLanguage: languageSchema, transport: z.enum(['local', 'vonage']), requestedTransport: z.enum(['local', 'vonage']),
   vonageSessionId: z.string().max(200).optional(), tokenHashes: z.object({ guest: hex, human: hex, operator: hex }).strict(),

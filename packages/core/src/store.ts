@@ -9,7 +9,10 @@ export type NewTranscriptItem = Omit<TranscriptItem, 'id' | 'sessionId' | 'revis
 export interface CreateSessionInput {
   language: Language; humanLanguage: Language; transport: 'local' | 'vonage';
   requestedTransport?: 'local' | 'vonage'; vonageSessionId?: string;
+  unitId?: string; reservationId?: string;
 }
+
+const UNIT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
 export interface StoreOptions {
   persistence: SessionPersistence;
@@ -90,21 +93,37 @@ export class SessionStore {
   activeCount(): number { return this.all().filter(r => r.status === 'active').length; }
 
   create(input: CreateSessionInput): { record: SessionRecord; tokens: SessionAccess } {
+    let unitId = this.options.unitId;
+    if (input.unitId !== undefined) {
+      if (input.unitId.length === 0 || input.unitId.length > 80 || !UNIT_ID_PATTERN.test(input.unitId)) {
+        throw new SessionError('invalid_unit', 'Invalid unitId.');
+      }
+      unitId = input.unitId;
+    }
+    if (input.reservationId !== undefined && (input.reservationId.length === 0 || input.reservationId.length > 120)) {
+      throw new SessionError('invalid_reservation', 'Invalid reservationId.');
+    }
     if (this.activeCount() >= LIMITS.maxActiveSessions) throw new SessionError('capacity', 'Too many active sessions.');
     if (this.sessions.size >= LIMITS.maxStoredSessions) this.purgeOldestEnded();
     if (this.sessions.size >= LIMITS.maxStoredSessions) throw new SessionError('capacity', 'Session storage full.');
     const tokens: SessionAccess = { guest: createCapabilityToken(), human: createCapabilityToken(), operator: createCapabilityToken() };
     const now = this.iso();
     const record: SessionRecord = {
-      id: randomId('ses'), unitId: this.options.unitId, createdAt: now, status: 'active', mode: 'ai', modeEpoch: 0, version: 0,
+      id: randomId('ses'), unitId, createdAt: now, status: 'active', mode: 'ai', modeEpoch: 0, version: 0,
       language: input.language, humanLanguage: input.humanLanguage, transport: input.transport,
       requestedTransport: input.requestedTransport ?? input.transport,
       tokenHashes: { guest: hashToken(tokens.guest), human: hashToken(tokens.human), operator: hashToken(tokens.operator) },
       participants: [], transcript: [], guidance: [], cards: [], gaps: [], events: [], lastActivityAt: now, storageLimited: false
     };
+    if (input.reservationId !== undefined) record.reservationId = input.reservationId;
     if (input.vonageSessionId) record.vonageSessionId = input.vonageSessionId;
     this.sessions.set(record.id, record);
-    this.logEvent(record.id, 'session_started', 'system', { transport: record.transport, requestedTransport: record.requestedTransport });
+    this.logEvent(record.id, 'session_started', 'system', {
+      transport: record.transport,
+      requestedTransport: record.requestedTransport,
+      unitId: record.unitId,
+      ...(record.reservationId ? { reservationId: record.reservationId } : {})
+    });
     return { record, tokens };
   }
 

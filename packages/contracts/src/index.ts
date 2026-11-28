@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CaseDraftSnapshot, ExecutionTraceStep, GuestTicketStatusView } from './cases.js';
 
 export const languageSchema = z.enum(['en', 'de', 'fr']);
 export type Language = z.infer<typeof languageSchema>;
@@ -28,7 +29,7 @@ export interface Guidance {
   screenCard?: ScreenCard;
 }
 export interface SessionSnapshot {
-  id: string; unitId: string; createdAt: string; status: 'active' | 'ended';
+  id: string; unitId: string; reservationId?: string; createdAt: string; status: 'active' | 'ended';
   mode: ConversationMode; modeEpoch: number; version: number;
   language: Language; humanLanguage: Language; transport: 'local' | 'vonage';
   participants: Participant[]; transcript: TranscriptItem[]; cards: ScreenCard[];
@@ -37,7 +38,14 @@ export interface SessionSnapshot {
 export interface SessionAccess { guest: string; human: string; operator: string; }
 export interface SessionCreated { session: SessionSnapshot; tokens: SessionAccess; links: Record<Role, string>; }
 export interface RoomCredentials { provider: 'local' | 'vonage'; applicationId?: string; sessionId?: string; token?: string; }
-export const createSessionSchema = z.object({ language: languageSchema.default('en'), humanLanguage: languageSchema.default('de'), transport: z.enum(['local', 'vonage']).default('local') }).strict();
+export const unitIdParamSchema = z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i);
+export const createSessionSchema = z.object({
+  language: languageSchema.default('en'),
+  humanLanguage: languageSchema.default('de'),
+  transport: z.enum(['local', 'vonage']).default('local'),
+  unitId: unitIdParamSchema.optional(),
+  reservationId: z.string().min(1).max(120).optional()
+}).strict();
 export const audioFrameSchema = z.object({ type: z.literal('audio'), pcm: z.string().max(100_000), sampleRate: z.union([z.literal(16000), z.literal(24000)]), sequence: z.number().int().nonnegative(), modeEpoch: z.number().int().nonnegative() }).strict();
 export const clientCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('authenticate'), token: z.string().min(16).max(256) }).strict(),
@@ -54,6 +62,9 @@ export type ClientCommand = z.infer<typeof clientCommandSchema>;
 export type ServerEvent =
   | { type: 'snapshot'; session: SessionSnapshot }
   | { type: 'guidance'; guidance: Guidance }
+  | { type: 'case_draft'; draft: CaseDraftSnapshot }
+  | { type: 'ticket_status'; tickets: GuestTicketStatusView[] }
+  | { type: 'trace'; step: ExecutionTraceStep }
   | { type: 'audio'; pcm: string; sampleRate: number; modeEpoch: number; itemId?: string; recipient: 'guest' | 'human'; source: 'arbio-station' | 'translation' }
   | { type: 'signal'; from: 'guest' | 'human'; data: unknown }
   | { type: 'error'; code: string; message: string }
@@ -63,6 +74,14 @@ export type ServerEvent =
 export interface AudioInput { pcm: Uint8Array; sampleRate: 16000 | 24000; sequence: number; modeEpoch: number; participantId: string; role: 'guest' | 'human'; }
 export interface VoiceContextRequest { id: string; query: string; }
 export interface VoiceContextResult { status: 'ok' | 'not_found' | 'error'; retryable: false; message: string; sources: SourceReference[]; }
+export interface VoiceToolRequest { id: string; name: string; args: Record<string, unknown>; }
+export interface VoiceToolResult {
+  status: 'ok' | 'not_found' | 'error';
+  retryable: false;
+  message: string;
+  data?: Record<string, unknown>;
+  sources?: SourceReference[];
+}
 export interface ProviderCallbacks {
   onTranscript: (item: Omit<TranscriptItem, 'id' | 'sessionId' | 'revision' | 'timestamp'>) => void;
   onAudio: (audio: { pcm: Uint8Array; sampleRate: number; modeEpoch: number; recipient: 'guest' | 'human'; source: 'arbio-station' | 'translation'; itemId?: string }) => void;
@@ -73,12 +92,27 @@ export interface ProviderCallbacks {
   /** A real model-issued read-only tool call, never an invented background call ID. */
   onContextRequest?: (request: VoiceContextRequest) => void;
   onContextCancelled?: (requestIds: string[]) => void;
+  /** Extended read-only / draft tool calls (get_unit_context, get_stay_status, get_ticket_status, capture_case_update, search_public_web). */
+  onToolRequest?: (request: VoiceToolRequest) => void;
+  onToolCancelled?: (requestIds: string[]) => void;
 }
-export interface VoiceConnection { sendAudio(frame: AudioInput): void; sendText(text: string): void; guide(guidance: Guidance): void; provideContext?(requestId: string, result: VoiceContextResult): void; restoreContext?(items: TranscriptItem[]): void; interrupt(): void; close(): Promise<void>; }
+export interface VoiceConnection {
+  sendAudio(frame: AudioInput): void;
+  sendText(text: string): void;
+  guide(guidance: Guidance): void;
+  provideContext?(requestId: string, result: VoiceContextResult): void;
+  provideToolResult?(requestId: string, result: VoiceToolResult): void;
+  restoreContext?(items: TranscriptItem[]): void;
+  interrupt(): void;
+  close(): Promise<void>;
+}
 export interface TranscriptionConnection { sendAudio(frame: AudioInput): void; close(): Promise<void>; }
 export interface TranslationConnection { sendAudio(frame: AudioInput): void; interrupt(): void; close(): Promise<void>; }
 export interface ProviderConfig {
   googleApiKey?: string; liveModel: string; supervisorModel: string; translationModel: string;
+  decisionModel?: string;
+  systemOneBackend?: 'auto' | 'systemone-http' | 'gemini-fast' | 'deterministic';
+  systemOneUrl?: string; systemOneApiKey?: string; systemOneModel?: string;
   voiceName?: string; voiceTemperature?: number; liveApiVersion?: 'v1alpha' | 'v1beta';
   gradiumApiKey?: string; gradiumUrl?: string; vonageApplicationId?: string;
   vonagePrivateKey?: string; publicBaseUrl: string; qontextApiKey?: string;

@@ -59,6 +59,7 @@ function collectKnownSecrets(config?: Partial<ProviderConfig>): string[] {
     config.vonagePrivateKey,
     config.qontextApiKey,
     config.tavilyApiKey,
+    config.systemOneApiKey,
   ];
   const secrets = new Set<string>();
   for (const item of candidates) {

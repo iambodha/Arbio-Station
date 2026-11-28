@@ -13,6 +13,8 @@ import { InviteLinks } from './InviteLinks';
 import { ModeControl } from './ModeControl';
 import { NewSessionControl } from './NewSessionControl';
 import { OperatorDiagnostics } from './OperatorDiagnostics';
+import { TicketsPanel } from './TicketsPanel';
+import { WorkflowTraceCanvas } from './WorkflowTraceCanvas';
 
 export function OperatorView({ controller, createdLinks, onSessionCreated }: { controller: SessionController; createdLinks: Record<Role, string> | null; onSessionCreated: (access: AccessReady, links: Record<Role, string>) => void }) {
   const { state, actions } = controller;
@@ -50,6 +52,8 @@ export function OperatorView({ controller, createdLinks, onSessionCreated }: { c
       <div className="operator-workspace">
         <ModeControl mode={snapshot.mode} disabled={ended} translatedAvailable={translatedModeAvailable(snapshot.language, snapshot.humanLanguage)} onChange={actions.changeMode} />
 
+        <WorkflowTraceCanvas steps={state.traceSteps} onRefresh={actions.refreshTrace} onClear={actions.clearTrace} />
+
         <section className="panel" aria-labelledby="operator-transcript-title">
           <div className="panel-heading">
             <div>
@@ -62,6 +66,7 @@ export function OperatorView({ controller, createdLinks, onSessionCreated }: { c
         </section>
 
         <GuidancePanel guidance={state.guidance} snapshot={snapshot} onRefresh={actions.refreshGuidance} />
+        <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={true} />
         <DocumentsPanel sessionId={controller.sessionId} token={controller.token} canManage={canManageDocuments(controller.role)} />
         <OperatorDiagnostics snapshot={snapshot} connection={state.connection} reconnectAttempt={state.reconnectAttempt} peerState={state.peer} lastError={state.lastError} />
       </div>

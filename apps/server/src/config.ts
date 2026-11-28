@@ -12,6 +12,9 @@ export interface ServerConfig {
   dataDir: string;
   unitId: string;
   vonagePrivateKeyPath?: string;
+  arbioDataDir?: string;
+  ticketingApiUrl?: string;
+  ticketingApiToken?: string;
 }
 
 /** Configuration errors carry only our own static messages (never values). */
@@ -19,11 +22,33 @@ export class ConfigError extends Error {}
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 
+function isBlockedOutboundHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'metadata.google.internal' || host.endsWith('.metadata.google.internal') || host === 'metadata') {
+    return true;
+  }
+  if (host.startsWith('169.254.')) return true;
+  if (host.startsWith('::ffff:169.254.') || /^::ffff:a9fe:[0-9a-f]{1,4}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
+
 function originOf(value: string, name: string): string {
   let url: URL;
   try { url = new URL(value); } catch { throw new ConfigError(`${name} must be an absolute http(s) URL.`); }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ConfigError(`${name} must be http(s).`);
   return url.origin;
+}
+
+function httpUrlOf(value: string, name: string): string {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new ConfigError(`${name} must be an absolute http(s) URL.`); }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ConfigError(`${name} must be http(s).`);
+  if (url.username || url.password) throw new ConfigError(`${name} must not include embedded credentials.`);
+  if (url.search) throw new ConfigError(`${name} must not include a query string.`);
+  if (url.hash) throw new ConfigError(`${name} must not include a URL fragment.`);
+  if (isBlockedOutboundHost(url.hostname)) throw new ConfigError(`${name} must not target a link-local or metadata host.`);
+  return url.toString().replace(/\/+$/, '');
 }
 
 const present = (value: string | undefined): string | undefined => (value && value.trim() ? value.trim() : undefined);
@@ -47,6 +72,12 @@ export function loadServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
   };
   const keyPath = present(env.VONAGE_PRIVATE_KEY_PATH);
   if (keyPath) config.vonagePrivateKeyPath = resolve(keyPath);
+  const arbioDataDir = present(env.ARBIO_DATA_DIR);
+  if (arbioDataDir) config.arbioDataDir = resolve(arbioDataDir);
+  const ticketingApiUrl = present(env.TICKETING_API_URL);
+  if (ticketingApiUrl) config.ticketingApiUrl = httpUrlOf(ticketingApiUrl, 'TICKETING_API_URL');
+  const ticketingApiToken = present(env.TICKETING_API_TOKEN);
+  if (ticketingApiToken) config.ticketingApiToken = ticketingApiToken;
   return config;
 }
 
@@ -90,7 +121,9 @@ const DEFAULT_VOICE_TEMPERATURE = 1;
 const DEFAULT_LIVE_API_VERSION = 'v1beta';
 const EXTENDED_THINKING_LIVE_API_VERSION = 'v1alpha';
 const LIVE_API_VERSIONS = ['v1alpha', 'v1beta'] as const;
+const SYSTEM_ONE_BACKENDS = ['auto', 'systemone-http', 'gemini-fast', 'deterministic'] as const;
 const MODEL_NAME = /^[A-Za-z0-9._-]{1,80}$/;
+const SYSTEM_ONE_MODEL_NAME = /^[A-Za-z0-9._:/-]{1,120}$/;
 /** Prebuilt voice identifiers are short alphanumeric names (e.g. Puck); never paths or free text. */
 const VOICE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 /** Plain decimal only (no exponent, hex, sign or whitespace tricks). */
@@ -131,6 +164,21 @@ function liveApiVersion(value: string | undefined, liveModel: string): NonNullab
   return version;
 }
 
+function systemOneBackend(value: string | undefined): ProviderConfig['systemOneBackend'] | undefined {
+  const raw = present(value);
+  if (raw === undefined) return undefined;
+  const matched = SYSTEM_ONE_BACKENDS.find(candidate => candidate === raw);
+  if (!matched) throw new ConfigError('SYSTEM_ONE_BACKEND must be auto, systemone-http, gemini-fast, or deterministic.');
+  return matched;
+}
+
+function optionalModelName(value: string | undefined, name: string, pattern = MODEL_NAME): string | undefined {
+  const raw = present(value);
+  if (raw === undefined) return undefined;
+  if (!pattern.test(raw)) throw new ConfigError(`${name} has an invalid format.`);
+  return raw;
+}
+
 export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig, vonagePrivateKey: string | undefined): ProviderConfig {
   const liveModel = modelName(env.GEMINI_LIVE_MODEL, 'GEMINI_LIVE_MODEL', DEFAULT_LIVE_MODEL);
   const provider: ProviderConfig = {
@@ -143,11 +191,20 @@ export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig,
     liveApiVersion: liveApiVersion(env.GEMINI_LIVE_API_VERSION, liveModel),
     publicBaseUrl: originOf(present(env.PUBLIC_BASE_URL) ?? `http://localhost:${config.port}`, 'PUBLIC_BASE_URL')
   };
+  const decisionModel = optionalModelName(env.GEMINI_DECISION_MODEL, 'GEMINI_DECISION_MODEL');
+  if (decisionModel) provider.decisionModel = decisionModel;
+  const backend = systemOneBackend(env.SYSTEM_ONE_BACKEND);
+  if (backend) provider.systemOneBackend = backend;
+  const rawSystemOneUrl = present(env.SYSTEM_ONE_URL);
+  if (rawSystemOneUrl) provider.systemOneUrl = httpUrlOf(rawSystemOneUrl, 'SYSTEM_ONE_URL');
+  const systemOneModel = optionalModelName(env.SYSTEM_ONE_MODEL, 'SYSTEM_ONE_MODEL', SYSTEM_ONE_MODEL_NAME);
+  if (systemOneModel) provider.systemOneModel = systemOneModel;
   const optional: [keyof ProviderConfig, string | undefined][] = [
     ['googleApiKey', present(env.GOOGLE_API_KEY)], ['gradiumApiKey', present(env.GRADIUM_API_KEY)],
     ['gradiumUrl', present(env.GRADIUM_API_URL)], ['vonageApplicationId', present(env.VONAGE_APPLICATION_ID)],
     ['vonagePrivateKey', vonagePrivateKey], ['qontextApiKey', present(env.QONTEXT_API_KEY)],
-    ['qontextApiUrl', present(env.QONTEXT_API_URL)], ['tavilyApiKey', present(env.TAVILY_API_KEY)]
+    ['qontextApiUrl', present(env.QONTEXT_API_URL)], ['tavilyApiKey', present(env.TAVILY_API_KEY)],
+    ['systemOneApiKey', present(env.SYSTEM_ONE_API_KEY)]
   ];
   for (const [key, value] of optional) if (value) (provider as unknown as Record<string, string>)[key] = value;
   return provider;

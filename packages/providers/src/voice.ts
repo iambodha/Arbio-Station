@@ -26,6 +26,8 @@ import type {
   TranscriptItem,
   VoiceConnection,
   VoiceContextResult,
+  VoiceToolRequest,
+  VoiceToolResult,
 } from '@arbio-station/contracts';
 import { VOICE_SYSTEM_PROMPT } from '@arbio-station/prompts';
 import {
@@ -54,6 +56,24 @@ const CLOSE_TIMEOUT_MS = 1_500;
 export const DEFAULT_GEMINI_VOICE_NAME = 'Puck';
 export const DEFAULT_GEMINI_VOICE_TEMPERATURE = 1.0;
 export const CONTEXT_LOOKUP_TOOL_NAME = 'get_house_context';
+export const VOICE_TOOL_NAMES = [
+  'get_unit_context',
+  'get_stay_status',
+  'get_ticket_status',
+  'capture_case_update',
+  'search_public_web',
+] as const;
+export type VoiceToolName = (typeof VOICE_TOOL_NAMES)[number];
+
+const EXTENDED_VOICE_TOOL_SET: ReadonlySet<string> = new Set<string>([
+  ...VOICE_TOOL_NAMES,
+  CONTEXT_LOOKUP_TOOL_NAME,
+]);
+
+export const MAX_TOOL_DATA_DEPTH = 5;
+export const MAX_TOOL_DATA_KEYS = 30;
+export const MAX_TOOL_DATA_ARRAY_ITEMS = 20;
+export const MAX_TOOL_DATA_STRING_LENGTH = 600;
 
 export const MAX_TOOL_CALL_ID_LENGTH = 128;
 export const MAX_CALLS_PER_TOOL_MESSAGE = 4;
@@ -101,6 +121,28 @@ const houseContextArgsSchema = z
   })
   .strict();
 
+const emptyToolArgsSchema = z.object({}).strict();
+
+const captureCaseUpdateArgsSchema = z
+  .object({
+    summary: z.string().max(4_000).optional(),
+    category: z.string().max(80).optional(),
+    facts: z
+      .array(
+        z
+          .object({
+            key: z.string().min(1).max(60),
+            value: z.string().min(1).max(500),
+          })
+          .strict()
+      )
+      .max(20)
+      .optional(),
+    attemptedSteps: z.array(z.string().min(1).max(500)).max(20).optional(),
+    readyToSubmit: z.boolean().optional(),
+  })
+  .strict();
+
 const sourceReferenceBoundarySchema = z.object({
   id: z.string().trim().min(1).max(240),
   title: z.string().trim().min(1).max(300),
@@ -119,6 +161,16 @@ const voiceContextResultBoundarySchema = z
     retryable: z.literal(false),
     message: z.string().max(4_000),
     sources: z.array(sourceReferenceBoundarySchema).max(50),
+  })
+  .strict();
+
+const voiceToolResultBoundarySchema = z
+  .object({
+    status: z.enum(['ok', 'not_found', 'error']),
+    retryable: z.literal(false),
+    message: z.string().max(4_000),
+    data: z.record(z.string().max(120), z.unknown()).optional(),
+    sources: z.array(sourceReferenceBoundarySchema).max(50).optional(),
   })
   .strict();
 
@@ -249,6 +301,244 @@ function cleanBoundedText(raw: string, maxLength: number): string {
 function normalizeContextQuery(rawQuery: string): string | null {
   const cleaned = cleanBoundedText(rawQuery, MAX_CONTEXT_QUERY_LENGTH);
   return cleaned.length > 0 ? cleaned : null;
+}
+
+function validateAndCleanToolArgs(
+  toolName: string,
+  rawArgs: unknown
+): Record<string, unknown> | null {
+  if (
+    toolName === CONTEXT_LOOKUP_TOOL_NAME ||
+    toolName === 'get_unit_context' ||
+    toolName === 'search_public_web'
+  ) {
+    const parsed = houseContextArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const query = normalizeContextQuery(parsed.data.query);
+    if (!query) return null;
+    return { query };
+  }
+
+  if (toolName === 'get_stay_status' || toolName === 'get_ticket_status') {
+    const parsed = emptyToolArgsSchema.safeParse(rawArgs ?? {});
+    return parsed.success ? {} : null;
+  }
+
+  if (toolName === 'capture_case_update') {
+    const parsed = captureCaseUpdateArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const cleaned: Record<string, unknown> = {};
+    if (parsed.data.summary !== undefined) {
+      const summary = cleanBoundedText(parsed.data.summary, 1_000);
+      if (summary.length > 0) cleaned['summary'] = summary;
+    }
+    if (parsed.data.category !== undefined) {
+      const category = cleanBoundedText(parsed.data.category, 60);
+      if (category.length > 0) cleaned['category'] = category;
+    }
+    if (parsed.data.facts !== undefined) {
+      const facts = parsed.data.facts
+        .map((fact) => ({
+          key: cleanBoundedText(fact.key, 60),
+          value: cleanBoundedText(fact.value, 500),
+        }))
+        .filter((fact) => fact.key.length > 0 && fact.value.length > 0)
+        .slice(0, 20);
+      if (facts.length > 0) cleaned['facts'] = facts;
+    }
+    if (parsed.data.attemptedSteps !== undefined) {
+      const steps = parsed.data.attemptedSteps
+        .map((step) => cleanBoundedText(step, 500))
+        .filter((step) => step.length > 0)
+        .slice(0, 20);
+      if (steps.length > 0) cleaned['attemptedSteps'] = steps;
+    }
+    if (parsed.data.readyToSubmit !== undefined) {
+      cleaned['readyToSubmit'] = parsed.data.readyToSubmit;
+    }
+    return Object.keys(cleaned).length > 0 ? cleaned : null;
+  }
+
+  return null;
+}
+
+function sanitizeToolValue(
+  value: unknown,
+  config: VoiceProviderConfig,
+  depth: number
+): unknown {
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string') {
+    let bounded = cleanBoundedText(value, MAX_TOOL_DATA_STRING_LENGTH);
+    if (nonEmpty(config.systemOneApiKey) && config.systemOneApiKey.trim().length >= 4) {
+      bounded = bounded.split(config.systemOneApiKey.trim()).join('[REDACTED]');
+    }
+    return bounded
+      ? sanitizeErrorMessage(bounded, config, '').slice(0, MAX_TOOL_DATA_STRING_LENGTH)
+      : '';
+  }
+  if (depth >= MAX_TOOL_DATA_DEPTH) return undefined;
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (const item of value.slice(0, MAX_TOOL_DATA_ARRAY_ITEMS)) {
+      const cleaned = sanitizeToolValue(item, config, depth + 1);
+      if (cleaned !== undefined) out.push(cleaned);
+    }
+    return out;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(value as Record<string, unknown>)) {
+      if (count >= MAX_TOOL_DATA_KEYS) break;
+      const key = cleanBoundedText(rawKey, 80);
+      if (!key) continue;
+      const cleaned = sanitizeToolValue(rawVal, config, depth + 1);
+      if (cleaned !== undefined) {
+        out[key] = cleaned;
+        count += 1;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function sanitizeToolDataRecord(
+  data: Record<string, unknown>,
+  config: VoiceProviderConfig
+): Record<string, unknown> {
+  const cleaned = sanitizeToolValue(data, config, 0);
+  if (cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned)) {
+    return cleaned as Record<string, unknown>;
+  }
+  return {};
+}
+
+function buildExtendedToolDeclarations() {
+  return [
+    {
+      name: 'get_unit_context',
+      description:
+        'Looks up approved guest-safe 4-layer house guide, Wi-Fi, equipment, and operational info for the current apartment unit.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Concise search query for the specific apartment fact or instruction needed.',
+          },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'get_stay_status',
+      description:
+        'Reads guest-safe active stay status: reservation dates, check-in/out times, personal access code status, and scheduled maintenance window.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'get_ticket_status',
+      description:
+        'Reads guest-visible support ticket status and updates for this stay.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'capture_case_update',
+      description:
+        'Updates the live editable guest case draft ("Here is what I have got") with issue summary, category, facts learned, steps tried, or readiness to submit.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          summary: {
+            type: 'string',
+            description: 'Short plain-language summary of the guest issue.',
+          },
+          category: {
+            type: 'string',
+            description:
+              'Issue category (e.g. heating-hot-water, access, water-leak, appliance, internet-tv, cleanliness, supplies, booking, safety, other).',
+          },
+          facts: {
+            type: 'array',
+            description: 'Key-value facts learned from the guest so they are never asked twice.',
+            items: {
+              type: 'object',
+              properties: {
+                key: { type: 'string' },
+                value: { type: 'string' },
+              },
+              required: ['key', 'value'],
+              additionalProperties: false,
+            },
+          },
+          attemptedSteps: {
+            type: 'array',
+            description: 'Troubleshooting steps the guest has already tried.',
+            items: { type: 'string' },
+          },
+          readyToSubmit: {
+            type: 'boolean',
+            description: 'Set true when enough details are captured for the guest to review and submit.',
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'search_public_web',
+      description:
+        'Searches the public web for local recommendations, nearby pharmacies, restaurants, or public transit.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              'Public local search query (never include personal data, booking IDs, or private codes).',
+          },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: CONTEXT_LOOKUP_TOOL_NAME,
+      description:
+        'Alias for get_unit_context: looks up approved read-only house guide facts and instructions for the current apartment unit.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description:
+              'Concise search query for the specific apartment fact or instruction needed.',
+          },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+    },
+  ];
 }
 
 function mapLanguageCode(code: string | undefined, fallback: Language): Language {
@@ -400,8 +690,15 @@ export async function connectVoice(
     generation: number;
   }
 
+  interface PendingToolCall {
+    id: string;
+    name: string;
+    generation: number;
+  }
+
+  const hasExtendedToolCallback = typeof callbacks.onToolRequest === 'function';
   const hasCanonicalContextCallback = typeof callbacks.onContextRequest === 'function';
-  const directLookupImpl = !hasCanonicalContextCallback ? deps?.lookupContext : undefined;
+  const directLookupImpl = !hasCanonicalContextCallback && !hasExtendedToolCallback ? deps?.lookupContext : undefined;
   const hasContextLookupTool =
     hasCanonicalContextCallback || typeof directLookupImpl === 'function';
 
@@ -428,8 +725,10 @@ export async function connectVoice(
   const deferredGuidanceQueue: Guidance[] = [];
 
   const pendingContextRequests = new Map<string, PendingContextLookup>();
+  const pendingToolRequests = new Map<string, PendingToolCall>();
   const seenToolCallIds = new Set<string>();
   const unsettledDispatchedIds = new Set<string>();
+  const unsettledToolIds = new Set<string>();
   const cancelledToolCallIds = new Set<string>();
   let totalContextQueriesAccepted = 0;
   let toolGeneration = 0;
@@ -629,7 +928,7 @@ export async function connectVoice(
     if (
       hasTerminalInteractionStatus &&
       (isExtendedThinkingModel || wasExplicitInProgress) &&
-      pendingContextRequests.size > 0
+      (pendingContextRequests.size > 0 || pendingToolRequests.size > 0)
     ) {
       const retiredDispatchedIds: string[] = [];
       for (const pendingId of pendingContextRequests.keys()) {
@@ -638,8 +937,16 @@ export async function connectVoice(
           retiredDispatchedIds.push(pendingId);
         }
       }
+      const retiredToolIds: string[] = [];
+      for (const pendingId of pendingToolRequests.keys()) {
+        recordBoundedKey(cancelledToolCallIds, pendingId, MAX_CANCELLED_TOOL_CALL_IDS);
+        if (unsettledToolIds.delete(pendingId)) {
+          retiredToolIds.push(pendingId);
+        }
+      }
       toolGeneration += 1;
       pendingContextRequests.clear();
+      pendingToolRequests.clear();
       if (
         retiredDispatchedIds.length > 0 &&
         hasCanonicalContextCallback &&
@@ -654,6 +961,24 @@ export async function connectVoice(
               config,
               'VOICE_CONTEXT_CANCEL_ERROR',
               'Context cancellation callback failed'
+            )
+          );
+        }
+      }
+      if (
+        retiredToolIds.length > 0 &&
+        hasExtendedToolCallback &&
+        typeof callbacks.onToolCancelled === 'function'
+      ) {
+        try {
+          callbacks.onToolCancelled(retiredToolIds);
+        } catch (err) {
+          callbacks.onError(
+            toSafeErrorPayload(
+              err,
+              config,
+              'VOICE_TOOL_CANCEL_ERROR',
+              'Tool cancellation callback failed'
             )
           );
         }
@@ -854,11 +1179,172 @@ export async function connectVoice(
     }
   };
 
+  const provideToolResultInternal = (
+    requestId: string,
+    result: VoiceToolResult,
+    rethrowSendError = false
+  ): void => {
+    const parsedId = toolCallIdSchema.safeParse(requestId);
+    if (!parsedId.success) return;
+    const cleanId = parsedId.data;
+
+    if (
+      closed ||
+      !ready ||
+      suppressCurrentTurnAudio ||
+      !hasExtendedToolCallback ||
+      !session?.sendToolResponse
+    ) {
+      pendingToolRequests.delete(cleanId);
+      unsettledToolIds.delete(cleanId);
+      return;
+    }
+
+    if (cancelledToolCallIds.has(cleanId)) {
+      pendingToolRequests.delete(cleanId);
+      unsettledToolIds.delete(cleanId);
+      return;
+    }
+
+    const pending = pendingToolRequests.get(cleanId);
+    if (!pending) {
+      return;
+    }
+
+    pendingToolRequests.delete(cleanId);
+    unsettledToolIds.delete(cleanId);
+
+    if (pending.generation !== toolGeneration) {
+      return;
+    }
+
+    const parsedResult = voiceToolResultBoundarySchema.safeParse(result);
+    if (!parsedResult.success) {
+      callbacks.onError({
+        code: 'VOICE_INVALID_TOOL_RESULT',
+        message: 'Rejected malformed VoiceToolResult payload',
+      });
+      sendTerminalToolError(
+        cleanId,
+        pending.name,
+        'Tool result is unavailable right now; do not guess.'
+      );
+      return;
+    }
+
+    const rawSources = parsedResult.data.sources;
+    const speakableSources =
+      parsedResult.data.status === 'ok' && Array.isArray(rawSources)
+        ? rawSources
+            .filter((source) => source.maySpeak === true)
+            .map((source) => {
+              const title = cleanBoundedText(source.title, MAX_CONTEXT_TITLE_LENGTH);
+              const excerpt = cleanBoundedText(source.excerpt, MAX_CONTEXT_EXCERPT_LENGTH);
+              if (!title || !excerpt) return null;
+              return {
+                id: source.id,
+                title,
+                ...(source.page !== undefined ? { page: source.page } : {}),
+                kind: source.kind,
+                excerpt,
+              };
+            })
+            .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+            .slice(0, MAX_CONTEXT_SOURCES)
+        : [];
+
+    const safeData =
+      parsedResult.data.status === 'ok' && parsedResult.data.data !== undefined
+        ? sanitizeToolDataRecord(parsedResult.data.data, config)
+        : undefined;
+    const hasSafeData = safeData !== undefined && Object.keys(safeData).length > 0;
+    const downgradedFromNonSpeakable =
+      parsedResult.data.status === 'ok' &&
+      !hasSafeData &&
+      Array.isArray(rawSources) &&
+      rawSources.length > 0 &&
+      speakableSources.length === 0;
+
+    const effectiveStatus: VoiceToolResult['status'] = downgradedFromNonSpeakable
+      ? 'not_found'
+      : parsedResult.data.status;
+
+    const defaultMessage =
+      effectiveStatus === 'ok'
+        ? 'Approved guest-safe information retrieved.'
+        : effectiveStatus === 'not_found'
+          ? 'No approved information matched this request.'
+          : 'Tool is unavailable right now; do not guess.';
+
+    const cleanedRawMessage = cleanBoundedText(
+      parsedResult.data.message,
+      MAX_CONTEXT_MESSAGE_LENGTH
+    );
+    const safeMessage = downgradedFromNonSpeakable
+      ? defaultMessage
+      : cleanedRawMessage
+        ? sanitizeErrorMessage(cleanedRawMessage, config, defaultMessage).slice(
+            0,
+            MAX_CONTEXT_MESSAGE_LENGTH
+          )
+        : defaultMessage;
+
+    const responsePayload: Record<string, unknown> = {
+      status: effectiveStatus,
+      retryable: false,
+      message: safeMessage,
+    };
+    if (effectiveStatus === 'ok' && hasSafeData && safeData) {
+      responsePayload['data'] = safeData;
+    }
+    if (speakableSources.length > 0 || Array.isArray(rawSources)) {
+      responsePayload['sources'] = speakableSources;
+    }
+
+    try {
+      session.sendToolResponse({
+        functionResponses: [
+          {
+            id: cleanId,
+            name: pending.name,
+            response: responsePayload,
+            ...(isExtendedThinkingModel
+              ? {}
+              : { scheduling: FunctionResponseScheduling.WHEN_IDLE }),
+          },
+        ],
+      });
+    } catch (err) {
+      activeToolSourceIds = [];
+      toolSourcesAwaitNextTurn = false;
+      toolSourcesStampedOnTranscript = false;
+      const safe = toSafeErrorPayload(
+        err,
+        config,
+        'VOICE_TOOL_RESPONSE_FAILED',
+        'Failed to send tool response to Gemini Live'
+      );
+      emitHealth('degraded', true, safe.message);
+      callbacks.onError(safe);
+      if (rethrowSendError) {
+        throw new ProviderError('VOICE_TOOL_RESPONSE_FAILED', safe.message);
+      }
+      return;
+    }
+
+    if (effectiveStatus === 'ok' && speakableSources.length > 0) {
+      activeToolSourceIds = speakableSources.map((s) => s.id);
+      toolSourcesAwaitNextTurn = modelTurnActive;
+      toolSourcesStampedOnTranscript = false;
+    }
+  };
+
   const handleToolCallCancellation = (msg: LiveServerMessage): void => {
     const rawIds = msg.toolCallCancellation?.ids;
     if (!Array.isArray(rawIds) || rawIds.length === 0) return;
 
     const newlyCancelledCorrelatedIds: string[] = [];
+    const newlyCancelledToolIds: string[] = [];
     if (rawIds.length > MAX_CANCELLATION_IDS_PER_MESSAGE) {
       // Oversized cancellation batch: conservatively cancel all unsettled lookups on this connection
       // in bounded O(active) work rather than partially leaving excess IDs uncancelled.
@@ -866,8 +1352,14 @@ export async function connectVoice(
         recordBoundedKey(cancelledToolCallIds, activeId, MAX_CANCELLED_TOOL_CALL_IDS);
         newlyCancelledCorrelatedIds.push(activeId);
       }
+      for (const activeId of unsettledToolIds) {
+        recordBoundedKey(cancelledToolCallIds, activeId, MAX_CANCELLED_TOOL_CALL_IDS);
+        newlyCancelledToolIds.push(activeId);
+      }
       pendingContextRequests.clear();
       unsettledDispatchedIds.clear();
+      pendingToolRequests.clear();
+      unsettledToolIds.clear();
     } else {
       for (const candidate of rawIds) {
         const parsedId = toolCallIdSchema.safeParse(candidate);
@@ -875,8 +1367,12 @@ export async function connectVoice(
         const cleanId = parsedId.data;
         recordBoundedKey(cancelledToolCallIds, cleanId, MAX_CANCELLED_TOOL_CALL_IDS);
         pendingContextRequests.delete(cleanId);
+        pendingToolRequests.delete(cleanId);
         if (unsettledDispatchedIds.delete(cleanId)) {
           newlyCancelledCorrelatedIds.push(cleanId);
+        }
+        if (unsettledToolIds.delete(cleanId)) {
+          newlyCancelledToolIds.push(cleanId);
         }
       }
     }
@@ -895,6 +1391,20 @@ export async function connectVoice(
         );
       }
     }
+    if (newlyCancelledToolIds.length > 0 && typeof callbacks.onToolCancelled === 'function') {
+      try {
+        callbacks.onToolCancelled(newlyCancelledToolIds);
+      } catch (err) {
+        callbacks.onError(
+          toSafeErrorPayload(
+            err,
+            config,
+            'VOICE_TOOL_CANCEL_ERROR',
+            'Tool cancellation callback failed'
+          )
+        );
+      }
+    }
   };
 
   const handleToolCallRequests = (msg: LiveServerMessage): void => {
@@ -908,6 +1418,7 @@ export async function connectVoice(
       ready = false;
       toolGeneration += 1;
       pendingContextRequests.clear();
+      pendingToolRequests.clear();
       deferredGuidanceQueue.length = 0;
       const activeSession = session;
       if (activeSession) {
@@ -940,12 +1451,81 @@ export async function connectVoice(
       if (
         cancelledToolCallIds.has(callId) ||
         seenToolCallIds.has(callId) ||
-        pendingContextRequests.has(callId)
+        pendingContextRequests.has(callId) ||
+        pendingToolRequests.has(callId)
       ) {
         continue;
       }
 
       recordBoundedKey(seenToolCallIds, callId, MAX_SEEN_TOOL_CALL_IDS);
+
+      if (hasExtendedToolCallback) {
+        if (!EXTENDED_VOICE_TOOL_SET.has(callName)) {
+          sendTerminalToolError(
+            callId,
+            callName,
+            'Requested tool is not available in this session. Do not guess.'
+          );
+          continue;
+        }
+
+        const cleanedArgs = validateAndCleanToolArgs(callName, parsedCall.data.args);
+        if (!cleanedArgs) {
+          sendTerminalToolError(
+            callId,
+            callName,
+            'That tool request could not be used because the arguments were invalid. Do not guess.'
+          );
+          continue;
+        }
+
+        if (
+          acceptedInMessage >= MAX_CALLS_PER_TOOL_MESSAGE ||
+          pendingContextRequests.size + pendingToolRequests.size >= MAX_CONCURRENT_CONTEXT_REQUESTS ||
+          totalContextQueriesAccepted >= MAX_CONTEXT_QUERIES_PER_SESSION
+        ) {
+          sendTerminalToolError(
+            callId,
+            callName,
+            'Too many tool requests at once or in this session; continue the conversation without retrying or guessing.'
+          );
+          continue;
+        }
+
+        acceptedInMessage += 1;
+        totalContextQueriesAccepted += 1;
+        if (isExtendedThinkingModel) {
+          extendedInteractionInProgress = true;
+        }
+        recordBoundedKey(unsettledToolIds, callId, MAX_SEEN_TOOL_CALL_IDS);
+        pendingToolRequests.set(callId, {
+          id: callId,
+          name: callName,
+          generation: capturedGen,
+        });
+
+        try {
+          const toolReq: VoiceToolRequest = { id: callId, name: callName, args: cleanedArgs };
+          callbacks.onToolRequest!(toolReq);
+        } catch (err) {
+          pendingToolRequests.delete(callId);
+          unsettledToolIds.delete(callId);
+          callbacks.onError(
+            toSafeErrorPayload(
+              err,
+              config,
+              'VOICE_TOOL_REQUEST_ERROR',
+              'Tool request callback failed'
+            )
+          );
+          sendTerminalToolError(
+            callId,
+            callName,
+            'Requested information is unavailable right now; do not guess.'
+          );
+        }
+        continue;
+      }
 
       if (!hasContextLookupTool || callName !== CONTEXT_LOOKUP_TOOL_NAME) {
         sendTerminalToolError(
@@ -971,7 +1551,7 @@ export async function connectVoice(
 
       if (
         acceptedInMessage >= MAX_CALLS_PER_TOOL_MESSAGE ||
-        pendingContextRequests.size >= MAX_CONCURRENT_CONTEXT_REQUESTS ||
+        pendingContextRequests.size + pendingToolRequests.size >= MAX_CONCURRENT_CONTEXT_REQUESTS ||
         totalContextQueriesAccepted >= MAX_CONTEXT_QUERIES_PER_SESSION
       ) {
         sendTerminalToolError(
@@ -1085,6 +1665,7 @@ export async function connectVoice(
         clearTurnSuppression(true);
         toolGeneration += 1;
         pendingContextRequests.clear();
+        pendingToolRequests.clear();
         deferredGuidanceQueue.length = 0;
         flushTurnTranscript('interrupted', true);
         activeGuidanceSourceIds = [];
@@ -1285,9 +1866,11 @@ export async function connectVoice(
   const systemInstructionText = [
     VOICE_SYSTEM_PROMPT,
     `Initial guest language preference: ${LANGUAGE_LABELS[language]} (${language}).`,
-    hasContextLookupTool
-      ? `Runtime read-only context tool available: ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use it once per distinct apartment fact needed by the conversation (you may look up different facts on later questions, but do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), and never guess unverified details.`
-      : 'No context lookup tool is registered in this session; never invent apartment-specific facts, codes, or promises without grounded context.',
+    hasExtendedToolCallback
+      ? `Runtime read-only & draft tools available: get_unit_context(query), get_stay_status(), get_ticket_status(), capture_case_update(summary?, category?, facts?, attemptedSteps?, readyToSubmit?), search_public_web(query), and ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use them once per distinct apartment fact or stay lookup needed by the conversation (do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), call capture_case_update as soon as you learn concrete issue facts so the guest sees their live case summary, never guess unverified details, and never disclose staff-private info.`
+      : hasContextLookupTool
+        ? `Runtime read-only context tool available: ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use it once per distinct apartment fact needed by the conversation (you may look up different facts on later questions, but do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), and never guess unverified details.`
+        : 'No context lookup tool is registered in this session; never invent apartment-specific facts, codes, or promises without grounded context.',
   ].join('\n\n');
 
   emitHealth('connecting', true, `Connecting Gemini Live (${model})`);
@@ -1340,34 +1923,42 @@ export async function connectVoice(
         ...(isExtendedThinkingModel
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {}),
-        ...(hasContextLookupTool
+        ...(hasExtendedToolCallback
           ? {
               tools: [
                 {
-                  functionDeclarations: [
-                    {
-                      name: CONTEXT_LOOKUP_TOOL_NAME,
-                      description:
-                        'Looks up approved read-only house guide facts and instructions for the current apartment unit.',
-                      behavior: Behavior.NON_BLOCKING,
-                      parametersJsonSchema: {
-                        type: 'object',
-                        properties: {
-                          query: {
-                            type: 'string',
-                            description:
-                              'Concise search query for the specific apartment fact or instruction needed.',
-                          },
-                        },
-                        required: ['query'],
-                        additionalProperties: false,
-                      },
-                    },
-                  ],
+                  functionDeclarations: buildExtendedToolDeclarations(),
                 },
               ],
             }
-          : {}),
+          : hasContextLookupTool
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: [
+                      {
+                        name: CONTEXT_LOOKUP_TOOL_NAME,
+                        description:
+                          'Looks up approved read-only house guide facts and instructions for the current apartment unit.',
+                        behavior: Behavior.NON_BLOCKING,
+                        parametersJsonSchema: {
+                          type: 'object',
+                          properties: {
+                            query: {
+                              type: 'string',
+                              description:
+                                'Concise search query for the specific apartment fact or instruction needed.',
+                            },
+                          },
+                          required: ['query'],
+                          additionalProperties: false,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }
+            : {}),
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         systemInstruction: {
@@ -1395,6 +1986,7 @@ export async function connectVoice(
           ready = false;
           toolGeneration += 1;
           pendingContextRequests.clear();
+          pendingToolRequests.clear();
           deferredGuidanceQueue.length = 0;
           const reason = sanitizeErrorMessage(
             event?.reason || `Connection closed (${event?.code ?? 'unknown'})`,
@@ -1484,6 +2076,7 @@ export async function connectVoice(
       if (isInteractionBusy() || suppressCurrentTurnAudio) {
         toolGeneration += 1;
         pendingContextRequests.clear();
+        pendingToolRequests.clear();
         deferredGuidanceQueue.length = 0;
       }
       modelTurnActive = false;
@@ -1558,6 +2151,10 @@ export async function connectVoice(
 
     provideContext(requestId: string, result: VoiceContextResult): void {
       provideContextInternal(requestId, result, true);
+    },
+
+    provideToolResult(requestId: string, result: VoiceToolResult): void {
+      provideToolResultInternal(requestId, result, true);
     },
 
     restoreContext(items: TranscriptItem[]): void {
@@ -1648,6 +2245,7 @@ export async function connectVoice(
       if (closed) return;
       toolGeneration += 1;
       pendingContextRequests.clear();
+      pendingToolRequests.clear();
       deferredGuidanceQueue.length = 0;
       outboundQueue.clear();
       flushTurnTranscript('interrupted', true);
@@ -1678,7 +2276,9 @@ export async function connectVoice(
         ready = false;
         toolGeneration += 1;
         pendingContextRequests.clear();
+        pendingToolRequests.clear();
         unsettledDispatchedIds.clear();
+        unsettledToolIds.clear();
         deferredGuidanceQueue.length = 0;
         clearTurnSuppression();
         outboundQueue.clear();

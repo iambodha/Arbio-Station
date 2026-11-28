@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SessionController } from './controller';
 import { LIMITS } from './limits';
 import { JsonFilePersistence, MemoryPersistence } from './persistence';
-import { SessionStore } from './store';
+import { SessionError, SessionStore } from './store';
+import { createFakeContext, createFakeProviders } from './testing/fakes';
 import { buildSnapshot } from './views';
 
 const UNIT = 'demo-unit-01';
@@ -271,5 +273,98 @@ describe('SessionStore', () => {
     const store = new SessionStore({ persistence: new MemoryPersistence(), unitId: UNIT });
     for (let i = 0; i < LIMITS.maxActiveSessions; i += 1) create(store);
     expect(() => create(store)).toThrow(/Too many active sessions/);
+  });
+
+  it('supports per-session unitId and reservationId, logs them in session_started, persists them, and exposes them in snapshots', () => {
+    const dir = tempDir();
+    const store = new SessionStore({ persistence: new JsonFilePersistence(dir, { debounceMs: 1 }), unitId: UNIT });
+
+    // Default unitId and omitted reservationId keep backwards compatibility.
+    const defaultSession = create(store);
+    expect(defaultSession.record.unitId).toBe(UNIT);
+    expect(defaultSession.record.reservationId).toBeUndefined();
+    const defaultStarted = defaultSession.record.events.find(e => e.type === 'session_started');
+    expect(defaultStarted?.detail).toMatchObject({ unitId: UNIT });
+    expect(defaultStarted?.detail?.reservationId).toBeUndefined();
+    const defaultSnap = buildSnapshot(defaultSession.record, 'guest', [], true);
+    expect(defaultSnap.unitId).toBe(UNIT);
+    expect('reservationId' in defaultSnap).toBe(false);
+
+    // Explicit per-session unitId and reservationId override default.
+    const custom = store.create({
+      language: 'en',
+      humanLanguage: 'de',
+      transport: 'local',
+      unitId: 'unt-a80ad179fd0b',
+      reservationId: 'rsv-3eeb36b503f1'
+    });
+    expect(custom.record.unitId).toBe('unt-a80ad179fd0b');
+    expect(custom.record.reservationId).toBe('rsv-3eeb36b503f1');
+    const customStarted = custom.record.events.find(e => e.type === 'session_started');
+    expect(customStarted?.detail).toMatchObject({
+      transport: 'local',
+      requestedTransport: 'local',
+      unitId: 'unt-a80ad179fd0b',
+      reservationId: 'rsv-3eeb36b503f1'
+    });
+    const customSnap = buildSnapshot(custom.record, 'operator', [], true);
+    expect(customSnap.unitId).toBe('unt-a80ad179fd0b');
+    expect(customSnap.reservationId).toBe('rsv-3eeb36b503f1');
+
+    // Persistence round-trip validates against sessionRecordSchema and retains unitId + reservationId.
+    store.flush();
+    const reloaded = new SessionStore({ persistence: new JsonFilePersistence(dir, { debounceMs: 1 }), unitId: UNIT });
+    const reloadedRecord = reloaded.get(custom.record.id);
+    expect(reloadedRecord?.unitId).toBe('unt-a80ad179fd0b');
+    expect(reloadedRecord?.reservationId).toBe('rsv-3eeb36b503f1');
+  });
+
+  it('rejects unsafe or invalid per-session unitId and reservationId values', () => {
+    const store = new SessionStore({ persistence: new MemoryPersistence(), unitId: UNIT });
+    for (const badUnit of ['', '../escape', 'unit/1', 'unit\\1', '.hidden', '-leading-dash', 'has space', 'u'.repeat(81)]) {
+      let caught: unknown;
+      try {
+        store.create({ language: 'en', humanLanguage: 'de', transport: 'local', unitId: badUnit });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(SessionError);
+      expect((caught as SessionError).code).toBe('invalid_unit');
+    }
+    for (const badRes of ['', 'r'.repeat(121)]) {
+      let caught: unknown;
+      try {
+        store.create({ language: 'en', humanLanguage: 'de', transport: 'local', reservationId: badRes });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(SessionError);
+      expect((caught as SessionError).code).toBe('invalid_reservation');
+    }
+    expect(store.all()).toHaveLength(0);
+  });
+
+  it('forwards per-session unitId and reservationId through SessionController.createSession', async () => {
+    const controller = new SessionController({
+      providers: createFakeProviders(),
+      context: createFakeContext(),
+      persistence: new MemoryPersistence(),
+      unitId: UNIT,
+      webOrigin: 'http://localhost:5173'
+    });
+    const fallback = await controller.createSession({ language: 'en', humanLanguage: 'de', transport: 'local' });
+    expect(fallback.session.unitId).toBe(UNIT);
+    expect(fallback.session.reservationId).toBeUndefined();
+
+    const scoped = await controller.createSession({
+      language: 'en',
+      humanLanguage: 'de',
+      transport: 'local',
+      unitId: 'unt-6afae923ccc8',
+      reservationId: 'rsv-03585cf0370c'
+    });
+    expect(scoped.session.unitId).toBe('unt-6afae923ccc8');
+    expect(scoped.session.reservationId).toBe('rsv-03585cf0370c');
+    expect(controller.snapshot(scoped.session.id, 'guest').reservationId).toBe('rsv-03585cf0370c');
   });
 });

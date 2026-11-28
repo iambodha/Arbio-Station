@@ -1,0 +1,193 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC LINDENHOF GARDEN FLAT 02 HOUSE GUIDE FIXTURE — Berlin-Prenzlauer Berg unit unt-f781c5368a2e; guest-disclosable operational guidance only",
+  "documents": [
+    {
+      "id": "fixture-house-guide-lindenhof-garden-02-v1",
+      "title": "House guide — Lindenhof Garden Flat 02 (Berlin-Prenzlauer Berg)",
+      "unitId": "unt-f781c5368a2e",
+      "version": "fixture-house-guide/2026-11-lindenhof-garden-02-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-lindenhof-garden-02-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-and-apartment-identity",
+          "page": 1,
+          "heading": {
+            "en": "Welcome to Lindenhof Garden Flat 02",
+            "de": "Willkommen im Lindenhof Garden Flat 02",
+            "fr": "Bienvenue au Lindenhof Garden Flat 02"
+          },
+          "text": {
+            "en": "Welcome to Lindenhof Garden Flat 02, Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Quiet 72 m² ground-floor flat in the back building (Hinterhaus), door straight ahead. Sleeps up to 4: Bedroom 1 (180x200 cm), Bedroom 2 (two 90x200 cm beds), living room, kitchen, bathroom with tub. No pets allowed.",
+            "de": "Willkommen im Lindenhof Garden Flat 02, Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Ruhige 72 m² Erdgeschosswohnung im Hinterhaus geradeaus. Bis zu 4 Gäste: Schlafzimmer 1 (180x200 cm), Schlafzimmer 2 (zwei 90x200 cm Betten), Wohnzimmer, Küche, Bad mit Wanne. Haustiere nicht erlaubt.",
+            "fr": "Bienvenue au Lindenhof Garden Flat 02, Lindenhofer Straße 38, 10437 Berlin (Prenzlauer Berg). Calme appartement de 72 m² au rez-de-chaussée du bâtiment arrière (Hinterhaus, tout droit). Jusqu'à 4 personnes : chambre 1 (180x200 cm), chambre 2 (deux lits 90x200 cm), salon, cuisine, baignoire. Animaux interdits."
+          },
+          "keywords": ["welcome", "lindenhof", "garden flat 02", "address", "adresse", "lindenhofer", "10437", "berlin", "prenzlauer berg", "hinterhaus", "back building", "ground floor", "erdgeschoss", "rez-de-chaussée", "family", "bathtub", "badewanne", "baignoire"]
+        },
+        {
+          "id": "check-in-gate-and-smart-lock",
+          "page": 2,
+          "heading": {
+            "en": "Check-in, courtyard gate and smart lock",
+            "de": "Check-in, Hoftor und Smart Lock",
+            "fr": "Arrivée, portail de la cour et serrure connectée"
+          },
+          "text": {
+            "en": "Self check-in from 15:00 with one personal PIN for all doors. 1) Courtyard gate next to the bakery: PIN on left keypad + key symbol. 2) Cross courtyard to back building (Hinterhaus): same PIN on right keypad. 3) Apartment 02 (ground floor, straight ahead): enter PIN on door keypad + check mark.",
+            "de": "Self-Check-in ab 15:00 Uhr mit einem persönlichen PIN für alle Türen. 1) Hoftor neben der Bäckerei: PIN links + Schlüsselsymbol. 2) Über den Hof zum Hinterhaus: gleicher PIN rechts. 3) Wohnung 02 (Erdgeschoss geradeaus): PIN am Tastenfeld neben der Tür + Häkchen.",
+            "fr": "Arrivée autonome dès 15h00 avec un code PIN personnel unique. 1) Portail près de la boulangerie : code à gauche + touche clé. 2) Traversez la cour vers le bâtiment arrière (Hinterhaus) : même code à droite. 3) Appartement 02 (rez-de-chaussée tout droit) : code près de la porte + coche."
+          },
+          "keywords": ["check-in", "checkin", "arrival", "15:00", "gate", "hoftor", "hinterhaus", "back building", "keypad", "pin", "code", "smart lock", "door", "entrée", "digicode", "serrure"]
+        },
+        {
+          "id": "backup-key-box-access",
+          "page": 2,
+          "heading": {
+            "en": "Backup key box if keypad fails",
+            "de": "Ersatz-Schlüsselbox bei Keypad-Störung",
+            "fr": "Boîte à clés de secours en cas de panne du clavier"
+          },
+          "text": {
+            "en": "Only if the apartment keypad does not unlock the door: a backup Burg-Wächter key box is inside the courtyard bike room on the left side (unlocked during the day). Contact Arbio support through Arbio Station for the current backup key box code.",
+            "de": "Nur falls das Tastenfeld der Wohnungstür nicht öffnet: Eine Burg-Wächter Ersatz-Schlüsselbox befindet sich im Fahrradraum im Innenhof links (tagsüber unverschlossen). Kontaktiere den Arbio-Support über Arbio Station für den aktuellen Code.",
+            "fr": "Uniquement si le clavier ne déverrouille pas la porte : une boîte à clés de secours Burg-Wächter se trouve dans le local vélos de la cour, côté gauche (ouvert en journée). Contactez l'assistance Arbio via Arbio Station pour obtenir le code."
+          },
+          "keywords": ["backup key", "keybox", "key box", "bike room", "locked out", "schlüsselbox", "ersatzschlüssel", "fahrradraum", "boîte à clés", "clé de secours"]
+        },
+        {
+          "id": "wifi-network-and-password",
+          "page": 3,
+          "heading": {
+            "en": "Wi-Fi network and router",
+            "de": "WLAN-Netzwerk und Router",
+            "fr": "Réseau Wi-Fi et routeur"
+          },
+          "text": {
+            "en": "Wi-Fi network (SSID): Lindenhof-02. Password: Gartenhof-5520. The router is in the living room behind the TV. If Wi-Fi drops, unplug power for 30 seconds and plug it back in; do not press factory reset.",
+            "de": "WLAN-Netzwerk (SSID): Lindenhof-02. Passwort: Gartenhof-5520. Der Router steht im Wohnzimmer hinter dem Fernseher. Bei Problemen Stromkabel 30 Sekunden trennen und wieder einstecken; keinen Werkreset drücken.",
+            "fr": "Réseau Wi-Fi (SSID) : Lindenhof-02. Mot de passe : Gartenhof-5520. Le routeur se trouve dans le salon derrière la télévision. En cas de coupure, débranchez 30 secondes puis rebranchez ; n'appuyez pas sur la réinitialisation d'usine."
+          },
+          "keywords": ["wifi", "wi-fi", "wlan", "internet", "password", "passwort", "mot de passe", "ssid", "router", "routeur", "lindenhof-02", "gartenhof-5520"]
+        },
+        {
+          "id": "heating-boiler-vaillant-reset",
+          "page": 4,
+          "heading": {
+            "en": "Vaillant gas boiler, hot water and F.28 reset",
+            "de": "Vaillant Gastherme, Warmwasser und F.28 Reset",
+            "fr": "Chaudière gaz Vaillant, eau chaude et réinitialisation F.28"
+          },
+          "text": {
+            "en": "Garden Flat 02 has a Vaillant ecoTEC plus gas boiler behind the bathroom door. For F.28 or F.29, hold the round reset button (flame symbol) once for 3 seconds and wait 2 minutes. Reset at most once. Never touch gas valves, refill pressure (F.22/F.75), or pay for repairs—contact support if the error returns.",
+            "de": "Garden Flat 02 hat eine Vaillant ecoTEC plus Gastherme im Bad hinter der Tür. Bei F.28 oder F.29 die runde Reset-Taste (Flammensymbol) einmal 3 Sekunden drücken und 2 Minuten warten. Maximal einmal drücken. Niemals Gasventile anfassen, nachfüllen (F.22/F.75) oder Reparaturen zahlen – bei erneutem Fehler Support melden.",
+            "fr": "Garden Flat 02 a sa chaudière gaz Vaillant ecoTEC plus derrière la porte de salle de bain. Pour F.28 ou F.29, maintenez le bouton reset (flamme) une fois 3 secondes puis attendez 2 minutes. Une seule tentative maximum ; ne touchez jamais aux vannes de gaz ni au remplissage (F.22/F.75) et ne payez aucune réparation."
+          },
+          "keywords": ["heating", "hot water", "boiler", "gas boiler", "vaillant", "ecotec", "gastherme", "f.28", "f28", "f.29", "f.22", "f.75", "reset", "cold", "heizung", "warmwasser", "kalt", "chauffage", "chaudière", "eau chaude", "froid"]
+        },
+        {
+          "id": "bathroom-ventilation-and-dehumidifier",
+          "page": 5,
+          "heading": {
+            "en": "Bathroom ventilation, dehumidifier and damp reporting",
+            "de": "Badlüftung, Luftentfeuchter und Feuchtigkeitsmeldung",
+            "fr": "Aération de la salle de bain, déshumidificateur et humidité"
+          },
+          "text": {
+            "en": "Please open the bathroom window for 10 minutes after showering or bathing. Keep the Comedes DT 250 dehumidifier running in the bathroom and empty the tank when the orange light turns on. If you see any damp spots or mould, report it to Arbio support right away rather than treating it yourself.",
+            "de": "Öffne das Badfenster nach dem Duschen oder Baden bitte für 10 Minuten. Lass den Comedes DT 250 Luftentfeuchter im Bad eingeschaltet und leere den Tank, sobald die orange Lampe leuchtet. Falls du Feuchtigkeit oder Schimmel bemerkst, melde dies bitte sofort dem Arbio-Support.",
+            "fr": "Ouvrez la fenêtre de la salle de bain 10 minutes après la douche ou le bain. Laissez le déshumidificateur Comedes DT 250 allumé et videz le réservoir quand le voyant orange s'allume. Si vous remarquez de l'humidité ou des moisissures, signalez-le immédiatement à l'assistance Arbio."
+          },
+          "keywords": ["ventilation", "bathroom", "shower", "bathtub", "dehumidifier", "comedes", "dt 250", "orange light", "damp", "mould", "mold", "lüften", "luftentfeuchter", "schimmel", "feuchtigkeit", "aération", "déshumidificateur", "moisissure", "humidité"]
+        },
+        {
+          "id": "pets-and-quiet-hours-house-rules",
+          "page": 5,
+          "heading": {
+            "en": "No-pets rule and quiet hours",
+            "de": "Haustierverbot und Ruhezeiten",
+            "fr": "Interdiction des animaux et heures calmes"
+          },
+          "text": {
+            "en": "Pets are strictly not allowed in Garden Flat 02 or anywhere in Lindenhof (building lease rule). Quiet hours are 22:00 to 06:00 daily and all day on Sundays out of respect for long-term family neighbours in the courtyard. No smoking inside.",
+            "de": "Haustiere sind in Garden Flat 02 und im gesamten Lindenhof strikt nicht erlaubt (Gebäuderegel). Ruhezeiten gelten täglich von 22:00 bis 06:00 Uhr sowie ganztägig am Sonntag mit Rücksicht auf die Nachbarn. Rauchen ist drinnen verboten.",
+            "fr": "Les animaux sont strictement interdits dans Garden Flat 02 et dans tout l'immeuble Lindenhof (règlement de l'immeuble). Heures calmes : 22h00 à 06h00 tous les jours et tout le dimanche. Interdiction de fumer."
+          },
+          "keywords": ["pets", "no pets", "dog", "haustiere", "hund", "nicht erlaubt", "animaux", "chien", "interdit", "quiet hours", "22:00", "06:00", "ruhezeiten", "heures calmes", "house rules"]
+        },
+        {
+          "id": "trash-recycling-and-checkout",
+          "page": 6,
+          "heading": {
+            "en": "Trash, recycling and checkout",
+            "de": "Mülltrennung und Check-out",
+            "fr": "Tri des déchets et départ"
+          },
+          "text": {
+            "en": "Check-out is until 11:00 (late check-out requires confirmation). No keys to return—door codes expire at check-out. Courtyard trash bins (right, behind bike stands): Yellow packaging, Blue paper, Brown food waste, Black residual waste. Glass containers are at the corner of Kollwitzstraße.",
+            "de": "Check-out bis 11:00 Uhr (später Check-out nur nach Bestätigung). Keine Schlüsselrückgabe nötig, Türcodes laufen automatisch ab. Mülltonnen im Hof rechts hinter den Fahrradständern: Gelb Verpackung, Blau Papier, Braun Biomüll, Schwarz Restmüll. Glascontainer Ecke Kollwitzstraße.",
+            "fr": "Départ jusqu'à 11h00 (départ tardif sur confirmation). Aucune clé à rendre, les codes expirent au départ. Poubelles dans la cour à droite derrière les vélos : jaune emballages, bleu papier, marron biodéchets, noir ordures ménagères. Verre au coin de la Kollwitzstraße."
+          },
+          "keywords": ["checkout", "check-out", "11:00", "departure", "trash", "recycling", "bins", "müll", "mülltrennung", "kollwitzstraße", "départ", "poubelle", "tri"]
+        },
+        {
+          "id": "appliances-water-shutoff-and-safety",
+          "page": 7,
+          "heading": {
+            "en": "Washing machine, family gear, water shutoff and safety",
+            "de": "Waschmaschine, Kinderausstattung, Wasserventil und Sicherheit",
+            "fr": "Lave-linge, équipement bébé, arrêt d'eau et sécurité"
+          },
+          "text": {
+            "en": "Bathroom has an AEG washing machine and bathtub. High chair in the kitchen (on request). Main water valve is under the kitchen sink (close only in an active leak and call support). Fuse box (including Therme fuse): hallway. First-aid kit: kitchen drawer under sink. Smoke detectors: hallway and bedrooms. Emergency: 112.",
+            "de": "Bad: AEG Waschmaschine und Badewanne. Hochstuhl in der Küche (auf Anfrage). Hauptwasserventil unter der Küchenspüle (nur bei akutem Leck schließen, Support anrufen). Sicherungskasten inkl. Therme im Flur. Erste-Hilfe-Set unter der Spüle. Rauchmelder in Flur und Schlafzimmern. Notruf 112.",
+            "fr": "Salle de bain : lave-linge AEG et baignoire. Chaise haute en cuisine (sur demande). Robinet d'arrêt d'eau sous l'évier (fermer uniquement en cas de fuite). Tableau électrique (disjoncteur Therme) dans le couloir. Trousse de secours sous l'évier. Détecteurs : couloir et chambres. Urgences : 112."
+          },
+          "keywords": ["washing machine", "aeg", "bathtub", "high chair", "hochstuhl", "chaise haute", "water valve", "stopcock", "leak", "wasserventil", "robinet d'arrêt", "fuse box", "therme", "first aid", "smoke detector", "112"]
+        },
+        {
+          "id": "berlin-sunday-shopping-and-local-tips",
+          "page": 8,
+          "heading": {
+            "en": "Berlin Sunday shopping, bakery and pharmacies",
+            "de": "Sonntagseinkauf in Berlin, Bäckerei und Apotheken",
+            "fr": "Commerces ouverts le dimanche, boulangerie et pharmacies"
+          },
+          "text": {
+            "en": "Most Berlin shops close on Sundays and public holidays. Open options: Spätis (corner shops), supermarkets at Hauptbahnhof, Ostbahnhof and Friedrichstraße stations, Bäckerei Kornfeld next door (opens 06:30, Sundays until 13:00), and daily Notdienstapotheke emergency pharmacies. Mauerpark Sunday flea market is nearby.",
+            "de": "Sonntags und feiertags sind Geschäfte in Berlin meist geschlossen. Offen haben Spätis, Supermärkte an Hauptbahnhof, Ostbahnhof und Friedrichstraße, Bäckerei Kornfeld nebenan (ab 06:30, sonntags bis 13:00) sowie Notdienstapotheken. Der Mauerpark-Flohmarkt am Sonntag ist nahe.",
+            "fr": "La plupart des commerces ferment le dimanche à Berlin. Ouverts : les Spätis, les supermarchés de Hauptbahnhof, Ostbahnhof et Friedrichstraße, Bäckerei Kornfeld à côté (dès 06h30, dimanche jusqu'à 13h00) et la pharmacie de garde (Notdienstapotheke). Marché aux puces à Mauerpark."
+          },
+          "keywords": ["sunday", "sundays", "späti", "spati", "supermarket", "hauptbahnhof", "ostbahnhof", "friedrichstraße", "bakery", "kornfeld", "pharmacy", "notdienstapotheke", "mauerpark", "sonntag", "dimanche"]
+        },
+        {
+          "id": "transport-parking-and-luggage",
+          "page": 8,
+          "heading": {
+            "en": "Local transport, parking and luggage storage",
+            "de": "Nahverkehr, Parken und Gepäckaufbewahrung",
+            "fr": "Transports, stationnement et consigne à bagages"
+          },
+          "text": {
+            "en": "Tram M10 stops 2 minutes away (direct to Hauptbahnhof and Warschauer Straße). BER Airport is 35–45 minutes by FEX or S9 train (taxi ~55–70 EUR). No on-site parking; paid street parking (Parkzone 50) Mon–Sat 09:00–20:00. No luggage storage in the building—use Hauptbahnhof lockers or Bags & More on Kastanienallee.",
+            "de": "Tram M10 hält 2 Minuten entfernt (Hauptbahnhof und Warschauer Straße). Flughafen BER ca. 35–45 Min. mit FEX/S9 (Taxi ca. 55–70 EUR). Kein Parkplatz am Haus; Parkzone 50 Mo–Sa 09–20 Uhr. Keine Gepäckaufbewahrung im Haus – Schließfächer Hauptbahnhof oder Bags & More, Kastanienallee.",
+            "fr": "Tram M10 à 2 min (Hauptbahnhof et Warschauer Straße). Aéroport BER en 35–45 min par FEX/S9 (taxi ~55–70 EUR). Pas de parking privé (Parkzone 50 lun–sam 9h–20h). Pas de consigne dans l'immeuble : casiers à Hauptbahnhof ou Bags & More sur Kastanienallee."
+          },
+          "keywords": ["tram", "m10", "transport", "airport", "ber", "parking", "parkzone", "luggage", "bags & more", "kastanienallee", "nahverkehr", "parken", "gepäck", "stationnement", "bagages"]
+        }
+      ]
+    }
+  ]
+}

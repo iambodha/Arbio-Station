@@ -1,9 +1,20 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
-import { clientCommandSchema, type ClientCommand, type Guidance, type Role, type ScreenCard, type ServerEvent } from '@arbio-station/contracts';
+import {
+  clientCommandSchema,
+  type CaseDraftSnapshot,
+  type ClientCommand,
+  type ExecutionTraceStep,
+  type GuestTicketStatusView,
+  type Guidance,
+  type Role,
+  type ScreenCard,
+  type ServerEvent
+} from '@arbio-station/contracts';
 import { can, isSafeId, LIMITS, SessionError, type OutboundAudio, type RuntimeSink, type SessionController } from '@arbio-station/core';
 import { clientKey, hostAllowed, originAllowed, RateLimiter, type OriginPolicy } from './guards';
+import { sanitizeDraftForGuest } from './v2t';
 
 export interface SocketHubOptions {
   controller: SessionController;
@@ -11,6 +22,7 @@ export interface SocketHubOptions {
   authTimeoutMs?: number;
   heartbeatMs?: number;
   maxPayloadBytes?: number;
+  onRuntimeTrace?: (sessionId: string, step: ExecutionTraceStep) => void;
   warn?: (message: string) => void;
 }
 
@@ -77,7 +89,22 @@ export class SocketHub implements RuntimeSink {
     this.authTimeoutMs = options.authTimeoutMs ?? 5_000;
     this.warn = options.warn ?? (() => undefined);
     this.wss = new WebSocketServer({ noServer: true, maxPayload: options.maxPayloadBytes ?? 160 * 1024, perMessageDeflate: false });
-    this.unsubscribe = options.controller.subscribe(this);
+    this.unsubscribe = options.controller.subscribe(
+      options.onRuntimeTrace
+        ? {
+            snapshotChanged: id => this.snapshotChanged(id),
+            guidance: (id, guidance) => this.guidance(id, guidance),
+            audio: (id, audio) => this.audio(id, audio),
+            stopped: (id, epoch, recipients) => this.stopped(id, epoch, recipients),
+            caseDraft: (id, draft) => this.caseDraft(id, draft),
+            ticketStatus: (id, tickets) => this.ticketStatus(id, tickets),
+            trace: (id, step) => {
+              try { options.onRuntimeTrace?.(id, step); } catch { /* trace observers must never disrupt runtime */ }
+              this.trace(id, step);
+            }
+          }
+        : this
+    );
     this.heartbeat = setInterval(() => this.ping(), options.heartbeatMs ?? 30_000);
     this.heartbeat.unref();
   }
@@ -512,6 +539,42 @@ export class SocketHub implements RuntimeSink {
       const role = client.role!;
       if (recipients && role !== 'operator' && !recipients.includes(role)) continue;
       this.send(client, { type: 'stopped', modeEpoch });
+    }
+  }
+
+  /** Live case draft updates: strictly sanitized for guests, full staff details for human/operator. */
+  caseDraft(sessionId: string, draft: CaseDraftSnapshot): void {
+    let guestPayload: string | undefined;
+    let staffPayload: string | undefined;
+    for (const client of this.clientsFor(sessionId)) {
+      if (client.role === 'guest') {
+        guestPayload ??= JSON.stringify({ type: 'case_draft', draft: sanitizeDraftForGuest(draft) } satisfies ServerEvent);
+        this.sendRaw(client, guestPayload);
+      } else {
+        staffPayload ??= JSON.stringify({ type: 'case_draft', draft } satisfies ServerEvent);
+        this.sendRaw(client, staffPayload);
+      }
+    }
+  }
+
+  /** Strictly guest-visible ticket status updates broadcast to all ready participants of a session. */
+  ticketStatus(sessionId: string, tickets: GuestTicketStatusView[]): void {
+    const payload = JSON.stringify({ type: 'ticket_status', tickets } satisfies ServerEvent);
+    for (const client of this.clientsFor(sessionId)) {
+      this.sendRaw(client, payload);
+    }
+  }
+
+  /**
+   * Real-time AI execution trace steps.
+   * CRITICAL SECURITY INVARIANT: ONLY forward to `operator` or `human` sockets — NEVER to `guest` sockets.
+   */
+  trace(sessionId: string, step: ExecutionTraceStep): void {
+    let payload: string | undefined;
+    for (const client of this.clientsFor(sessionId)) {
+      if (client.role !== 'operator' && client.role !== 'human') continue;
+      payload ??= JSON.stringify({ type: 'trace', step } satisfies ServerEvent);
+      this.sendRaw(client, payload);
     }
   }
 

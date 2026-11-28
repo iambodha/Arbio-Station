@@ -5,7 +5,16 @@
     "strict": true, "noUncheckedIndexedAccess": true, "esModuleInterop": true,
     "resolveJsonModule": true, "skipLibCheck": true, "noEmit": true, "allowImportingTsExtensions": true,
     "types": ["node", "vite/client"],
-    "paths": {"@arbio-station/contracts": ["./packages/contracts/src/index.ts"], "@arbio-station/core": ["./packages/core/src/index.ts"], "@arbio-station/providers": ["./packages/providers/src/index.ts"], "@arbio-station/context": ["./packages/context/src/index.ts"], "@arbio-station/prompts": ["./packages/prompts/src/index.ts"]}
+    "paths": {
+      "@arbio-station/contracts": ["./packages/contracts/src/index.ts"],
+      "@arbio-station/core": ["./packages/core/src/index.ts"],
+      "@arbio-station/providers": ["./packages/providers/src/index.ts"],
+      "@arbio-station/context": ["./packages/context/src/index.ts"],
+      "@arbio-station/prompts": ["./packages/prompts/src/index.ts"],
+      "@arbio-station/arbio-ops": ["./packages/arbio-ops/src/index.ts"],
+      "@arbio-station/triage": ["./packages/triage/src/index.ts"],
+      "@arbio-station/tickets": ["./packages/tickets/src/index.ts"]
+    }
   },
   "include": ["apps", "packages", "scripts", "tests", "vitest.config.ts", "playwright.config.ts", "playwright.vite.config.ts"]
 }

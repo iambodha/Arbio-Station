@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type {
-  AudioInput, ConversationMode, Guidance, Language, ProviderCallbacks, ProviderHealth, SourceReference,
-  SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection, VoiceContextResult
+  AudioInput, CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, ProviderCallbacks, ProviderHealth, SourceReference,
+  SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection, VoiceContextResult, VoiceToolRequest, VoiceToolResult
 } from '@arbio-station/contracts';
 import { languageSchema } from '@arbio-station/contracts';
 import { gateGuidance, GUIDANCE_NEWER_SPEECH, type GateDecision, type GuidanceRequest } from './guidance';
@@ -22,6 +22,12 @@ export interface RuntimeSink {
   audio(sessionId: string, audio: OutboundAudio): void;
   /** `recipients` omitted means every participant (mode change / operator stop). */
   stopped(sessionId: string, modeEpoch: number, recipients?: SourceRole[]): void;
+  /** Live editable guest case draft snapshot (must be guest-sanitized for guest sockets). */
+  caseDraft?(sessionId: string, draft: CaseDraftSnapshot): void;
+  /** Strictly guest-visible ticket status updates. */
+  ticketStatus?(sessionId: string, tickets: GuestTicketStatusView[]): void;
+  /** Real-time AI execution trace steps (staff/operator ONLY; never sent to guest sockets). */
+  trace?(sessionId: string, step: ExecutionTraceStep): void;
 }
 
 export interface RuntimeDeps {
@@ -146,12 +152,56 @@ const repositorySourceSchema = z.object({
 const contextResult = (status: VoiceContextResult['status'], message: string, sources: SourceReference[] = []): VoiceContextResult =>
   ({ status, retryable: false, message, sources });
 
+const voiceToolNameSchema = z.string().min(1).max(80).regex(PRINTABLE_ID);
+const voiceToolRequestSchema = z.object({
+  id: contextCallIdSchema,
+  name: voiceToolNameSchema,
+  args: z.record(z.string().max(120), z.unknown()).default({})
+});
+const voiceToolResultSchema = z.object({
+  status: z.enum(['ok', 'not_found', 'error']),
+  retryable: z.literal(false),
+  message: z.string().max(2_000),
+  data: z.record(z.string().max(120), z.unknown()).optional(),
+  sources: z.array(z.unknown()).max(CONTEXT_LOOKUP.maxRepositoryResults).optional()
+});
+
+const VOICE_TOOL_MAX_ACTIVE = 4;
+
+const toolResult = (
+  status: VoiceToolResult['status'],
+  message: string,
+  extra?: { data?: Record<string, unknown>; sources?: SourceReference[] }
+): VoiceToolResult => ({
+  status,
+  retryable: false,
+  message,
+  ...(extra?.data ? { data: extra.data } : {}),
+  ...(extra?.sources ? { sources: extra.sources } : {})
+});
+
+const toolTraceId = (requestId: string): string => `trc_tool_${requestId}`.slice(0, 120);
+
 interface ContextLookup {
   key: string;
   id: string;
+  query: string;
+  startedAtMs: number;
+  startedAt: string;
   slot: Slot<VoiceConnection>;
   epoch: number;
   /** Resolves the lookup race early (cancel/close/mode change); idempotent. */
+  abort: () => void;
+}
+interface PendingVoiceToolCall {
+  key: string;
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  startedAtMs: number;
+  startedAt: string;
+  slot: Slot<VoiceConnection>;
+  epoch: number;
   abort: () => void;
 }
 interface LookupBudget { windowStart: number; inWindow: number; total: number; logged: number; seen: Set<string> }
@@ -248,6 +298,7 @@ export class SessionRuntime {
   private readonly textWindows = new Map<SourceRole, { start: number; count: number; chars: number }>();
   private readonly lastMissingGapAt = new Map<SourceRole, number>();
   private generation = 0;
+  private traceSeq = 0;
   private chain: Promise<void> = Promise.resolve();
   private ended = false;
   private endPromise: Promise<void> | null = null;
@@ -256,6 +307,8 @@ export class SessionRuntime {
   private supervisorIdle: Promise<void> = Promise.resolve();
   /** Pending model-requested context lookups keyed by `${slot generation}:${request id}`. */
   private readonly lookups = new Map<string, ContextLookup>();
+  /** Pending extended voice tool calls keyed by `${slot generation}:${request id}`. */
+  private readonly toolCalls = new Map<string, PendingVoiceToolCall>();
   private readonly lookupBudgets = new Map<number, LookupBudget>();
   private readonly lookupTasks = new Set<Promise<void>>();
   /**
@@ -328,6 +381,51 @@ export class SessionRuntime {
   private log(type: string, actor: EventActor, detail?: Parameters<SessionStore['logEvent']>[3]): void {
     if (!this.record()) return;
     try { this.store.logEvent(this.sessionId, type, actor, detail); } catch { this.warn('Session event could not be recorded.'); }
+  }
+
+  /** Safe trace emission: trace failures can never disrupt audio, tool calls, or session runtime. */
+  private emitTrace(step: ExecutionTraceStep): void {
+    try {
+      this.sink.trace?.(this.sessionId, step);
+    } catch {
+      this.warn('Execution trace sink failed.');
+    }
+  }
+
+  private emitSpeechTrace(item: TranscriptItem): void {
+    if (item.kind === 'notice') return;
+    const nodeName =
+      item.kind === 'assistant'
+        ? 'Assistant Voice Reply'
+        : item.kind === 'translation'
+          ? 'Translation'
+          : item.role === 'human'
+            ? 'Human Speech / STT'
+            : 'Guest Speech / STT';
+    const preview = oneLine(item.text, 160) || '(empty transcript)';
+    this.emitTrace({
+      id: `trc_speech_${item.id}`.slice(0, 120),
+      sessionId: this.sessionId,
+      stage: 'speech',
+      nodeName,
+      status: item.delivery === 'interrupted' ? 'warning' : 'ok',
+      startedAt: item.timestamp,
+      completedAt: item.timestamp,
+      durationMs: 0,
+      summary: preview,
+      provider: safe(item.provider, 120),
+      input: {
+        role: item.role,
+        kind: item.kind,
+        language: item.language,
+        modeEpoch: item.modeEpoch
+      },
+      output: {
+        text: item.text,
+        delivery: item.delivery,
+        sourceIds: item.sourceIds
+      }
+    });
   }
 
   private closeResourceGap(key: string): void {
@@ -406,7 +504,15 @@ export class SessionRuntime {
         },
         onContextCancelled: (requestIds: unknown) => {
           try { this.onContextCancelled(slot as Slot<VoiceConnection>, requestIds); } catch { this.warn('Dropped malformed context cancellation.'); }
-        }
+        },
+        ...(typeof this.context.executeVoiceTool === 'function' ? {
+          onToolRequest: (request: unknown) => {
+            try { this.onToolRequest(slot as Slot<VoiceConnection>, request); } catch { this.warn('Dropped malformed voice tool request.'); }
+          },
+          onToolCancelled: (requestIds: unknown) => {
+            try { this.onToolCancelled(slot as Slot<VoiceConnection>, requestIds); } catch { this.warn('Dropped malformed voice tool cancellation.'); }
+          }
+        } : {})
       } : {})
     };
   }
@@ -915,6 +1021,7 @@ export class SessionRuntime {
       provider: 'typed', modeEpoch: record.modeEpoch, final: true
     });
     if (!item) return 'storage_limited';
+    this.emitSpeechTrace(item);
     let reply = false;
     if (record.mode === 'ai') {
       const voice = this.voice;
@@ -987,6 +1094,7 @@ export class SessionRuntime {
     const key = `${slot.gen}:${entry.kind}:${entry.role}`;
     const openId = this.partials.get(key);
     let committedId: string | undefined;
+    let finalTranscriptItem: TranscriptItem | undefined;
     if (openId) {
       const patch: { text: string; final: boolean; endMs?: number; delivery?: TranscriptItem['delivery'] } = { text: entry.text, final: entry.final };
       if (entry.endMs !== undefined) patch.endMs = entry.endMs;
@@ -1003,10 +1111,12 @@ export class SessionRuntime {
       const updated = this.store.updatePartial(this.sessionId, openId, patch);
       if (entry.final || !updated) this.partials.delete(key);
       committedId = updated?.id;
+      if (updated && entry.final) finalTranscriptItem = updated;
     } else {
       const created = this.store.appendTranscript(this.sessionId, entry);
       if (created && !entry.final) this.partials.set(key, created.id);
       committedId = created?.id;
+      if (created && entry.final) finalTranscriptItem = created;
       // A provider's own "interrupted" flush belongs to the stopped turn and never ends a halt.
       if (created && output && !providerInterrupted && slot.haltStartedAt !== undefined) {
         // A new output item ends a participant-stop halt only once the minimum window has passed;
@@ -1016,6 +1126,7 @@ export class SessionRuntime {
         else this.suppressedItems.add(created.id);
       }
     }
+    if (finalTranscriptItem) this.emitSpeechTrace(finalTranscriptItem);
     if (committedId && providerInterrupted) {
       // The interrupted turn is over: later audio must not be labelled (and dropped) as part of it.
       this.suppressedItems.add(committedId);
@@ -1145,26 +1256,38 @@ export class SessionRuntime {
       return;
     }
     budget.total += 1;
+    const rawQueryPreview = typeof request.data.query === 'string' ? oneLine(request.data.query, 300) : '';
     if (budget.total > CONTEXT_LOOKUP.maxPerConnection) {
       // Hard per-connection bound: no repository work, but a correlatable call still gets a
       // terminal non-retryable answer so the model never waits on it.
-      this.rejectLookup(slot, id, CONTEXT_MESSAGES.busy, 'connection_budget');
+      this.rejectLookup(slot, id, CONTEXT_MESSAGES.busy, 'connection_budget', now, rawQueryPreview);
       return;
     }
     const query = contextQuerySchema.safeParse(request.data.query);
-    if (!query.success) { this.rejectLookup(slot, id, CONTEXT_MESSAGES.invalid, 'invalid_query'); return; }
+    if (!query.success) { this.rejectLookup(slot, id, CONTEXT_MESSAGES.invalid, 'invalid_query', now, rawQueryPreview); return; }
     if (now - budget.windowStart >= CONTEXT_LOOKUP.windowMs) { budget.windowStart = now; budget.inWindow = 0; }
     let active = 0;
     for (const lookup of this.lookups.values()) if (lookup.slot === slot) active += 1;
-    if (active >= CONTEXT_LOOKUP.maxActive) { this.rejectLookup(slot, id, CONTEXT_MESSAGES.busy, 'concurrency_limited'); return; }
-    if (budget.inWindow >= CONTEXT_LOOKUP.maxPerWindow) { this.rejectLookup(slot, id, CONTEXT_MESSAGES.busy, 'rate_limited'); return; }
+    if (active >= CONTEXT_LOOKUP.maxActive) { this.rejectLookup(slot, id, CONTEXT_MESSAGES.busy, 'concurrency_limited', now, query.data); return; }
+    if (budget.inWindow >= CONTEXT_LOOKUP.maxPerWindow) { this.rejectLookup(slot, id, CONTEXT_MESSAGES.busy, 'rate_limited', now, query.data); return; }
     budget.inWindow += 1;
 
     let abort: () => void = () => undefined;
     const aborted = new Promise<'aborted'>(resolve => { abort = () => resolve('aborted'); });
-    const lookup: ContextLookup = { key, id, slot, epoch: slot.epoch, abort: () => abort() };
+    const startedAt = new Date(now).toISOString();
+    const lookup: ContextLookup = { key, id, query: query.data, startedAtMs: now, startedAt, slot, epoch: slot.epoch, abort: () => abort() };
     this.lookups.set(key, lookup);
     this.stats.contextLookupsStarted += 1;
+    this.emitTrace({
+      id: toolTraceId(id),
+      sessionId: this.sessionId,
+      stage: 'voice-tool',
+      nodeName: 'get_house_context',
+      status: 'running',
+      startedAt,
+      summary: 'Running get_house_context…',
+      input: { query: query.data }
+    });
     const task: Promise<void> = this.runLookup(lookup, query.data, aborted)
       .catch(() => {
         this.warn('Context lookup task failed.');
@@ -1176,9 +1299,9 @@ export class SessionRuntime {
   }
 
   /** Immediate terminal error for a correlatable request that will not run. */
-  private rejectLookup(slot: Slot<VoiceConnection>, id: string, message: string, reason: string): void {
+  private rejectLookup(slot: Slot<VoiceConnection>, id: string, message: string, reason: string, startedAtMs: number, query: string): void {
     this.stats.contextLookupsRejected += 1;
-    this.answerLookup(slot, id, contextResult('error', message), reason);
+    this.answerLookup(slot, id, contextResult('error', message), reason, startedAtMs, query);
   }
 
   private onContextCancelled(slot: Slot<VoiceConnection>, raw: unknown): void {
@@ -1263,21 +1386,73 @@ export class SessionRuntime {
     if (!this.lookupCurrent(lookup.slot, lookup.epoch)) {
       this.stats.contextLookupsDropped += 1;
       this.logLookup(lookup.slot.gen, 'context_lookup_dropped', { reason: 'stale' });
+      const completedMs = this.now();
+      this.emitTrace({
+        id: toolTraceId(lookup.id),
+        sessionId: this.sessionId,
+        stage: 'voice-tool',
+        nodeName: 'get_house_context',
+        status: 'warning',
+        startedAt: lookup.startedAt,
+        completedAt: new Date(completedMs).toISOString(),
+        durationMs: Math.max(0, completedMs - lookup.startedAtMs),
+        summary: 'get_house_context dropped (stale)',
+        input: { query: lookup.query },
+        output: { status: 'error', message: 'Dropped (stale connection or mode epoch)', sourceCount: 0, sourceIds: [], outcome: 'stale' }
+      });
       return;
     }
-    this.answerLookup(lookup.slot, lookup.id, result, outcome);
+    this.answerLookup(lookup.slot, lookup.id, result, outcome, lookup.startedAtMs, lookup.query);
   }
 
-  private answerLookup(slot: Slot<VoiceConnection>, id: string, result: VoiceContextResult, outcome: string): void {
+  private answerLookup(
+    slot: Slot<VoiceConnection>,
+    id: string,
+    result: VoiceContextResult,
+    outcome: string,
+    startedAtMs: number,
+    query: string
+  ): void {
     const conn = slot.conn;
-    if (!conn || !this.lookupCurrent(slot, slot.epoch)) { this.stats.contextLookupsDropped += 1; return; }
+    const emitLookupDone = (status: ExecutionTraceStep['status'], summary: string, extraOutput?: Record<string, unknown>): void => {
+      const completedMs = this.now();
+      this.emitTrace({
+        id: toolTraceId(id),
+        sessionId: this.sessionId,
+        stage: 'voice-tool',
+        nodeName: 'get_house_context',
+        status,
+        startedAt: new Date(startedAtMs).toISOString(),
+        completedAt: new Date(completedMs).toISOString(),
+        durationMs: Math.max(0, completedMs - startedAtMs),
+        summary: oneLine(summary, 200),
+        input: { query },
+        output: {
+          status: result.status,
+          message: result.message,
+          sourceCount: result.sources.length,
+          sourceIds: result.sources.map(source => source.id),
+          ...(extraOutput ?? {})
+        }
+      });
+    };
+    if (!conn || !this.lookupCurrent(slot, slot.epoch)) {
+      this.stats.contextLookupsDropped += 1;
+      emitLookupDone('warning', 'get_house_context dropped (stale)', { outcome: 'stale' });
+      return;
+    }
     if (typeof conn.provideContext !== 'function') {
       this.stats.contextLookupsDropped += 1;
       this.logLookup(slot.gen, 'context_lookup_dropped', { reason: 'unsupported' });
+      emitLookupDone('warning', 'get_house_context dropped (unsupported)', { outcome: 'unsupported' });
       return;
     }
     try { conn.provideContext(id, result); }
-    catch { this.onProviderError(slot, { code: 'context_response_failed', message: 'Voice rejected a context result.' }); return; }
+    catch {
+      this.onProviderError(slot, { code: 'context_response_failed', message: 'Voice rejected a context result.' });
+      emitLookupDone('error', 'get_house_context failed (provider rejected response)', { outcome: 'context_response_failed' });
+      return;
+    }
     this.stats.contextLookupsAnswered += 1;
     if (result.status === 'ok') {
       let provided = this.providedSources.get(slot.gen);
@@ -1294,22 +1469,354 @@ export class SessionRuntime {
       status: result.status, outcome, sources: result.sources.length,
       sourceIds: result.sources.map(source => source.id).join(',').slice(0, 500)
     });
+    const traceStatus: ExecutionTraceStep['status'] =
+      result.status === 'ok' ? 'ok' : result.status === 'not_found' ? 'warning' : 'error';
+    const traceSummary =
+      result.status === 'ok'
+        ? `get_house_context → ${result.sources.length} approved source(s)`
+        : `get_house_context → ${result.status} (${outcome})`;
+    emitLookupDone(traceStatus, traceSummary, { outcome });
   }
 
   /** Removes matching pending lookups without any response; their tasks resolve immediately. */
-  private dropLookups(match: (lookup: ContextLookup) => boolean, reason: string, closedGen?: number): void {
+  private dropLookups(match: (lookup: { slot: Slot<VoiceConnection>; id: string }) => boolean, reason: string, closedGen?: number): void {
     let dropped = 0;
+    const completedMs = this.now();
+    const completedAt = new Date(completedMs).toISOString();
     for (const [key, lookup] of [...this.lookups]) {
       if (!match(lookup)) continue;
       this.lookups.delete(key);
       lookup.abort();
       dropped += 1;
+      this.emitTrace({
+        id: toolTraceId(lookup.id),
+        sessionId: this.sessionId,
+        stage: 'voice-tool',
+        nodeName: 'get_house_context',
+        status: 'warning',
+        startedAt: lookup.startedAt,
+        completedAt,
+        durationMs: Math.max(0, completedMs - lookup.startedAtMs),
+        summary: `get_house_context cancelled (${reason})`,
+        input: { query: lookup.query },
+        output: { status: 'error', message: `Cancelled (${reason})`, sourceCount: 0, sourceIds: [], outcome: reason }
+      });
+    }
+    for (const [key, call] of [...this.toolCalls]) {
+      if (!match(call)) continue;
+      this.toolCalls.delete(key);
+      call.abort();
+      dropped += 1;
+      this.emitTrace({
+        id: toolTraceId(call.id),
+        sessionId: this.sessionId,
+        stage: 'voice-tool',
+        nodeName: call.name,
+        status: 'warning',
+        startedAt: call.startedAt,
+        completedAt,
+        durationMs: Math.max(0, completedMs - call.startedAtMs),
+        summary: `${call.name} cancelled (${reason})`,
+        input: { args: call.args },
+        output: { status: 'error', message: `Cancelled (${reason})`, sourceCount: 0, sourceIds: [], outcome: reason }
+      });
     }
     if (dropped > 0) {
       this.stats.contextLookupsDropped += dropped;
       this.log('context_lookup_dropped', 'system', { reason, count: dropped });
     }
     if (closedGen !== undefined) { this.lookupBudgets.delete(closedGen); this.providedSources.delete(closedGen); }
+  }
+
+  // ---- extended voice tool calls (5 read-only / draft-only tools) -------------------------
+
+  private onToolRequest(slot: Slot<VoiceConnection>, raw: unknown): void {
+    if (!this.lookupCurrent(slot, slot.epoch)) { this.stats.contextLookupsDropped += 1; return; }
+    const executor = this.context.executeVoiceTool;
+    if (typeof executor !== 'function') { this.stats.contextLookupsDropped += 1; return; }
+    const budget = this.lookupBudget(slot.gen);
+    const parsed = voiceToolRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      this.stats.contextLookupsRejected += 1;
+      this.logLookup(slot.gen, 'voice_tool_rejected', { reason: 'invalid_request' });
+      return;
+    }
+    const req: VoiceToolRequest = parsed.data;
+    const key = `${slot.gen}:${req.id}`;
+    if (budget.seen.has(req.id) || this.toolCalls.has(key) || this.lookups.has(key)) {
+      this.stats.contextLookupsRejected += 1;
+      this.logLookup(slot.gen, 'voice_tool_rejected', { reason: 'duplicate_id', tool: req.name });
+      return;
+    }
+    budget.seen.add(req.id);
+    if (budget.seen.size > CONTEXT_LOOKUP.maxSeenIds) {
+      const oldest = budget.seen.values().next();
+      if (!oldest.done) budget.seen.delete(oldest.value);
+    }
+    const now = this.now();
+    if (slot.haltStartedAt !== undefined && !slot.haltEndsOnAnyNewItem && now - slot.haltStartedAt < LIMITS.stopSuppressMs) {
+      this.stats.contextLookupsDropped += 1;
+      this.logLookup(slot.gen, 'voice_tool_dropped', { reason: 'stopped', tool: req.name });
+      return;
+    }
+    budget.total += 1;
+    if (budget.total > CONTEXT_LOOKUP.maxPerConnection) {
+      this.rejectToolCall(slot, req.id, req.name, CONTEXT_MESSAGES.busy, 'connection_budget', now, req.args);
+      return;
+    }
+    if (now - budget.windowStart >= CONTEXT_LOOKUP.windowMs) { budget.windowStart = now; budget.inWindow = 0; }
+    let active = 0;
+    for (const call of this.toolCalls.values()) if (call.slot === slot) active += 1;
+    for (const lookup of this.lookups.values()) if (lookup.slot === slot) active += 1;
+    if (active >= VOICE_TOOL_MAX_ACTIVE) {
+      this.rejectToolCall(slot, req.id, req.name, CONTEXT_MESSAGES.busy, 'concurrency_limited', now, req.args);
+      return;
+    }
+    if (budget.inWindow >= CONTEXT_LOOKUP.maxPerWindow) {
+      this.rejectToolCall(slot, req.id, req.name, CONTEXT_MESSAGES.busy, 'rate_limited', now, req.args);
+      return;
+    }
+    budget.inWindow += 1;
+
+    let abort: () => void = () => undefined;
+    const aborted = new Promise<'aborted'>(resolve => { abort = () => resolve('aborted'); });
+    const startedAt = new Date(now).toISOString();
+    const pending: PendingVoiceToolCall = { key, id: req.id, name: req.name, args: req.args, startedAtMs: now, startedAt, slot, epoch: slot.epoch, abort: () => abort() };
+    this.toolCalls.set(key, pending);
+    this.stats.contextLookupsStarted += 1;
+    this.emitTrace({
+      id: toolTraceId(req.id),
+      sessionId: this.sessionId,
+      stage: 'voice-tool',
+      nodeName: req.name,
+      status: 'running',
+      startedAt,
+      summary: `Running ${req.name}…`,
+      input: { args: req.args }
+    });
+    const task: Promise<void> = this.runVoiceTool(pending, req, executor, aborted)
+      .catch(() => {
+        this.warn('Voice tool task failed.');
+        this.finishToolCall(pending, toolResult('error', CONTEXT_MESSAGES.error), 'internal_error');
+      })
+      .finally(() => { this.lookupTasks.delete(task); });
+    this.lookupTasks.add(task);
+  }
+
+  private onToolCancelled(slot: Slot<VoiceConnection>, raw: unknown): void {
+    if (!Array.isArray(raw)) return;
+    if (raw.length > CONTEXT_LOOKUP.maxCancelIds) { this.dropLookups(call => call.slot === slot, 'cancelled'); return; }
+    const ids = new Set<string>();
+    for (const value of raw) {
+      const parsed = contextCancelIdSchema.safeParse(value);
+      if (parsed.success) ids.add(parsed.data);
+    }
+    if (ids.size === 0) return;
+    this.dropLookups(call => call.slot === slot && ids.has(call.id), 'cancelled');
+  }
+
+  private rejectToolCall(
+    slot: Slot<VoiceConnection>,
+    id: string,
+    toolName: string,
+    message: string,
+    reason: string,
+    startedAtMs: number,
+    args: Record<string, unknown>
+  ): void {
+    this.stats.contextLookupsRejected += 1;
+    this.answerToolCall(slot, id, toolName, toolResult('error', message), reason, startedAtMs, args);
+  }
+
+  private async runVoiceTool(
+    pending: PendingVoiceToolCall,
+    request: VoiceToolRequest,
+    executor: NonNullable<ContextPort['executeVoiceTool']>,
+    aborted: Promise<'aborted'>
+  ): Promise<void> {
+    const record = this.record();
+    if (!record) { this.dropLookups(candidate => candidate === pending, 'session_missing'); return; }
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>(resolve => {
+      timer = setTimeout(() => resolve('timeout'), CONTEXT_LOOKUP.timeoutMs);
+      timer.unref?.();
+    });
+    const exec = Promise.resolve()
+      .then(() => executor({
+        sessionId: this.sessionId,
+        unitId: record.unitId,
+        ...(record.reservationId ? { reservationId: record.reservationId } : {}),
+        request
+      }))
+      .then(result => ({ result: result as unknown }), () => 'failed' as const);
+    let outcome: { result: unknown } | 'failed' | 'timeout' | 'aborted';
+    try { outcome = await Promise.race([exec, timedOut, aborted]); } finally { if (timer) clearTimeout(timer); }
+    if (outcome === 'aborted') return;
+    if (outcome === 'timeout') { this.finishToolCall(pending, toolResult('error', CONTEXT_MESSAGES.error), 'timeout'); return; }
+    if (outcome === 'failed') { this.finishToolCall(pending, toolResult('error', CONTEXT_MESSAGES.error), 'executor_error'); return; }
+    const shaped = this.voiceToolResultFrom(request.name, outcome.result, record.unitId);
+    this.finishToolCall(pending, shaped.result, shaped.outcome);
+  }
+
+  private voiceToolResultFrom(
+    toolName: string,
+    raw: unknown,
+    unitId: string
+  ): { result: VoiceToolResult; outcome: string } {
+    const parsed = voiceToolResultSchema.safeParse(raw);
+    if (!parsed.success) {
+      return { result: toolResult('error', CONTEXT_MESSAGES.error), outcome: 'invalid_tool_result' };
+    }
+    const { status, data } = parsed.data;
+    const message = oneLine(parsed.data.message, 320) || (status === 'ok' ? CONTEXT_MESSAGES.ok : status === 'not_found' ? CONTEXT_MESSAGES.not_found : CONTEXT_MESSAGES.error);
+    let safeSources: SourceReference[] | undefined;
+    if (Array.isArray(parsed.data.sources)) {
+      const filtered: SourceReference[] = [];
+      const seenIds = new Set<string>();
+      for (const entry of parsed.data.sources) {
+        const parsedSrc = repositorySourceSchema.safeParse(entry);
+        if (!parsedSrc.success) continue;
+        const src = parsedSrc.data;
+        if (src.maySpeak !== true || seenIds.has(src.id)) continue;
+        if (toolName === 'search_public_web') {
+          if (src.kind !== 'web') continue;
+        } else {
+          if (src.kind !== 'house' || src.unitId !== unitId) continue;
+        }
+        const excerpt = oneLine(src.excerpt, CONTEXT_LOOKUP.maxExcerptChars);
+        const version = oneLine(src.version, 100);
+        if (!excerpt || !version) continue;
+        seenIds.add(src.id);
+        const ref: SourceReference = {
+          id: src.id,
+          title: oneLine(src.title, CONTEXT_LOOKUP.maxTitleChars) || 'House information',
+          unitId: src.unitId,
+          version,
+          excerpt,
+          kind: src.kind,
+          maySpeak: true,
+          mayDisplay: src.mayDisplay
+        };
+        if (src.page !== undefined) ref.page = src.page;
+        filtered.push(ref);
+        if (filtered.length >= CONTEXT_LOOKUP.maxSources) break;
+      }
+      safeSources = filtered;
+    }
+    const hasData = data !== undefined && Object.keys(data).length > 0;
+    if (status === 'ok' && !hasData && Array.isArray(parsed.data.sources) && parsed.data.sources.length > 0 && (!safeSources || safeSources.length === 0)) {
+      return { result: toolResult('not_found', CONTEXT_MESSAGES.not_found, { sources: [] }), outcome: 'not_found' };
+    }
+    return {
+      result: toolResult(status, message, {
+        ...(status === 'ok' && hasData ? { data } : {}),
+        ...(safeSources ? { sources: safeSources } : {})
+      }),
+      outcome: status
+    };
+  }
+
+  private finishToolCall(pending: PendingVoiceToolCall, result: VoiceToolResult, outcome: string): void {
+    if (this.toolCalls.get(pending.key) !== pending) return;
+    this.toolCalls.delete(pending.key);
+    if (!this.lookupCurrent(pending.slot, pending.epoch)) {
+      this.stats.contextLookupsDropped += 1;
+      this.logLookup(pending.slot.gen, 'voice_tool_dropped', { reason: 'stale', tool: pending.name });
+      const completedMs = this.now();
+      this.emitTrace({
+        id: toolTraceId(pending.id),
+        sessionId: this.sessionId,
+        stage: 'voice-tool',
+        nodeName: pending.name,
+        status: 'warning',
+        startedAt: pending.startedAt,
+        completedAt: new Date(completedMs).toISOString(),
+        durationMs: Math.max(0, completedMs - pending.startedAtMs),
+        summary: `${pending.name} dropped (stale)`,
+        input: { args: pending.args },
+        output: { status: 'error', message: 'Dropped (stale connection or mode epoch)', sourceCount: 0, sourceIds: [], outcome: 'stale' }
+      });
+      return;
+    }
+    this.answerToolCall(pending.slot, pending.id, pending.name, result, outcome, pending.startedAtMs, pending.args);
+  }
+
+  private answerToolCall(
+    slot: Slot<VoiceConnection>,
+    id: string,
+    toolName: string,
+    result: VoiceToolResult,
+    outcome: string,
+    startedAtMs: number,
+    args: Record<string, unknown>
+  ): void {
+    const conn = slot.conn;
+    const sources = result.sources ?? [];
+    const emitToolDone = (status: ExecutionTraceStep['status'], summary: string, extraOutput?: Record<string, unknown>): void => {
+      const completedMs = this.now();
+      this.emitTrace({
+        id: toolTraceId(id),
+        sessionId: this.sessionId,
+        stage: 'voice-tool',
+        nodeName: toolName,
+        status,
+        startedAt: new Date(startedAtMs).toISOString(),
+        completedAt: new Date(completedMs).toISOString(),
+        durationMs: Math.max(0, completedMs - startedAtMs),
+        summary: oneLine(summary, 200),
+        input: { args },
+        output: {
+          status: result.status,
+          message: result.message,
+          sourceCount: sources.length,
+          sourceIds: sources.map(source => source.id),
+          ...(result.data !== undefined ? { data: result.data } : {}),
+          ...(extraOutput ?? {})
+        }
+      });
+    };
+    if (!conn || !this.lookupCurrent(slot, slot.epoch)) {
+      this.stats.contextLookupsDropped += 1;
+      emitToolDone('warning', `${toolName} dropped (stale)`, { outcome: 'stale' });
+      return;
+    }
+    if (typeof conn.provideToolResult !== 'function') {
+      this.stats.contextLookupsDropped += 1;
+      this.logLookup(slot.gen, 'voice_tool_dropped', { reason: 'unsupported', tool: toolName });
+      emitToolDone('warning', `${toolName} dropped (unsupported)`, { outcome: 'unsupported' });
+      return;
+    }
+    try { conn.provideToolResult(id, result); }
+    catch {
+      this.onProviderError(slot, { code: 'tool_response_failed', message: 'Voice rejected a tool result.' });
+      emitToolDone('error', `${toolName} failed (provider rejected response)`, { outcome: 'tool_response_failed' });
+      return;
+    }
+    this.stats.contextLookupsAnswered += 1;
+    if (result.status === 'ok' && sources.length > 0) {
+      let provided = this.providedSources.get(slot.gen);
+      if (!provided) { provided = new Set(); this.providedSources.set(slot.gen, provided); }
+      for (const source of sources) {
+        provided.add(source.id);
+        if (provided.size > CONTEXT_LOOKUP.maxLinkableSourceIds) {
+          const oldest = provided.values().next();
+          if (!oldest.done) provided.delete(oldest.value);
+        }
+      }
+    }
+    this.logLookup(slot.gen, 'voice_tool_answered', {
+      tool: toolName,
+      status: result.status,
+      outcome,
+      sources: sources.length
+    });
+    const traceStatus: ExecutionTraceStep['status'] =
+      result.status === 'ok' ? 'ok' : result.status === 'not_found' ? 'warning' : 'error';
+    const traceSummary =
+      result.status === 'ok'
+        ? `${toolName} → ok${sources.length > 0 ? ` (${sources.length} source${sources.length === 1 ? '' : 's'})` : ''}`
+        : `${toolName} → ${result.status} (${outcome})`;
+    emitToolDone(traceStatus, traceSummary, { outcome });
   }
 
   /**
@@ -1350,6 +1857,9 @@ export class SessionRuntime {
     if (!record || record.status !== 'active') return;
     const basedOnVersion = record.version;
     const modeEpoch = record.modeEpoch;
+    const startedMs = this.now();
+    const startedAt = new Date(startedMs).toISOString();
+    const traceId = `trc_sup_${++this.traceSeq}`;
     let sources: SourceReference[] = [];
     try {
       sources = (await withTimeout(this.context.repository.search(request.text, record.unitId), LIMITS.supervisorTimeoutMs, 'context'))
@@ -1358,6 +1868,19 @@ export class SessionRuntime {
       this.log('context_unavailable', 'system');
     }
     if (this.ended || !this.record()) return;
+    const supervisorTraceInput = { role: request.role, text: safe(request.text, 400), sourceCount: sources.length };
+    this.emitTrace({
+      id: traceId,
+      sessionId: this.sessionId,
+      stage: 'supervisor',
+      nodeName: 'Background Supervisor',
+      status: 'running',
+      startedAt,
+      live: this.providers.capabilities.supervisor,
+      provider: this.providers.capabilities.supervisor ? 'gemini-supervisor' : 'local-guidance',
+      summary: `Evaluating ${request.role} turn against ${sources.length} source(s)…`,
+      input: supervisorTraceInput
+    });
     const snapshot = buildSnapshot(record, 'operator', this.providerHealth(), this.isDemo());
     const input = { session: snapshot, role: request.role, text: request.text, sources };
     let result: SupervisorResult | unknown;
@@ -1373,7 +1896,25 @@ export class SessionRuntime {
     } else {
       result = this.safeLocal(input);
     }
-    if (this.ended) return;
+    if (this.ended) {
+      const completedMs = this.now();
+      this.emitTrace({
+        id: traceId,
+        sessionId: this.sessionId,
+        stage: 'supervisor',
+        nodeName: 'Background Supervisor',
+        status: 'warning',
+        startedAt,
+        completedAt: new Date(completedMs).toISOString(),
+        durationMs: Math.max(0, completedMs - startedMs),
+        live: !simulated,
+        provider: !simulated ? 'gemini-supervisor' : 'local-guidance',
+        summary: 'wait (discarded) — session ended',
+        input: supervisorTraceInput,
+        output: { action: 'wait', status: 'discarded', discardReason: 'session_ended', text: '', sourceIds: [], uncertainties: [], hasScreenCard: false }
+      });
+      return;
+    }
     const current = this.record();
     if (!current) return;
     const gateRequest: GuidanceRequest = { sessionId: this.sessionId, basedOnVersion, modeEpoch, role: request.role, sources };
@@ -1381,6 +1922,35 @@ export class SessionRuntime {
     const decision = gateGuidance(current, gateRequest, result, { simulated, now: new Date(this.now()).toISOString() });
     this.store.addGuidance(this.sessionId, decision.guidance);
     this.sink.guidance(this.sessionId, decision.guidance);
+    const completedMs = this.now();
+    const usedLiveSupervisor = !simulated;
+    const discardSuffix =
+      decision.guidance.status === 'discarded' && decision.guidance.discardReason
+        ? ` — ${oneLine(decision.guidance.discardReason, 120)}`
+        : '';
+    this.emitTrace({
+      id: traceId,
+      sessionId: this.sessionId,
+      stage: 'supervisor',
+      nodeName: 'Background Supervisor',
+      status: decision.guidance.status === 'applied' ? 'ok' : 'warning',
+      startedAt,
+      completedAt: new Date(completedMs).toISOString(),
+      durationMs: Math.max(0, completedMs - startedMs),
+      live: usedLiveSupervisor,
+      provider: usedLiveSupervisor ? 'gemini-supervisor' : 'local-guidance',
+      summary: oneLine(`${decision.guidance.action} (${decision.guidance.status})${discardSuffix}`, 200),
+      input: supervisorTraceInput,
+      output: {
+        action: decision.guidance.action,
+        status: decision.guidance.status,
+        ...(decision.guidance.discardReason ? { discardReason: decision.guidance.discardReason } : {}),
+        text: decision.guidance.text,
+        sourceIds: decision.guidance.sourceIds,
+        uncertainties: decision.guidance.uncertainties,
+        hasScreenCard: Boolean(decision.card)
+      }
+    });
     if (decision.guidance.status === 'discarded' && decision.guidance.discardReason === GUIDANCE_NEWER_SPEECH && request.reply) {
       // The typed question still deserves a reply; the run for the newer speech answers it.
       if (this.supervisorPending) this.supervisorPending.reply = true;
@@ -1398,10 +1968,11 @@ export class SessionRuntime {
     }
     if (request.reply) {
       const reply = guestReply(decision, current.language);
-      this.store.appendTranscript(this.sessionId, {
+      const replyItem = this.store.appendTranscript(this.sessionId, {
         participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: current.language, text: reply.text, sourceIds: reply.sourceIds,
         delivery: 'generated', recipient: 'guest', provider: simulated ? 'local-demo' : 'supervisor-text', modeEpoch: current.modeEpoch, final: true
       });
+      if (replyItem) this.emitSpeechTrace(replyItem);
     }
   }
 

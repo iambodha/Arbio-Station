@@ -1,9 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
   root: import.meta.dirname,
   resolve: {
-    alias: { '@arbio-station/contracts': new URL('../../packages/contracts/src/index.ts', import.meta.url).pathname }
+    alias: { '@arbio-station/contracts': fileURLToPath(new URL('../../packages/contracts/src/index.ts', import.meta.url)) }
   },
   server: {
     host: '127.0.0.1',

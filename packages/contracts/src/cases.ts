@@ -39,8 +39,8 @@ export const caseCategorySchema = z.enum([
 ]);
 export type CaseCategory = z.infer<typeof caseCategorySchema>;
 
-/** Smallest unit that the problem belongs to. A ticket can widen (e.g. unit → supplier). */
-export const caseScopeSchema = z.enum(['reservation', 'unit', 'owner', 'city', 'supplier', 'portfolio']);
+/** Smallest unit that the problem belongs to. A ticket can widen (e.g. unit → building → supplier). */
+export const caseScopeSchema = z.enum(['reservation', 'unit', 'building', 'owner', 'city', 'supplier', 'portfolio']);
 export type CaseScope = z.infer<typeof caseScopeSchema>;
 
 /**
@@ -61,15 +61,18 @@ export const urgencyModifierSchema = z.enum([
   'repeat-issue',
   'property-damage-risk',
   'guest-distressed',
-  'review-risk'
+  'review-risk',
+  'building-full-no-relocation' // whole building is 100% occupied; cannot relocate guest in-building -> escalate repair urgently
 ]);
+export type UrgencyModifier = z.infer<typeof urgencyModifierSchema>;
 
 export const urgencySchema = z.object({
   level: urgencyLevelSchema,
   baseLevel: urgencyLevelSchema,
-  modifiers: z.array(urgencyModifierSchema).max(11),
+  modifiers: z.array(urgencyModifierSchema).max(12),
   reason: shortText
 }).strict();
+export type Urgency = z.infer<typeof urgencySchema>;
 
 export const resolvabilitySchema = z.enum([
   'info-only',        // answered, nothing to fix
@@ -98,7 +101,20 @@ export const casePhotoSchema = z.object({
   aiObservation: shortText.optional()
 }).strict();
 
-export const teamSchema = z.enum(['guest-support', 'cleaning', 'maintenance', 'local-ops', 'owner-relations', 'finance', 'vendor']);
+export const teamSchema = z.enum([
+  'guest-support',
+  'cleaning',
+  'maintenance',
+  'local-ops',
+  'property-management',
+  'guest-experience',
+  'central-ops',
+  'owner-relations',
+  'finance',
+  'finops',
+  'building-management',
+  'vendor'
+]);
 export type Team = z.infer<typeof teamSchema>;
 
 /**
@@ -117,10 +133,16 @@ export const actionTypeSchema = z.enum([
   'approve-late-checkout',
   'inform-owner',
   'refund-review',
-  'call-guest'
+  'call-guest',
+  'relocate-guest',
+  'block-calendar',
+  'escalate-building-mgmt'
 ]);
+export type ActionType = z.infer<typeof actionTypeSchema>;
 export const actionRiskSchema = z.enum(['safe-auto', 'needs-approval', 'human-only']);
+export type ActionRisk = z.infer<typeof actionRiskSchema>;
 export const actionStatusSchema = z.enum(['proposed', 'approved', 'executed', 'rejected', 'expired']);
+export type ActionStatus = z.infer<typeof actionStatusSchema>;
 
 export const proposedActionSchema = z.object({
   id,
@@ -152,7 +174,7 @@ export const guestCaseSchema = z.object({
   updatedAt: isoTime,
   channel: caseChannelSchema,
   reporter: reporterSchema,
-  language: z.enum(['en', 'de', 'fr']),
+  language: z.enum(['en', 'de', 'fr', 'it']),
   unitId: id,
   reservationId: id.optional(),
   ownerId: id.optional(),
@@ -237,7 +259,7 @@ export const playbookEntrySchema = z.object({
   /** Phrases / signals that point to this playbook. */
   signals: z.array(shortText).min(1).max(30),
   defaultUrgency: urgencyLevelSchema,
-  raiseUrgencyWhen: z.array(z.object({ modifier: urgencyModifierSchema, to: urgencyLevelSchema }).strict()).max(11),
+  raiseUrgencyWhen: z.array(z.object({ modifier: urgencyModifierSchema, to: urgencyLevelSchema }).strict()).max(12),
   /** Steps Arbio Station may walk the guest through, in order. Empty = never self-serve. */
   guestSteps: z.array(shortText).max(15),
   escalateWhen: z.array(shortText).min(1).max(15),
@@ -290,3 +312,250 @@ export const caseScenarioFileSchema = z.object({
   scenarios: z.array(caseScenarioSchema).min(1).max(200)
 }).strict();
 export type CaseScenarioFile = z.infer<typeof caseScenarioFileSchema>;
+
+// ---- Voice-to-Ticket Agentic Extensions (Parent Ticket + Baby Tickets + Building Occupancy) ----
+
+export const buildingOccupancySchema = z.object({
+  buildingId: id,
+  propertyId: id.optional(),
+  buildingName: shortText.optional(),
+  city: z.string().min(1).max(80),
+  totalUnits: z.number().int().nonnegative(),
+  occupiedUnits: z.number().int().nonnegative(),
+  freeSameBuildingUnits: z.array(id).max(100),
+  freeSameCityUnits: z.array(id).max(200),
+  occupancyRate: z.number().min(0).max(1),
+  /** True when zero compatible spare rooms exist in the same building -> escalates repair urgency. */
+  buildingFullNoRelocation: z.boolean(),
+  evaluatedAt: isoTime,
+  windowFrom: z.string().min(1).max(40),
+  windowTo: z.string().min(1).max(40),
+  reason: shortText
+}).strict();
+export type BuildingOccupancy = z.infer<typeof buildingOccupancySchema>;
+
+export const conflictWarningSchema = z.object({
+  id,
+  topic: z.string().min(1).max(80),
+  field: z.string().min(1).max(120),
+  winnerSource: shortText,
+  winnerValue: shortText,
+  supersededSource: shortText,
+  supersededValue: shortText,
+  severity: z.enum(['info', 'warning', 'critical']),
+  summary: longText
+}).strict();
+export type ConflictWarning = z.infer<typeof conflictWarningSchema>;
+
+export const triageProvenanceSchema = z.object({
+  engine: z.string().min(1).max(80),
+  model: z.string().max(120).optional(),
+  /** True ONLY when produced by a real remote/local model call; false for deterministic fallback. */
+  live: z.boolean(),
+  latencyMs: z.number().nonnegative().optional(),
+  note: shortText.optional()
+}).strict();
+export type TriageProvenance = z.infer<typeof triageProvenanceSchema>;
+
+export const subTicketStatusSchema = z.enum([
+  'open',
+  'blocked',
+  'assigned',
+  'in-progress',
+  'waiting',
+  'resolved',
+  'cancelled'
+]);
+export type SubTicketStatus = z.infer<typeof subTicketStatusSchema>;
+
+/** Per-team "Baby Ticket" draft generated by Triage before persistence. */
+export const subTicketDraftSchema = z.object({
+  key: z.string().min(1).max(60),
+  team: teamSchema,
+  title: shortText,
+  summary: longText,
+  suggestedOwner: z.string().max(120).optional(),
+  ownerShiftStatus: z.enum(['on-duty', 'on-call', 'off-shift', 'unknown']).optional(),
+  urgency: urgencyLevelSchema,
+  blockedByKeys: z.array(z.string().min(1).max(60)).max(10).default([]),
+  requiredBeforeExecution: z.boolean().default(false),
+  proposedActions: z.array(proposedActionSchema).max(10).default([]),
+  evidenceRefs: z.array(shortText).max(20).default([])
+}).strict();
+export type SubTicketDraft = z.infer<typeof subTicketDraftSchema>;
+
+/** Persisted per-team "Baby Ticket" owned by a specialist team under a Parent Ticket. */
+export const subTicketSchema = z.object({
+  id,
+  parentTicketId: id,
+  key: z.string().min(1).max(60),
+  team: teamSchema,
+  title: shortText,
+  summary: longText,
+  owner: z.string().max(120).optional(),
+  ownerShiftStatus: z.enum(['on-duty', 'on-call', 'off-shift', 'unknown']).optional(),
+  status: subTicketStatusSchema,
+  urgency: urgencyLevelSchema,
+  blockedByIds: z.array(id).max(10),
+  waitingOn: z.enum(['guest', 'vendor', 'parts', 'owner', 'access', 'approval']).optional(),
+  dueBy: isoTime.optional(),
+  proposedActions: z.array(proposedActionSchema).max(10),
+  evidenceRefs: z.array(shortText).max(20),
+  notes: z.array(shortText).max(50),
+  createdAt: isoTime,
+  updatedAt: isoTime
+}).strict();
+export type SubTicket = z.infer<typeof subTicketSchema>;
+
+/**
+ * Full Parent Ticket owned by Guest Communication (guest lifecycle) with per-team Baby Tickets,
+ * building occupancy snapshot, contradiction warnings, and human-in-the-loop approval state.
+ */
+export const parentTicketSchema = ticketSchema.extend({
+  subTickets: z.array(subTicketSchema).max(20),
+  buildingOccupancy: buildingOccupancySchema.optional(),
+  conflictWarnings: z.array(conflictWarningSchema).max(20),
+  needsHumanTriage: z.boolean(),
+  triageProvenance: triageProvenanceSchema.optional(),
+  situationId: z.string().max(40).optional(),
+  replayedEventCount: z.number().int().nonnegative().optional(),
+  createdAt: isoTime,
+  updatedAt: isoTime
+}).strict();
+export type ParentTicket = z.infer<typeof parentTicketSchema>;
+
+/** Idempotent intake payload from Triage/Voice into the Ticketing Core (in-process or HTTP). */
+export const caseIntakePayloadSchema = z.object({
+  idempotencyKey: id,
+  case: guestCaseSchema,
+  subTicketDrafts: z.array(subTicketDraftSchema).max(12),
+  buildingOccupancy: buildingOccupancySchema.optional(),
+  conflictWarnings: z.array(conflictWarningSchema).max(20).default([]),
+  needsHumanTriage: z.boolean().default(false),
+  triageProvenance: triageProvenanceSchema.optional(),
+  transcriptExcerpt: longText.optional(),
+  sourceSummary: longText.optional(),
+  situationId: z.string().max(40).optional()
+}).strict();
+export type CaseIntakePayload = z.infer<typeof caseIntakePayloadSchema>;
+
+/** Live editable guest-facing summary card ("Here's what I've got") during a voice session. */
+export const caseDraftSnapshotSchema = z.object({
+  sessionId: id,
+  unitId: id,
+  reservationId: id.optional(),
+  category: caseCategorySchema.optional(),
+  summary: z.string().max(4_000),
+  facts: z.array(caseFactSchema).max(60),
+  attemptedSteps: z.array(shortText).max(20),
+  photos: z.array(casePhotoSchema).max(10),
+  openQuestions: z.array(shortText).max(10),
+  urgency: urgencySchema.optional(),
+  buildingOccupancy: buildingOccupancySchema.optional(),
+  conflictWarnings: z.array(conflictWarningSchema).max(20),
+  status: z.enum(['collecting', 'ready-for-review', 'submitted']),
+  submittedCaseId: id.optional(),
+  submittedTicketId: id.optional(),
+  updatedAt: isoTime
+}).strict();
+export type CaseDraftSnapshot = z.infer<typeof caseDraftSnapshotSchema>;
+
+/** Strictly guest-safe projection of a Parent Ticket (only guestVisible === true events). */
+export const guestTicketStatusViewSchema = z.object({
+  ticketId: id,
+  title: shortText,
+  status: ticketStatusSchema,
+  urgencyLevel: urgencyLevelSchema,
+  guestStatus: shortText,
+  updatedAt: isoTime,
+  dueBy: isoTime.optional(),
+  visibleEvents: z.array(ticketEventSchema).max(50)
+}).strict();
+export type GuestTicketStatusView = z.infer<typeof guestTicketStatusViewSchema>;
+
+/** Human-gated Knowledge Base write-back proposal generated from a resolved ticket. */
+export const kbUpdateDraftSchema = z.object({
+  id,
+  ticketId: id,
+  unitId: id,
+  scope: caseScopeSchema,
+  title: shortText,
+  proposedContent: longText,
+  targetLayer: z.enum(['unit', 'building', 'property', 'city']),
+  rationale: shortText,
+  qualityGate: z.object({
+    passed: z.boolean(),
+    piiClean: z.boolean(),
+    contradictionFree: z.boolean(),
+    confidence: z.number().min(0).max(1),
+    engine: z.string().min(1).max(80),
+    notes: z.array(shortText).max(10)
+  }).strict(),
+  status: z.enum(['pending-approval', 'approved', 'rejected']),
+  approvedBy: z.string().max(120).optional(),
+  decidedAt: isoTime.optional(),
+  createdAt: isoTime
+}).strict();
+export type KbUpdateDraft = z.infer<typeof kbUpdateDraftSchema>;
+
+/** Proactive anomaly detected from arbio_data before a guest calls. */
+export const proactiveSignalSchema = z.object({
+  id,
+  kind: z.enum([
+    'low-battery',
+    'unread-email',
+    'double-booking',
+    'out-of-order-appliance',
+    'turnover-conflict',
+    'noise-warning'
+  ]),
+  severity: urgencyLevelSchema,
+  unitId: id,
+  buildingId: id.optional(),
+  propertyId: id.optional(),
+  reservationId: id.optional(),
+  title: shortText,
+  summary: longText,
+  evidenceIds: z.array(shortText).max(20),
+  suggestedTeam: teamSchema,
+  situationId: z.string().max(40).optional(),
+  detectedAt: isoTime
+}).strict();
+export type ProactiveSignal = z.infer<typeof proactiveSignalSchema>;
+
+// ---- Live AI Execution Trace (n8n-style step-by-step observability, staff/operator ONLY) ----
+
+export const executionTraceStageSchema = z.enum([
+  'speech',
+  'voice-tool',
+  'supervisor',
+  'context-enrich',
+  'system-one',
+  'policy-firewall',
+  'ticket-intake',
+  'human-action'
+]);
+export type ExecutionTraceStage = z.infer<typeof executionTraceStageSchema>;
+
+export const executionTraceStatusSchema = z.enum(['running', 'ok', 'warning', 'blocked', 'error']);
+export type ExecutionTraceStatus = z.infer<typeof executionTraceStatusSchema>;
+
+export const executionTraceStepSchema = z.object({
+  id,
+  sessionId: id,
+  parentStepId: id.optional(),
+  stage: executionTraceStageSchema,
+  nodeName: shortText,
+  status: executionTraceStatusSchema,
+  startedAt: isoTime,
+  completedAt: isoTime.optional(),
+  durationMs: z.number().nonnegative().optional(),
+  summary: shortText,
+  provider: z.string().max(120).optional(),
+  model: z.string().max(120).optional(),
+  live: z.boolean().optional(),
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  metadata: z.record(z.string().max(60), z.union([z.string().max(500), z.number(), z.boolean()])).optional()
+}).strict();
+export type ExecutionTraceStep = z.infer<typeof executionTraceStepSchema>;

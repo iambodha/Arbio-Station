@@ -38,7 +38,9 @@ export function buildSnapshot(record: SessionRecord, role: Role, providers: Prov
     .filter(p => p.connected)
     .map(p => ({ id: p.id, role: p.role, language: p.language, joinedAt: p.joinedAt, muted: p.muted }));
   return {
-    id: record.id, unitId: record.unitId, createdAt: record.createdAt, status: record.status,
+    id: record.id, unitId: record.unitId,
+    ...(record.reservationId ? { reservationId: record.reservationId } : {}),
+    createdAt: record.createdAt, status: record.status,
     mode: record.mode, modeEpoch: record.modeEpoch, version: record.version,
     language: record.language, humanLanguage: record.humanLanguage, transport: record.transport,
     participants, transcript, cards: record.cards.map(card => ({ ...card, sourceIds: [...card.sourceIds] })),

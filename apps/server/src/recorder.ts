@@ -373,10 +373,12 @@ export class SessionRecorder {
         callbacks.onError(error);
       }
     };
-    const { onInterrupted, onContextRequest, onContextCancelled } = callbacks;
+    const { onInterrupted, onContextRequest, onContextCancelled, onToolRequest, onToolCancelled } = callbacks;
     if (onInterrupted) tapped.onInterrupted = () => { guard(warn, () => rec.timeline('interrupted')); onInterrupted(); };
     if (onContextRequest) tapped.onContextRequest = request => { guard(warn, () => rec.timeline('tool_call', { id: request.id, query: request.query })); onContextRequest(request); };
     if (onContextCancelled) tapped.onContextCancelled = ids => { guard(warn, () => rec.timeline('tool_cancelled', { ids })); onContextCancelled(ids); };
+    if (onToolRequest) tapped.onToolRequest = request => { guard(warn, () => rec.timeline('tool_call', { id: request.id, name: request.name })); onToolRequest(request); };
+    if (onToolCancelled) tapped.onToolCancelled = ids => { guard(warn, () => rec.timeline('tool_cancelled', { ids })); onToolCancelled(ids); };
     return tapped;
   }
 
@@ -396,6 +398,7 @@ export class SessionRecorder {
       }
     };
     if (conn.provideContext) { const provide = conn.provideContext.bind(conn); tapped.provideContext = (id, result) => provide(id, result); }
+    if (conn.provideToolResult) { const provideTool = conn.provideToolResult.bind(conn); tapped.provideToolResult = (id, result) => provideTool(id, result); }
     if (conn.restoreContext) { const restore = conn.restoreContext.bind(conn); tapped.restoreContext = items => restore(items); }
     return tapped;
   }

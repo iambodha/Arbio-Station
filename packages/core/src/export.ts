@@ -9,7 +9,7 @@ export interface SessionExport {
   exportedAt: string;
   exportedFor: Role;
   session: {
-    id: string; unitId: string; createdAt: string; endedAt?: string; status: 'active' | 'ended';
+    id: string; unitId: string; reservationId?: string; createdAt: string; endedAt?: string; status: 'active' | 'ended';
     mode: SessionRecord['mode']; modeEpoch: number; version: number; language: string; humanLanguage: string;
     transport: 'local' | 'vonage'; requestedTransport: 'local' | 'vonage'; demo: boolean;
   };
@@ -42,7 +42,8 @@ export function buildExport(record: SessionRecord, role: Role, health: ProviderH
     reasons.push('Some generated output has no client playback confirmation.');
   }
   const session: SessionExport['session'] = {
-    id: record.id, unitId: record.unitId, createdAt: record.createdAt, status: record.status, mode: record.mode,
+    id: record.id, unitId: record.unitId, ...(record.reservationId ? { reservationId: record.reservationId } : {}),
+    createdAt: record.createdAt, status: record.status, mode: record.mode,
     modeEpoch: record.modeEpoch, version: record.version, language: record.language, humanLanguage: record.humanLanguage,
     transport: record.transport, requestedTransport: record.requestedTransport, demo
   };

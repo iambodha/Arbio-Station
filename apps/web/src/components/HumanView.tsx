@@ -9,7 +9,9 @@ import { LanguagePair } from './LanguagePair';
 import { MediaControls } from './MediaControls';
 import { OriginalAudioPlayer } from './OriginalAudioPlayer';
 import { SourceCards } from './SourceCards';
+import { TicketsPanel } from './TicketsPanel';
 import { TypedInput } from './TypedInput';
+import { WorkflowTraceCanvas } from './WorkflowTraceCanvas';
 
 export function HumanView({ controller }: { controller: SessionController }) {
   const { state, actions } = controller;
@@ -81,6 +83,16 @@ export function HumanView({ controller }: { controller: SessionController }) {
       <TypedInput disabled={ended || state.connection !== 'connected'} demo={snapshot.demo} onSend={actions.sendTypedText} />
 
       <GuidancePanel guidance={state.guidance} snapshot={snapshot} onRefresh={actions.refreshGuidance} />
+
+      <WorkflowTraceCanvas
+        steps={state.traceSteps}
+        onRefresh={actions.refreshTrace}
+        onClear={actions.clearTrace}
+        collapsible
+        defaultCollapsed
+      />
+
+      <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={false} />
 
       <section className="panel" aria-labelledby="human-evidence-title">
         <h2 id="human-evidence-title">Evidence export</h2>

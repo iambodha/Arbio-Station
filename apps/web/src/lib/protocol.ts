@@ -1,16 +1,37 @@
 import { z } from 'zod';
 import {
+  caseDraftSnapshotSchema,
+  caseFactSchema,
+  casePhotoSchema,
+  executionTraceStepSchema,
+  guestTicketStatusViewSchema,
+  kbUpdateDraftSchema,
   languageSchema,
   modeSchema,
+  parentTicketSchema,
+  proactiveSignalSchema,
+  proposedActionSchema,
   roleSchema,
+  subTicketSchema,
+  type CaseDraftSnapshot,
   type ClientCommand,
   type DocumentDisclosure,
+  type ExecutionTraceStep,
+  type GuestTicketStatusView,
   type Guidance,
+  type KbUpdateDraft,
   type KnowledgeDocument,
+  type ParentTicket,
+  type ProactiveSignal,
+  type ProposedAction,
   type ServerEvent,
   type SessionCreated,
-  type SessionSnapshot
+  type SessionSnapshot,
+  type SubTicket
 } from '@arbio-station/contracts';
+
+export type CaseFact = z.infer<typeof caseFactSchema>;
+export type CasePhoto = z.infer<typeof casePhotoSchema>;
 
 const healthStateSchema = z.enum(['unconfigured', 'ready', 'connecting', 'active', 'degraded', 'failed']);
 
@@ -83,6 +104,7 @@ const coverageGapSchema = z.object({
 const sessionSnapshotSchema = z.object({
   id: z.string().min(1),
   unitId: z.string().min(1),
+  reservationId: z.string().min(1).optional(),
   createdAt: z.string().min(1),
   status: z.enum(['active', 'ended']),
   mode: modeSchema,
@@ -141,6 +163,9 @@ const roomCredentialsSchema = z.object({
 const serverEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), session: sessionSnapshotSchema }).strict(),
   z.object({ type: z.literal('guidance'), guidance: guidanceSchema }).strict(),
+  z.object({ type: z.literal('case_draft'), draft: caseDraftSnapshotSchema }).strict(),
+  z.object({ type: z.literal('ticket_status'), tickets: z.array(guestTicketStatusViewSchema) }).strict(),
+  z.object({ type: z.literal('trace'), step: executionTraceStepSchema }).strict(),
   z.object({
     type: z.literal('audio'),
     pcm: z.string().min(1).max(2_000_000),
@@ -172,6 +197,169 @@ const providerHealthListSchema = z.object({ ok: z.literal(true), providers: z.ar
 const guidanceListSchema = z.object({ guidance: z.array(guidanceSchema) });
 const documentListSchema = z.object({ documents: z.array(knowledgeDocumentSchema) });
 
+export const unitCatalogItemSchema = z.object({
+  unitId: z.string().min(1),
+  name: z.string().min(1),
+  city: z.string().min(1),
+  buildingId: z.string().min(1),
+  buildingName: z.string().optional(),
+  propertyName: z.string().optional(),
+  activeReservationId: z.string().optional(),
+  activeGuestFirstName: z.string().optional(),
+  aliases: z.array(z.string()).optional(),
+  situationIds: z.array(z.string()).default([])
+});
+export type UnitCatalogItem = z.infer<typeof unitCatalogItemSchema>;
+
+export const unitListResponseSchema = z.object({
+  units: z.array(unitCatalogItemSchema)
+});
+export type UnitListResponse = z.infer<typeof unitListResponseSchema>;
+
+export const caseDraftResponseSchema = z.object({
+  draft: caseDraftSnapshotSchema,
+  tickets: z.array(guestTicketStatusViewSchema).default([])
+});
+export type CaseDraftResponse = {
+  draft: CaseDraftSnapshot;
+  tickets: GuestTicketStatusView[];
+};
+
+export const caseDraftUpdateResponseSchema = z.object({
+  draft: caseDraftSnapshotSchema
+});
+export type CaseDraftUpdateResponse = {
+  draft: CaseDraftSnapshot;
+};
+
+export const casePhotoResponseSchema = z.object({
+  draft: caseDraftSnapshotSchema,
+  photo: casePhotoSchema
+});
+export type CasePhotoResponse = {
+  draft: CaseDraftSnapshot;
+  photo: CasePhoto;
+};
+
+export const caseSubmitResponseSchema = z.object({
+  draft: caseDraftSnapshotSchema,
+  guestTicket: guestTicketStatusViewSchema,
+  ticket: parentTicketSchema.optional()
+});
+export type CaseSubmitResponse = {
+  draft: CaseDraftSnapshot;
+  guestTicket: GuestTicketStatusView;
+  ticket?: ParentTicket;
+};
+
+export const ticketListResponseSchema = z.object({
+  tickets: z.array(parentTicketSchema),
+  kbDrafts: z.array(kbUpdateDraftSchema).default([])
+});
+export type TicketListResponse = {
+  tickets: ParentTicket[];
+  kbDrafts: KbUpdateDraft[];
+};
+
+export const actionApproveResponseSchema = z.object({
+  ticket: parentTicketSchema,
+  action: proposedActionSchema,
+  unblockedSubTicketIds: z.array(z.string()).default([])
+});
+export type ActionApproveResponse = {
+  ticket: ParentTicket;
+  action: ProposedAction;
+  unblockedSubTicketIds: string[];
+};
+
+export const actionRejectResponseSchema = z.object({
+  ticket: parentTicketSchema,
+  action: proposedActionSchema
+});
+export type ActionRejectResponse = {
+  ticket: ParentTicket;
+  action: ProposedAction;
+};
+
+export const subTicketStatusResponseSchema = z.object({
+  ticket: parentTicketSchema,
+  subTicket: subTicketSchema,
+  unblockedSubTicketIds: z.array(z.string()).default([])
+});
+export type SubTicketStatusResponse = {
+  ticket: ParentTicket;
+  subTicket: SubTicket;
+  unblockedSubTicketIds: string[];
+};
+
+export const ticketResolveResponseSchema = z.object({
+  ticket: parentTicketSchema,
+  kbDraft: kbUpdateDraftSchema.optional()
+});
+export type TicketResolveResponse = {
+  ticket: ParentTicket;
+  kbDraft?: KbUpdateDraft;
+};
+
+export const replayResponseSchema = z.object({
+  ticket: parentTicketSchema,
+  replayedEvent: z.string(),
+  remainingEvents: z.number().int().nonnegative()
+});
+export type ReplayResponse = {
+  ticket: ParentTicket;
+  replayedEvent: string;
+  remainingEvents: number;
+};
+
+export const proactiveScanResponseSchema = z.object({
+  signals: z.array(proactiveSignalSchema)
+});
+export type ProactiveScanResponse = {
+  signals: ProactiveSignal[];
+};
+
+export const proactiveTriggerResponseSchema = z.object({
+  ticket: parentTicketSchema,
+  created: z.boolean(),
+  deduplicated: z.boolean().optional()
+});
+export type ProactiveTriggerResponse = {
+  ticket: ParentTicket;
+  created: boolean;
+  deduplicated?: boolean;
+};
+
+export const situationSummarySchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  whatIsGoingOn: z.string(),
+  whatCanStillHappenCount: z.number().int().nonnegative(),
+  unitIds: z.array(z.string()).default([])
+});
+export type SituationSummary = z.infer<typeof situationSummarySchema>;
+
+export const situationListResponseSchema = z.object({
+  situations: z.array(situationSummarySchema)
+});
+export type SituationListResponse = {
+  situations: SituationSummary[];
+};
+
+export const kbDraftResponseSchema = z.object({
+  kbDraft: kbUpdateDraftSchema
+});
+export type KbDraftResponse = {
+  kbDraft: KbUpdateDraft;
+};
+
+export const traceListResponseSchema = z.object({
+  steps: z.array(executionTraceStepSchema)
+});
+export type TraceListResponse = {
+  steps: ExecutionTraceStep[];
+};
+
 export function parseSessionSnapshot(value: unknown): SessionSnapshot {
   return sessionSnapshotSchema.parse(value);
 }
@@ -200,6 +388,75 @@ export function parseProviderHealthList(value: unknown): z.infer<typeof provider
   return providerHealthListSchema.parse(value);
 }
 
+export function parseUnitListResponse(value: unknown): UnitListResponse {
+  return unitListResponseSchema.parse(value);
+}
+
+export function parseUnitCatalog(value: unknown): UnitCatalogItem[] {
+  if (Array.isArray(value)) return z.array(unitCatalogItemSchema).parse(value);
+  return unitListResponseSchema.parse(value).units;
+}
+
+export function parseCaseDraftResponse(value: unknown): CaseDraftResponse {
+  return caseDraftResponseSchema.parse(value);
+}
+
+export function parseCaseDraftUpdateResponse(value: unknown): CaseDraftUpdateResponse {
+  return caseDraftUpdateResponseSchema.parse(value);
+}
+
+export function parseCasePhotoResponse(value: unknown): CasePhotoResponse {
+  return casePhotoResponseSchema.parse(value);
+}
+
+export function parseCaseSubmitResponse(value: unknown): CaseSubmitResponse {
+  return caseSubmitResponseSchema.parse(value);
+}
+
+export function parseTicketListResponse(value: unknown): TicketListResponse {
+  return ticketListResponseSchema.parse(value);
+}
+
+export function parseActionApproveResponse(value: unknown): ActionApproveResponse {
+  return actionApproveResponseSchema.parse(value);
+}
+
+export function parseActionRejectResponse(value: unknown): ActionRejectResponse {
+  return actionRejectResponseSchema.parse(value);
+}
+
+export function parseSubTicketStatusResponse(value: unknown): SubTicketStatusResponse {
+  return subTicketStatusResponseSchema.parse(value);
+}
+
+export function parseTicketResolveResponse(value: unknown): TicketResolveResponse {
+  return ticketResolveResponseSchema.parse(value);
+}
+
+export function parseReplayResponse(value: unknown): ReplayResponse {
+  return replayResponseSchema.parse(value);
+}
+
+export function parseProactiveScanResponse(value: unknown): ProactiveScanResponse {
+  return proactiveScanResponseSchema.parse(value);
+}
+
+export function parseProactiveTriggerResponse(value: unknown): ProactiveTriggerResponse {
+  return proactiveTriggerResponseSchema.parse(value);
+}
+
+export function parseSituationListResponse(value: unknown): SituationListResponse {
+  return situationListResponseSchema.parse(value);
+}
+
+export function parseKbDraftResponse(value: unknown): KbDraftResponse {
+  return kbDraftResponseSchema.parse(value);
+}
+
+export function parseTraceListResponse(value: unknown): { steps: ExecutionTraceStep[] } {
+  return traceListResponseSchema.parse(value);
+}
+
 export function encodeClientCommand(command: ClientCommand): string {
   return JSON.stringify(command);
 }
@@ -214,4 +471,17 @@ export function decodeServerEventFrame(frame: string): ServerEvent | null {
   }
 }
 
-export { documentDisclosureSchema, knowledgeDocumentSchema, screenCardSchema, sessionSnapshotSchema, serverEventSchema, sourceReferenceSchema };
+export {
+  caseDraftSnapshotSchema,
+  documentDisclosureSchema,
+  executionTraceStepSchema,
+  guestTicketStatusViewSchema,
+  kbUpdateDraftSchema,
+  knowledgeDocumentSchema,
+  parentTicketSchema,
+  proactiveSignalSchema,
+  screenCardSchema,
+  sessionSnapshotSchema,
+  serverEventSchema,
+  sourceReferenceSchema
+};

@@ -1,6 +1,6 @@
 import type {
   ContextRepository, Language, ProviderCallbacks, ProviderHealth, Role, SupervisorInput, SupervisorResult,
-  TranscriptionConnection, TranslationConnection, VoiceConnection
+  TranscriptionConnection, TranslationConnection, VoiceConnection, VoiceToolRequest, VoiceToolResult
 } from '@arbio-station/contracts';
 
 /**
@@ -24,4 +24,11 @@ export interface ContextPort {
   repository: ContextRepository;
   /** Deterministic, labelled local fallback; never presented as a live LLM. */
   buildLocalGuidance(input: SupervisorInput): SupervisorResult;
+  /** Optional read-only / draft voice tool executor (5 Gemini Live tools). */
+  executeVoiceTool?: (input: {
+    sessionId: string;
+    unitId: string;
+    reservationId?: string;
+    request: VoiceToolRequest;
+  }) => Promise<VoiceToolResult>;
 }
