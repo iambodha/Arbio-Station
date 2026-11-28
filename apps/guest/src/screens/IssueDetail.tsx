@@ -1,8 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { clients } from '../clients';
-import type { GuestAction, GuestCaseView } from '../clients/types';
+import type { GuestAction, GuestCaseView, GuestWindow } from '../clients/types';
 import { useCaseStream } from '../clients/useCaseStream';
 import { now } from '../domain/clock';
 import { formatDate, useT } from '../i18n/i18n';
@@ -16,12 +15,8 @@ import { TextLink } from '../ui/TextLink';
 import { stayDays } from './issues/stayDays';
 
 const WHEN = { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
-type Win = { day: string; from: string; to: string };
+type Win = GuestWindow;
 const dayLabel = (day: string) => formatDate(`${day}T12:00:00Z`, { weekday: 'short', day: 'numeric', month: 'short' }, 'UTC');
-// The proposed window is not stored by the ticket client, so keep it per question ('arbio.*' is cleared by Reset demo).
-const winKey = (questionId: string) => `arbio.window.${questionId}`;
-const loadWin = (questionId: string): Win | null => { try { return JSON.parse(localStorage.getItem(winKey(questionId)) ?? 'null') as Win | null; } catch { return null; } };
-const saveWin = (questionId: string, w: Win) => { try { localStorage.setItem(winKey(questionId), JSON.stringify(w)); } catch { /* storage blocked */ } };
 
 export default function IssueDetail() {
   const t = useT();
@@ -32,10 +27,6 @@ export default function IssueDetail() {
   const [picker, setPicker] = useState(false);
   const [win, setWin] = useState<Win>({ day: '', from: '', to: '' });
   const [retry, setRetry] = useState(0); // remounts AnswerBlock so its double-tap guard resets after a failure or a cancel
-  const listRef = useRef<HTMLDivElement>(null);
-  const [slot, setSlot] = useState<Element | null>(null);
-  // ponytail: portals the picker into AnswerBlock's lime block (ui/ is shared, no children slot). Upgrade: a slot prop on StageList/AnswerBlock.
-  useLayoutEffect(() => { setSlot(picker ? listRef.current?.querySelector('[aria-current="step"] [role="group"]') ?? null : null); }, [picker, retry]);
   const c = cases.find(x => x.id === caseId);
 
   if (loading) return <Loading />;
@@ -44,7 +35,7 @@ export default function IssueDetail() {
 
   const q = c.question && !c.question.answeredOptionId ? c.question : null;
   const answeredOther = c.question?.options.find(o => o.id === c.question?.answeredOptionId)?.kind === 'other' ? c.question : null;
-  const suggested = answeredOther && loadWin(answeredOther.id);
+  const suggested = answeredOther?.answeredWindow;
   const send = (p: Promise<unknown>) => {
     setSendError(false);
     return p.then(() => { refresh(); return true; }, () => { setSendError(true); setRetry(r => r + 1); return false; });
@@ -57,9 +48,8 @@ export default function IssueDetail() {
   };
   const sendWindow = () => {
     if (!q || !otherOption) return;
-    const w = win;
-    void act({ optionId: otherOption.id, window: { from: w.from, to: w.to }, note: t('issues.window.note', { day: dayLabel(w.day), from: w.from, to: w.to }) })
-      .then(ok => { if (ok) { saveWin(q.id, w); setPicker(false); } }); // on failure the picker stays open with its values
+    void act({ optionId: otherOption.id, window: win })
+      .then(ok => { if (ok) setPicker(false); }); // on failure the picker stays open with its values
   };
   const pickerForm = picker && otherOption && (
     <WindowPicker days={stayDays(stay, now())} win={win} onChange={setWin} onSend={sendWindow}
@@ -77,17 +67,16 @@ export default function IssueDetail() {
           {c.nextMoment.at && <> · <time dateTime={c.nextMoment.at}>{t('issues.by', { when: formatDate(c.nextMoment.at, WHEN, stay.timeZone) })}</time></>}
         </p>
       )}
-      {answeredOther && (
+      {answeredOther && c.stage !== 'scheduled' && (
         <p className="ark-t-display-16 mt-4">
           {suggested ? t('issues.window.suggested', { day: dayLabel(suggested.day), from: suggested.from, to: suggested.to }) : t('issues.window.suggestedNoTime')}
         </p>
       )}
 
-      <div ref={listRef} className="mt-10">
+      <div className="mt-10">
         {/* After an "Other time" answer we show our own line above instead of "You answered: Other time". */}
-        <StageList key={retry} stage={c.stage} updates={c.updates} question={answeredOther ? null : c.question} onAnswer={onAnswer} />
+        <StageList key={retry} stage={c.stage} updates={c.updates} question={answeredOther ? null : c.question} onAnswer={onAnswer} answerSlot={pickerForm} />
       </div>
-      {pickerForm && (slot ? createPortal(pickerForm, slot) : <div className="mt-4 rounded-[18px] bg-lime px-5 py-4 text-[var(--ark-dark-100)]">{pickerForm}</div>)}
 
       {sendError && <p role="alert" className="ark-t-display-14 mt-4">{t('issues.sendError')}</p>}
 

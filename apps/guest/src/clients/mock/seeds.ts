@@ -90,8 +90,8 @@ const meta: Record<string, Meta> = {
 
 const questions: Record<string, GuestQuestion> = {
   'tkt-anna-heating': q('q-anna-entry', 'allow_entry', 'When can the technician come in?', [
-    { id: 'today-1600', label: 'Today 16:00', primary: true, kind: 'accept' },
-    { id: 'monday-0800', label: 'Monday 08:00', kind: 'accept' },
+    { id: 'today-1600', label: 'Today 16:00 (proposed)', primary: true, kind: 'accept' },
+    { id: 'monday-0800', label: 'Monday 08:00 (proposed)', kind: 'accept' },
     { id: 'home', label: "I'll be home", kind: 'accept' },
     { id: 'no-entry', label: "Don't enter", kind: 'decline' },
     { id: 'other-time', label: 'Other time', kind: 'other' },

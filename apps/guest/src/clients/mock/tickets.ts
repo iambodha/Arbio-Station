@@ -5,7 +5,7 @@ import { now } from '../../domain/clock';
 import { findReservation } from '../../domain/data';
 import { resolveUnit } from '../../domain/resolveUnit';
 import { mapTicketToGuestStage } from '../../domain/stage';
-import type { GuestAction, GuestCaseView, GuestQuestion, NewCaseInput, TicketServiceClient, UploadRef } from '../types';
+import type { GuestAction, GuestCaseView, GuestQuestion, GuestWindow, NewCaseInput, TicketServiceClient, UploadRef } from '../types';
 import { latency, createStore } from './store';
 import { SEEDS } from './seeds';
 import { updateBy } from './deadline';
@@ -59,8 +59,28 @@ function commit(s: State, t: Ticket, note: { title: string; body: string; type: 
 }
 
 const SLOTS: Record<string, string> = { 'today-1600': 'today 16:00', 'monday-0800': 'Monday 08:00' };
+const zoneOf = (unitId: string) => { try { return resolveUnit(unitId).timeZone; } catch { return 'Europe/Berlin'; } };
+const dayLabel = (day: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
 
-function applyAnswer(t: Ticket, q: GuestQuestion, optionId: string, note?: string): Ticket {
+/** Wall-clock day + HH:mm in `tz` → the instant. */
+function zoned(day: string, hhmm: string, tz: string): Date {
+  const guess = Date.parse(`${day}T${hhmm}:00Z`);
+  const wall = Date.parse(`${new Intl.DateTimeFormat('sv-SE', { timeZone: tz, dateStyle: 'short', timeStyle: 'medium' }).format(guess).replace(' ', 'T')}Z`);
+  return new Date(guess - (wall - guess));
+}
+
+/** When an entry answer starts, if it names a time (a slot or a proposed window). */
+function entryStart(optionId: string, win: GuestWindow | undefined, tz: string): { day: string; from: string } | null {
+  if (win) return { day: win.day, from: win.from };
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now());
+  if (optionId === 'today-1600') return { day: today, from: '16:00' };
+  if (optionId !== 'monday-0800') return null;
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7));
+  return { day: d.toISOString().slice(0, 10), from: '08:00' };
+}
+
+function applyAnswer(t: Ticket, q: GuestQuestion, optionId: string, note?: string, win?: GuestWindow): Ticket {
   const opt = q.options.find(o => o.id === optionId);
   const label = opt?.label ?? optionId;
   const by = updateBy(t.unitId);
@@ -71,19 +91,37 @@ function applyAnswer(t: Ticket, q: GuestQuestion, optionId: string, note?: strin
     case 'allow_entry': {
       // proposed only: a slot is not "scheduled" until staff confirm it
       const text = SLOTS[optionId] ? `You chose ${SLOTS[optionId]} (proposed). We confirm the time by ${by}.`
+        : opt?.kind === 'other' ? (win ? `You suggested ${dayLabel(win.day)}, ${win.from}–${win.to} (proposed). We confirm by ${by}.` : `You suggested another time (proposed). We confirm by ${by}.`)
         : optionId === 'home' ? `You will be home. We confirm the visit time by ${by}.`
         : `Understood, nobody will enter without you. We'll ask again by ${by}.`;
       return upd({ status: 'waiting', waitingOn: 'vendor', guestStatus: text }, text);
     }
     case 'confirm_fixed':
-      return opt?.kind === 'decline'
-        ? upd({ status: 'in-progress', waitingOn: undefined, guestStatus: `We reopened this. We'll update you by ${by}.` }, 'Reopened by guest', 'status')
-        : upd({ status: 'closed', waitingOn: undefined, guestStatus: 'Fixed. Thank you for confirming.' }, 'Confirmed fixed by guest.', 'status');
+      // only an explicit "yes" closes; anything else fails toward reopen
+      return opt?.kind === 'accept'
+        ? upd({ status: 'closed', waitingOn: undefined, guestStatus: 'Fixed. Thank you for confirming.' }, 'Confirmed fixed by guest.', 'status')
+        : upd({ status: 'in-progress', waitingOn: undefined, guestStatus: `We reopened this. We'll update you by ${by}.` }, 'Reopened by guest', 'status');
     default:
       return opt?.kind === 'decline'
         ? upd({ status: 'in-progress', waitingOn: undefined, guestStatus: `You declined this offer. We'll suggest another option by ${by}.` }, `You declined this offer. We'll suggest another option by ${by}.`)
         : upd({ status: 'waiting', waitingOn: 'approval', guestStatus: `Thanks, you chose: ${label}. We confirm by ${by}.` }, `You chose: ${label}. We confirm by ${by}.`);
   }
+}
+
+/** Simulated staff: confirms a proposed entry time a few seconds after the guest answers, so the demo shows a live stage change. */
+export const CONFIRM_AFTER_MS = 10_000;
+// ponytail: an in-page timer; a reload inside the 10 s loses the confirmation. The real ticket service confirms server-side.
+function scheduleConfirm(caseId: string, questionId: string, optionId: string, start: { day: string; from: string }) {
+  setTimeout(() => {
+    const s = store.get();
+    const q = s.questions[caseId], t = s.tickets.find(x => x.id === caseId);
+    if (!t || q?.id !== questionId || q.answeredOptionId !== optionId) return; // demo was reset or answered differently
+    const text = `Technician confirmed for ${dayLabel(start.day)} ${start.from}.`;
+    commit(s, {
+      ...t, status: 'waiting', waitingOn: 'vendor', dueBy: zoned(start.day, start.from, zoneOf(t.unitId)).toISOString(), guestStatus: 'Technician confirmed',
+      timeline: [...t.timeline, { at: now().toISOString(), actor: 'arbio-station', kind: 'guest-update', text, guestVisible: true }],
+    }, { type: 'issue', title: t.title, body: text });
+  }, CONFIRM_AFTER_MS);
 }
 
 /** Staff/system side: put a question to the guest (not part of the guest-facing client interface). */
@@ -116,9 +154,13 @@ export const mockTickets: TicketServiceClient = {
     if (!q || q.id !== action.questionId) throw new Error('unknown question');
     if (q.answeredOptionId) return view(s, t); // idempotent: second tap is a no-op
     if (!q.options.some(o => o.id === action.optionId)) throw new Error('unknown option');
-    const next = applyAnswer(t, q, action.optionId, action.note);
-    const answered = { ...q, answeredOptionId: action.optionId, answeredAt: now().toISOString() };
+    const isOther = q.options.find(o => o.id === action.optionId)?.kind === 'other';
+    const win = isOther ? action.window : undefined;
+    const next = applyAnswer(t, q, action.optionId, action.note, win);
+    const answered: GuestQuestion = { ...q, answeredOptionId: action.optionId, answeredAt: now().toISOString(), ...(win && { answeredWindow: win }) };
     store.set({ ...s, questions: { ...s.questions, [caseId]: answered } });
+    const start = q.kind === 'allow_entry' ? entryStart(action.optionId, win, zoneOf(t.unitId)) : null;
+    if (start) scheduleConfirm(caseId, q.id, action.optionId, start);
     return commit(store.get(), next, { type: 'decision', title: q.prompt, body: next.timeline.at(-1)!.text });
   },
   async createCase(input: NewCaseInput) {

@@ -6,13 +6,16 @@ export type GuestQuestion = {
   id: string; kind: 'allow_entry' | 'confirm_fixed' | 'accept_move' | 'accept_compensation' | 'pick_slot' | 'pay';
   prompt: string; detail?: string; options: { id: string; label: string; primary?: boolean; kind?: 'accept' | 'decline' | 'other' }[];
   proposed: boolean; answeredOptionId?: string; answeredAt?: string;
+  /** The window the guest proposed with an 'other' option (local day + HH:mm in the unit's zone). */
+  answeredWindow?: GuestWindow;
 };
+export type GuestWindow = { day: string; from: string; to: string };
 export type GuestCaseView = {
   id: string; reservationId: string; title: string; category: CaseCategory; stage: GuestStage;
   ownerLabel: string; nextMoment: { text: string; at?: string } | null; createdAt: string; updatedAt: string;
   updates: { at: string; text: string }[]; photos: UploadRef[]; question: GuestQuestion | null; urgent: boolean;
 };
-export type GuestAction = { questionId: string; optionId: string; note?: string; window?: { from: string; to: string } };
+export type GuestAction = { questionId: string; optionId: string; note?: string; window?: GuestWindow };
 export type NewCaseInput = {
   reservationId: string; category: CaseCategory; description: string; photos: UploadRef[];
   urgency: 'emergency' | 'urgent' | 'today' | 'can_wait'; selfFixTried: string[];

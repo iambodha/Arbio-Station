@@ -1,4 +1,5 @@
 import { useContext } from 'react';
+import type { ReactNode } from 'react';
 import type { GuestCaseView, GuestQuestion } from '../clients/types';
 import { STAGE_ORDER } from '../domain/stage';
 import type { GuestStage } from '../domain/stage';
@@ -15,6 +16,8 @@ type Props = {
   onAnswer?(optionId: string): void;
   /** Where "Waiting on you" is inserted when stage is waiting_on_you. Default 'understood'. */
   waitingAfter?: Step;
+  /** Passed into the lime AnswerBlock as its children. */
+  answerSlot?: ReactNode;
 };
 type Item = { stage: GuestStage; state: 'done' | 'current' | 'todo'; updates: Props['updates'] };
 
@@ -47,7 +50,7 @@ function build(stage: GuestStage, updates: Props['updates'], waitingAfter: Step)
 const DOT = { done: 'ink', current: 'amber', todo: 'ring' } as const;
 
 /** Approved design "V": stages and guest-visible updates in one vertical list; the lime answer sits under the current step. */
-export function StageList({ stage, updates, question, onAnswer, waitingAfter = 'understood' }: Props) {
+export function StageList({ stage, updates, question, onAnswer, waitingAfter = 'understood', answerSlot }: Props) {
   const t = useT();
   const tz = useContext(StayContext)?.stay.timeZone ?? 'Europe/Berlin';
   const items = build(stage, updates, waitingAfter);
@@ -68,7 +71,7 @@ export function StageList({ stage, updates, question, onAnswer, waitingAfter = '
             </p>
           ))}
           {it.state === 'current' && question && onAnswer && (
-            <div className="mt-3"><AnswerBlock variant="block" question={question} onAnswer={onAnswer} /></div>
+            <div className="mt-3"><AnswerBlock variant="block" question={question} onAnswer={onAnswer}>{answerSlot}</AnswerBlock></div>
           )}
         </li>
       ))}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import type { GuestQuestion } from '../clients/types';
 import { useT } from '../i18n/i18n';
 
@@ -10,6 +11,8 @@ type Props = {
   variant: 'pill' | 'block';
   /** Pill only: when set and there are more than two options, the secondary options collapse into one "Other options" link. */
   onMore?(): void;
+  /** Block only: extra content inside the lime block, under the options (e.g. a time-window form). */
+  children?: ReactNode;
 };
 
 // Lime is the same in light and dark, so everything on it is fixed ink.
@@ -18,7 +21,7 @@ const LINK = 'ark-focusable rounded-sm underline underline-offset-4 decoration-[
 const PRIMARY = 'ark-btn ark-btn-pill ark-focusable min-h-9 bg-[var(--ark-dark-100)] px-4 py-2 text-xs text-[var(--ark-light-100)]';
 
 /** The one place lime appears: we need the guest's answer. Taps are ignored after the first (no double answers). */
-export function AnswerBlock({ question, onAnswer, variant, onMore }: Props) {
+export function AnswerBlock({ question, onAnswer, variant, onMore, children }: Props) {
   const t = useT();
   const [sentFor, setSentFor] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -60,6 +63,7 @@ export function AnswerBlock({ question, onAnswer, variant, onMore }: Props) {
       <p className="ark-t-display-16">{proposed}{question.prompt}</p>
       {question.detail && <p className="ark-t-display-14 opacity-70">{question.detail}</p>}
       <div className="mt-2">{actions}</div>
+      {children}
     </div>
   );
 }
