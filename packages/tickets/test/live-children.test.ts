@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultConfig } from '../src/config/index.js';
 import { childCaseRef, parentSummaryOf } from '../src/core/tree.js';
+import { detectLowLockBatteries } from '../src/detectors/lock-battery.js';
 import type { Case } from '../src/domain/case.js';
 import type { CaseEvent } from '../src/domain/events.js';
 import { closeBlockers } from '../src/domain/status.js';
@@ -289,6 +290,20 @@ describe('live child cases under a building incident', () => {
       ),
     );
     expect(twice).toEqual(once);
+  });
+
+  it('a proactive case for the same guest (lock battery) stays separate from the incident child', async () => {
+    const t = await tree();
+    const [lock] = detectLowLockBatteries(
+      t.world.service.data,
+      t.world.clock.now(),
+      t.world.service.config,
+    );
+    if (!lock) throw new Error('expected the lock battery detector to fire for Studio 11');
+    const opened = must(await t.world.service.openOrAttach(lock));
+    expect(opened.case.id).not.toBe(t.danielId);
+    expect(opened.case.parentId).toBeNull();
+    expect((await get(t, t.danielId)).subtickets.map((s) => s.kind)).toEqual(['contact_guest']);
   });
 
   it('syncs are system-only and checked against the tree', async () => {

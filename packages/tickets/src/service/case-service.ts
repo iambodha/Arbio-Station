@@ -581,10 +581,12 @@ export class CaseService {
   ): Promise<Result<CaseResult, DomainError>> {
     if (this.#byDedupeKey.has(proposal.dedupeKey)) return this.openProactive(proposal, actor);
     const reservationIds = new Set(proposal.affectedReservations.map((r) => r.reservationId));
+    // Incidents and their live child cases are not targets: they track one building problem.
     const open = (await this.list()).filter(
       (c) =>
         !isTerminal(c.status) &&
         c.scope !== 'building' &&
+        c.parentId === null &&
         c.refs.reservationIds.some((r) => reservationIds.has(r)),
     );
     const ownCase = (c: Case) =>

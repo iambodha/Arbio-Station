@@ -127,6 +127,24 @@ describe('ClaimTicket (root ticket or subticket)', () => {
     });
     expect(lastPolicy(byBot.events)).toMatchObject({ allowed: false, rule: 'actor_not_allowed' });
   });
+
+  it('nothing in a closed, cancelled or merged ticket can be claimed or handed over', async () => {
+    const world = await makeWorld();
+    const { c, taskId } = await withTask(world);
+    await run(world, { type: 'Cancel', caseId: c.id, actor: lena, reason: 'Duplicate' });
+    for (const ticketId of [c.id, taskId]) {
+      expect(
+        mustFail(
+          await world.service.execute({
+            type: 'ClaimTicket',
+            caseId: c.id,
+            actor: sophie,
+            ticketId,
+          }),
+        ).code,
+      ).toBe('CASE_IS_TERMINAL');
+    }
+  });
 });
 
 describe('ReleaseTicket', () => {

@@ -56,8 +56,8 @@ interface TicketTarget {
 }
 
 const resolveTicket = (c: Case, ticketId: string): Result<TicketTarget, DomainError> => {
+  if (isTerminal(c.status)) return err(domainError('CASE_IS_TERMINAL', `Case is ${c.status}`));
   if (ticketId === c.id) {
-    if (isTerminal(c.status)) return err(domainError('CASE_IS_TERMINAL', `Case is ${c.status}`));
     return ok({
       id: c.id,
       kind: 'root',
