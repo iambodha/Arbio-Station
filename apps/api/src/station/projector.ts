@@ -23,6 +23,7 @@ import {
   setCheckpoint,
   type TeamQueueEntry,
   type TicketTreeRow,
+  TicketTreeRowSchema,
   upsertBuildingView,
   upsertTicketTreeRows,
 } from '../db/read-models.js';
@@ -67,7 +68,7 @@ const rootRow = (c: Case): TicketTreeRow => ({
   dueAt: c.dueAt,
   nextActor: c.nextActor,
   buildingId: c.refs.buildingId,
-  snapshot: json(c),
+  snapshot: TicketTreeRowSchema.shape.snapshot.parse(json(c)),
   updatedAt: c.updatedAt,
 });
 

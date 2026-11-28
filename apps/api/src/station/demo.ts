@@ -6,6 +6,8 @@ import {
   DEMO_SITUATIONS,
   type DemoIntake,
   type DomainError,
+  domainError,
+  err,
   isTerminal,
   type Result,
   type SimulatedClock,
@@ -32,15 +34,31 @@ export interface AdvanceReport {
 }
 
 /** One scripted input through the real intake path (same Zod schemas, same handlers). */
-export const runDemoIntake = (
+export const runDemoIntake = async (
   station: Station,
   intake: DemoIntake,
 ): Promise<Result<IntakeResult, DomainError>> => {
   switch (intake.kind) {
     case 'guest_case':
       return station.intakeGuestCase(intake.payload);
-    case 'intent':
+    case 'intent': {
+      if (intake.ticketExtractionId) {
+        const matches = (await station.tickets()).filter(
+          (c) =>
+            c.refs.reservationIds.includes(intake.payload.reservationId) &&
+            c.factsHistory.some((f) => f.extractionId === intake.ticketExtractionId),
+        );
+        if (matches.length !== 1)
+          return err(
+            domainError(
+              'UNKNOWN_TICKET',
+              'Scripted extraction reference must identify exactly one case',
+            ),
+          );
+        return station.intakeIntent({ ...intake.payload, ticketId: matches[0]?.id });
+      }
       return station.intakeIntent(intake.payload);
+    }
     case 'external_event':
       return station.intakeExternalEvent(intake.payload);
     case 'job_change':
@@ -84,9 +102,11 @@ const noteFor = async (
 ) => {
   const reservationId = event.refs.reservationResourceId;
   if (!reservationId) return null;
-  const ticket = (await station.tickets()).find(
+  const candidates = (await station.tickets()).filter(
     (t) => !isTerminal(t.status) && t.refs.reservationIds.includes(reservationId),
   );
+  if (candidates.length !== 1) return null;
+  const ticket = candidates[0];
   if (!ticket) return null;
   return station.intakeExternalEvent({
     schemaVersion: 1,

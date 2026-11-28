@@ -11,7 +11,6 @@ import {
   type CaseEvent,
   CaseService,
   type Clock,
-  CODE_RELEASE_ACTIONS,
   type CommandInput,
   type CoreConfig,
   checkRepair,
@@ -32,7 +31,6 @@ import {
   type Intent,
   IntentSchema,
   intentFactCommands,
-  isConsentSatisfied,
   isTerminal,
   type LearningCommandInput,
   type LearningEvent,
@@ -231,8 +229,8 @@ const duplicateOf = (ticket: Case, proposal: Proposal): boolean => {
  *   concurrency still guards the streams).
  * - After every write the projector runs, and only then are /stream notices published, so a
  *   client that refetches on a notice reads the new state.
- * - Proposals are recorded, never executed: a person decides on the card. Without a person,
- *   only safe_auto actions run, and one_tap actions once a person approved them.
+ * - Legacy proposals/approvals never execute effects. The new cases service writes durable
+ *   execution work and only workers with receipts (or explicit staff assertions) confirm it.
  */
 export class Station {
   readonly #deps: StationDeps;
@@ -245,8 +243,6 @@ export class Station {
   #stationVersion = 0;
   /** Refs of occupancy changes already recorded (external event ids, executed actions). */
   readonly #occupancyRefs = new Set<string>();
-  /** Events up to here were scanned for executed moves and extensions. */
-  #scanPosition = 0;
   #changes: OccupancyChange[] = [];
   #data: ArbioDataSource;
   #queue: Promise<unknown> = Promise.resolve();
@@ -873,27 +869,10 @@ export class Station {
     };
   }
 
-  /** A second extraction of the same open conversation updates the facts instead of opening. */
+  /** Legacy extraction has no problem fingerprint. Never infer identity from its title/category. */
   async #openOrUpdate(svc: CaseService, g: GuestCaseInput): Promise<Result<string, DomainError>> {
-    const open = (await svc.list()).filter(
-      (c) => !isTerminal(c.status) && c.refs.reservationIds.includes(g.reservationId),
-    );
-    // Same conversation, or the same problem already open for this guest (e.g. a proactive
-    // lock-battery case when the guest then reports the lockout): one problem, one ticket.
-    const existing =
-      open.find((c) => c.linkedConversationIds.includes(g.conversationId)) ??
-      open.find(
-        (c) => c.ticketKind === 'case' && c.scope !== 'building' && c.category === g.category,
-      );
-    if (existing) {
-      const updated = await svc.execute({
-        type: 'UpdateFacts',
-        caseId: existing.id,
-        actor: EXTRACTION_BOT,
-        guestCase: g,
-      });
-      return updated.ok ? ok(existing.id) : updated;
-    }
+    // Intake-log idempotency handles repeated extraction ids. W2's structured interpretation
+    // goes through CorrelationService; explicit named commands can still update legacy facts.
     const opened = await svc.openFromGuestCase(g, EXTRACTION_BOT);
     return opened.ok ? ok(opened.value.case.id) : opened;
   }
@@ -999,104 +978,8 @@ export class Station {
     return recorded;
   }
 
-  /**
-   * Runs what needs no further person: safe_auto actions, and one_tap actions a person already
-   * approved (the tap was the decision) once owner consent allows it. Never an action that
-   * hands out a code (ReleaseBackupCode only), never human_only.
-   */
-  async #autoExecute(svc: CaseService): Promise<void> {
-    for (const c of await svc.list()) {
-      if (isTerminal(c.status)) continue;
-      for (const a of c.actions) {
-        if (CODE_RELEASE_ACTIONS.includes(a.type)) continue;
-        const safe = a.tier === 'safe_auto' && a.state === 'proposed';
-        const tapped = a.tier === 'one_tap' && a.state === 'approved' && isConsentSatisfied(c, a);
-        if (!safe && !tapped) continue;
-        const r = await svc.execute({
-          type: 'ExecuteAction',
-          caseId: c.id,
-          actor: SYSTEM_ACTOR,
-          actionId: a.id,
-        });
-        if (!r.ok) this.#deps.logger.warn('action not executed', { errorCode: r.error.code });
-      }
-    }
-  }
-
-  /**
-   * After every write: run what needs no person, then turn executed moves and extensions into
-   * occupancy changes (spec: re-run priority on every occupancy change), then run again.
-   */
-  async #afterWrite(): Promise<void> {
-    for (let round = 0; round < 3; round++) {
-      const { svc, config } = await this.#service();
-      await this.#autoExecute(svc);
-      const changes = await this.#executedOccupancyChanges(svc);
-      if (changes.length === 0) return;
-      for (const { change, ref, approvedBy } of changes) {
-        await this.#applyOccupancy(config, change, ref, SYSTEM_ACTOR, approvedBy);
-      }
-    }
-  }
-
-  /** Executed relocate_guest / extend_stay actions not yet recorded as occupancy changes. */
-  async #executedOccupancyChanges(
-    svc: CaseService,
-  ): Promise<{ change: OccupancyChange; ref: string; approvedBy: string | null }[]> {
-    const out: { change: OccupancyChange; ref: string; approvedBy: string | null }[] = [];
-    let byId: Map<string, Case> | null = null;
-    for (;;) {
-      const batch = await this.#all.readAll({ afterPosition: this.#scanPosition, limit: 1000 });
-      if (batch.length === 0) break;
-      for (const { position, event } of batch) {
-        this.#scanPosition = position;
-        if (!('caseId' in event)) continue;
-        const ref = `${event.caseId}:${event.seq}`;
-        if (this.#occupancyRefs.has(ref)) continue;
-        let raw: unknown = null;
-        if (
-          event.type === 'ReservationChangeRecorded' &&
-          event.payload.change.kind === 'extension'
-        ) {
-          raw = {
-            kind: 'extension',
-            reservationId: event.payload.change.reservationId,
-            newDepartureDate: event.payload.change.newDepartureDate,
-          };
-        } else if (event.type === 'ActionExecuted') {
-          byId ??= new Map((await svc.list()).map((c) => [c.id, c]));
-          const action = byId
-            .get(event.caseId)
-            ?.actions.find((a) => a.id === event.payload.actionId);
-          const p = action?.params;
-          if (
-            action?.type === 'relocate_guest' &&
-            p &&
-            typeof p.reservationId === 'string' &&
-            typeof p.toUnitId === 'string'
-          ) {
-            const tz = this.#data.resolveUnit(p.toUnitId)?.timeZone ?? 'Europe/Berlin';
-            const from = typeof p.from === 'string' ? new Date(p.from) : new Date(event.occurredAt);
-            raw = {
-              kind: 'relocation',
-              reservationId: p.reservationId,
-              toUnitId: p.toUnitId,
-              fromDate: new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(from),
-            };
-          }
-        }
-        if (!raw) continue;
-        const change = validateOccupancyChange(this.#data, {
-          ...(raw as object),
-          at: event.occurredAt,
-          source: { file: 'event', id: ref, note: event.type },
-        });
-        if (change.ok) out.push({ change: change.value, ref, approvedBy: event.approvedBy });
-        else this.#deps.logger.warn('occupancy change not valid', { errorCode: change.error.code });
-      }
-    }
-    return out;
-  }
+  /** Legacy writes never claim external effects. Durable workers own execution via cases. */
+  async #afterWrite(): Promise<void> {}
 
   #occupancyChangeOf(event: ExternalEventInput): Result<OccupancyChange, DomainError> | null {
     const at = event.occurredAt;
