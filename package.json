@@ -8,22 +8,25 @@
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "pnpm --filter @arbio-station/api dev",
+    "dev:voice": "pnpm --filter @arbio-station/voice dev:server",
+    "dev:guest": "pnpm --filter @arbio-station/guest dev",
+    "dev:ops": "pnpm --filter @arbio-station/ops dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && pnpm test:scripts",
+    "test:scripts": "node --test \"scripts/test/*.test.mjs\"",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
-    "dev:api": "pnpm --filter @arbio-station/api dev",
-    "dev:voice": "pnpm --filter @arbio-station/voice dev:server",
-    "e2e": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/e2e.ts",
-    "e2e:local": "pnpm --dir apps/api exec tsx ../../scripts/e2e-local.ts",
-    "start": "pnpm --filter @arbio-station/api start",
-    "demo:login": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/demo-login.ts",
-    "verify": "pnpm verify:scripts && pnpm build && pnpm typecheck && pnpm lint && pnpm test",
-    "verify:scripts": "node --check scripts/dev.mjs && node --experimental-transform-types --check scripts/check-env.ts && node --experimental-transform-types --check scripts/e2e-local.ts",
-    "dev": "node scripts/dev.mjs",
-    "check:env": "node --experimental-transform-types scripts/check-env.ts",
-    "dev:guest": "pnpm --filter @arbio-station/guest dev",
-    "dev:ops": "pnpm --filter @arbio-station/ops dev"
+    "smoke": "node scripts/smoke.mjs",
+    "verify": "pnpm verify:scripts && pnpm build && pnpm check && pnpm smoke",
+    "verify:scripts": "node --check scripts/dev.mjs && node --check scripts/smoke.mjs && node --check scripts/lib/proxy.mjs && node --check scripts/lib/processes.mjs && node --check scripts/lib/env-spec.mjs && node --experimental-strip-types --disable-warning=ExperimentalWarning --check scripts/check-env.ts",
+    "check:env": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/check-env.ts",
+    "staff:create": "pnpm --filter @arbio-station/api staff:create --",
+    "staff:reset": "pnpm --filter @arbio-station/api staff:reset --"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9"
   }
 }
