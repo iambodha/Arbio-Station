@@ -202,8 +202,6 @@ export interface OperationDef {
   readonly ifMatch?: boolean;
   /** Additional documented error types (beyond the defaults derived from the operation). */
   readonly errors?: readonly ErrorType[];
-  /** 'none' only for Better Auth credential exchange (replaying a sign-in must not replay a session). */
-  readonly idempotency?: 'required' | 'none';
   /** Staff operations normally need a TOTP-verified session; false for the 2FA bootstrap steps. */
   readonly mfaRequired?: boolean;
   /**
@@ -307,7 +305,6 @@ const platform: readonly OperationDef[] = [
     module: 'platform',
     audience: PUBLIC,
     scopes: [],
-    idempotency: 'none',
     summary: 'Staff sign-in, password step',
     description:
       'Rate-limited. TOTP-enrolled account: NO session is created; the twoFactorChallenge cookie is set and the body is {twoFactorRedirect: true}; continue with verifyTotp. Account not yet enrolled: a staffSession that is not MFA-verified is set; it only reaches the 2FA bootstrap operations (enableTwoFactor, getTotpUri, verifyTotp, signOut).',
@@ -323,7 +320,6 @@ const platform: readonly OperationDef[] = [
     module: 'platform',
     audience: STAFF,
     scopes: [],
-    idempotency: 'none',
     mfaRequired: false,
     twoFactorChallenge: true,
     summary: 'Staff sign-in, TOTP step',
@@ -341,7 +337,6 @@ const platform: readonly OperationDef[] = [
     module: 'platform',
     audience: STAFF,
     scopes: [],
-    idempotency: 'none',
     mfaRequired: false,
     summary: 'Start TOTP enrolment',
     body: B.PasswordConfirmationRequestSchema,
@@ -356,7 +351,6 @@ const platform: readonly OperationDef[] = [
     module: 'platform',
     audience: STAFF,
     scopes: [],
-    idempotency: 'none',
     mfaRequired: false,
     summary: 'Get the TOTP URI again',
     body: B.PasswordConfirmationRequestSchema,
@@ -382,7 +376,6 @@ const platform: readonly OperationDef[] = [
     module: 'platform',
     audience: STAFF,
     scopes: [],
-    idempotency: 'none',
     mfaRequired: false,
     summary: 'Sign out',
     success: json(B.SuccessSchema),
@@ -1932,5 +1925,32 @@ export const colonPath = (path: string): string => path.replace(/\{([A-Za-z0-9_]
 export const pathParamsOf = (path: string): readonly string[] =>
   [...path.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1] as string);
 
+/**
+ * The ONLY non-GET operations without Idempotency-Key (ADR 0005, W0-fix1 amendment), keyed by
+ * operationId with the reason. Every other non-GET operation requires the header; tests pin this set.
+ */
+export const IDEMPOTENCY_EXEMPTIONS: ReadonlyMap<string, string> = new Map([
+  [
+    'signInEmail',
+    'Credential exchange: no principal exists yet to scope a key to, and a replay would hand out another challenge/session.',
+  ],
+  [
+    'verifyTotp',
+    'Credential exchange: the challenge is single-use and a replayed response would re-issue a session cookie.',
+  ],
+  [
+    'enableTwoFactor',
+    'Secret-bearing response (totpURI): a replay store would persist the TOTP shared secret. A retry rotates the pending (unverified) secret; only the latest URI verifies.',
+  ],
+  [
+    'getTotpUri',
+    'Secret-bearing response (totpURI) and no side effect (a read that needs the password).',
+  ],
+  [
+    'signOut',
+    'Naturally idempotent: a retry ends an already ended session, and after success no principal is left to scope a key to.',
+  ],
+]);
+
 export const idempotencyOf = (op: OperationDef): 'required' | 'none' =>
-  op.idempotency ?? (op.method === 'get' ? 'none' : 'required');
+  op.method === 'get' || IDEMPOTENCY_EXEMPTIONS.has(op.operationId) ? 'none' : 'required';

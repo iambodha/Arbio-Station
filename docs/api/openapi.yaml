@@ -21,7 +21,7 @@ info:
     - **Time** is ISO-8601 UTC with `Z` (`2026-11-28T09:00:00.000Z`). Stay dates/times are local to the property and always come with its IANA time zone. Money is integer minor units + ISO 4217 currency.
     - **Pagination**: `?cursor=&limit=` → `{ "data": [...], "meta": { "nextCursor": "..." | null, "limit": 50, "hasMore": true | false } }`. Cursors are opaque. Default limit 50, max 200. Single-resource responses stay bare objects.
     - **Errors**: RFC 9457 `application/problem+json` (`ProblemDetails`) with a stable snake_case `type` code (`ErrorType`). Clients branch on `type`. Validation errors list paths, never input values. Every response carries `X-Request-Id`.
-    - **Idempotency**: `Idempotency-Key` is REQUIRED on every non-GET call (exception: Better Auth credential exchange under `/v1/auth`). Same key + same body replays the original response (`Idempotency-Replayed: true`); same key + different body → 422 `idempotency_key_reused`; still running → 409 `idempotency_in_progress`. Conversation turns use `<turnId>:<revision>`; intake uses the source event id.
+    - **Idempotency**: `Idempotency-Key` is REQUIRED on every non-GET call. The only exemptions are listed by operationId with their reason (`x-idempotency-exemption`): `signInEmail`, `verifyTotp` (credential exchange), `enableTwoFactor`, `getTotpUri` (responses carry the TOTP secret, which must not be stored for replay) and `signOut` (naturally idempotent). Same key + same body replays the original response (`Idempotency-Replayed: true`); same key + different body → 422 `idempotency_key_reused`; still running → 409 `idempotency_in_progress`. Conversation turns use `<turnId>:<revision>`; intake uses the source event id.
     - **Concurrency**: case commands accept `If-Match: "<version>"` (ETag of GET /v1/cases/{caseId}); stale → 412 `version_conflict`. Invalid state-machine moves → 409 `invalid_transition`.
     - **Async work**: `202 Accepted` means durably stored and processing, never "done". Outcomes arrive as events (an action is only confirmed by a receipt or an explicit human assertion).
     - **Streams**: Server-Sent Events. Each frame has `id: <cursor>`, `event: <type>` and `data: {"id","type","occurredAt","data"}`. Resume with `Last-Event-ID` (or `?cursor=` on first connect); replay never re-runs actions; dedupe by `id`. Frames additionally carry eventId = id plus resource/action derived from the dotted type (change notices use data.eventType). Keep-alive comment every 15 s.
@@ -1680,6 +1680,8 @@ paths:
       x-required-scopes: []
       x-module: platform
       x-idempotency: none
+      x-idempotency-exemption: "Credential exchange: no principal exists yet to scope a key to, and a
+        replay would hand out another challenge/session."
       x-error-types:
         - bad_request
         - internal_error
@@ -1721,6 +1723,8 @@ paths:
       x-required-scopes: []
       x-module: platform
       x-idempotency: none
+      x-idempotency-exemption: "Naturally idempotent: a retry ends an already ended session, and after
+        success no principal is left to scope a key to."
       x-mfa-required: false
       x-error-types:
         - forbidden
@@ -1771,6 +1775,9 @@ paths:
       x-required-scopes: []
       x-module: platform
       x-idempotency: none
+      x-idempotency-exemption: "Secret-bearing response (totpURI): a replay store would persist the TOTP
+        shared secret. A retry rotates the pending (unverified) secret; only the latest URI
+        verifies."
       x-mfa-required: false
       x-error-types:
         - bad_request
@@ -1823,6 +1830,7 @@ paths:
       x-required-scopes: []
       x-module: platform
       x-idempotency: none
+      x-idempotency-exemption: Secret-bearing response (totpURI) and no side effect (a read that needs the password).
       x-mfa-required: false
       x-error-types:
         - bad_request
@@ -1881,6 +1889,8 @@ paths:
       x-required-scopes: []
       x-module: platform
       x-idempotency: none
+      x-idempotency-exemption: "Credential exchange: the challenge is single-use and a replayed response
+        would re-issue a session cookie."
       x-mfa-required: false
       x-error-types:
         - bad_request
@@ -21923,10 +21933,11 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: "Required on every non-GET call. Same key + same body → the original response is
-        replayed (Idempotency-Replayed: true). Same key + different body → 422
-        idempotency_key_reused. Concurrent duplicate → 409 idempotency_in_progress. Keys are scoped
-        to tenant + principal and kept ≥ 24 h (turns: for the conversation lifetime)."
+      description: "Required on every non-GET call (except the few operations marked
+        x-idempotency-exemption). Same key + same body → the original response is replayed
+        (Idempotency-Replayed: true). Same key + different body → 422 idempotency_key_reused.
+        Concurrent duplicate → 409 idempotency_in_progress. Keys are scoped to tenant + principal
+        and kept ≥ 24 h (turns: for the conversation lifetime)."
       schema:
         $ref: "#/components/schemas/IdempotencyKey"
     IfMatch:

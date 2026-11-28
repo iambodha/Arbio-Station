@@ -5,6 +5,7 @@ import type { Audience } from '../scopes.js';
 import { CONVENTIONS_MARKDOWN } from './conventions.js';
 import {
   API_TAGS,
+  IDEMPOTENCY_EXEMPTIONS,
   idempotencyOf,
   OPERATIONS,
   type OperationDef,
@@ -259,6 +260,8 @@ const operationObject = (op: OperationDef, queryLeaves: Map<z.ZodType, JsonSchem
   operation['x-required-scopes'] = [...op.scopes];
   operation['x-module'] = op.module;
   operation['x-idempotency'] = idempotency;
+  const exemption = op.method === 'get' ? undefined : IDEMPOTENCY_EXEMPTIONS.get(op.operationId);
+  if (exemption) operation['x-idempotency-exemption'] = exemption;
   if (op.audience === 'staff') operation['x-mfa-required'] = op.mfaRequired !== false;
   if (op.demoOnly) operation['x-demo-only'] = true;
   operation['x-error-types'] = [...errorTypes];
@@ -336,7 +339,7 @@ export const buildOpenApiDocument = (): JsonObject => {
           in: 'header',
           required: true,
           description:
-            'Required on every non-GET call. Same key + same body → the original response is replayed (Idempotency-Replayed: true). Same key + different body → 422 idempotency_key_reused. Concurrent duplicate → 409 idempotency_in_progress. Keys are scoped to tenant + principal and kept ≥ 24 h (turns: for the conversation lifetime).',
+            'Required on every non-GET call (except the few operations marked x-idempotency-exemption). Same key + same body → the original response is replayed (Idempotency-Replayed: true). Same key + different body → 422 idempotency_key_reused. Concurrent duplicate → 409 idempotency_in_progress. Keys are scoped to tenant + principal and kept ≥ 24 h (turns: for the conversation lifetime).',
           schema: ref('IdempotencyKey'),
         },
         IfMatch: {

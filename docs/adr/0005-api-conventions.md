@@ -25,7 +25,8 @@
   Every `/v1` error — including ones raised by shared middleware — is problem+json; legacy routes keep
   `{ error: { code, message } }` until they are removed.
 - **Idempotency-Key** on every non-GET call (only Better Auth credential exchange is exempt, because
-  replaying a sign-in would replay a session). Same key + body → replay with `Idempotency-Replayed: true`;
+  replaying a sign-in would replay a session; narrowed to an explicit operationId allow-list by the
+  W0-fix1 amendment). Same key + body → replay with `Idempotency-Replayed: true`;
   different body → 422 `idempotency_key_reused`; in flight → 409. Turns: `<turnId>:<revision>`. Intake:
   the source event id.
 - **Concurrency:** `ETag` = case version on GET; `If-Match` on case commands; stale → 412.
@@ -84,3 +85,18 @@ Review R-W0 / gate Q-W0 corrections:
   `staffSession` with `x-mfa-required: false`. `SignInEmailResponse` documents both password-step
   outcomes. `apps/api/test/auth.test.ts` pins the cookie names to the contract constants
   `TWO_FACTOR_CHALLENGE_COOKIE` / `STAFF_SESSION_COOKIE`.
+- **Idempotency exemptions are an explicit allow-list**, not "everything under `/v1/auth`".
+  `IDEMPOTENCY_EXEMPTIONS` (operationId → reason, emitted as `x-idempotency-exemption`) is the only
+  source; every other non-GET operation, including any future `/v1/auth/*` route, requires
+  `Idempotency-Key`. Tests pin the exact set:
+  - `signInEmail` — credential exchange. Keys are scoped to tenant + principal and no principal exists
+    yet; a replayed response would hand out another challenge/session.
+  - `verifyTotp` — credential exchange. The challenge is single-use; a replayed response would re-issue
+    a session cookie.
+  - `enableTwoFactor` — the response carries `totpURI` (the TOTP shared secret). A replay store would
+    persist a second copy of an MFA secret. A retry rotates the pending, still unverified secret, and
+    only the latest URI verifies, so a duplicate call is harmless.
+  - `getTotpUri` — secret-bearing response as above, and no side effect (a read gated by the password).
+  - `signOut` — naturally idempotent (ending an ended session is a no-op), and after success no
+    principal is left to scope a key to.
+  Removing an entry makes the header required for that operation; adding one needs this ADR.

@@ -8,8 +8,11 @@ import {
   API_TAGS,
   buildOpenApiDocument,
   componentRegistry,
+  IDEMPOTENCY_EXEMPTIONS,
   idempotencyOf,
   OPERATIONS,
+  type OperationDef,
+  operationById,
   PATH_PARAMS,
   pathParamsOf,
   SCOPES,
@@ -159,19 +162,42 @@ describe('operations', () => {
     }
   });
 
-  it('requires Idempotency-Key on every non-GET mutation (only Better Auth exchange is exempt)', () => {
+  it('requires Idempotency-Key on every non-GET call except the explicit, justified allow-list', () => {
+    // Exactly these, each justified in ADR 0005 (W0-fix1 amendment). Adding one is a reviewed decision.
+    expect([...IDEMPOTENCY_EXEMPTIONS.keys()].sort()).toEqual(
+      ['enableTwoFactor', 'getTotpUri', 'signInEmail', 'signOut', 'verifyTotp'].sort(),
+    );
+    for (const reason of IDEMPOTENCY_EXEMPTIONS.values()) expect(reason.length).toBeGreaterThan(20);
+    const exemptInSpec: string[] = [];
     for (const { path, method, op } of operations) {
       if (method === 'get') continue;
+      const id = String(op.operationId);
       const params = (op.parameters as Json[] | undefined) ?? [];
       const hasKey = params.some((p) => p.$ref === '#/components/parameters/IdempotencyKey');
-      if (op['x-idempotency'] === 'none') expect(path.startsWith('/v1/auth/'), path).toBe(true);
-      else expect(hasKey, `${method} ${path}`).toBe(true);
-    }
-    for (const o of OPERATIONS) {
-      if (o.method !== 'get' && !o.path.startsWith('/v1/auth/')) {
-        expect(idempotencyOf(o), o.operationId).toBe('required');
+      if (op['x-idempotency'] === 'none') {
+        exemptInSpec.push(id);
+        expect(hasKey, id).toBe(false);
+        expect(op['x-idempotency-exemption'], id).toBe(IDEMPOTENCY_EXEMPTIONS.get(id));
+      } else {
+        expect(hasKey, `${method} ${path}`).toBe(true);
+        expect(op['x-idempotency-exemption'], id).toBeUndefined();
       }
     }
+    expect(exemptInSpec.sort()).toEqual([...IDEMPOTENCY_EXEMPTIONS.keys()].sort());
+    for (const o of OPERATIONS) {
+      const expected = o.method === 'get' || IDEMPOTENCY_EXEMPTIONS.has(o.operationId);
+      expect(idempotencyOf(o), o.operationId).toBe(expected ? 'none' : 'required');
+    }
+    // Being under /v1/auth/ is no longer an exemption by itself; prototype keys never match.
+    const probe = (over: Partial<OperationDef>): OperationDef => ({
+      ...operationById('signOut'),
+      ...over,
+    });
+    expect(idempotencyOf(probe({ operationId: 'newAuthThing', path: '/v1/auth/new-thing' }))).toBe(
+      'required',
+    );
+    expect(idempotencyOf(probe({ operationId: 'constructor' }))).toBe('required');
+    expect(idempotencyOf(probe({ operationId: '__proto__' }))).toBe('required');
   });
 
   it('documents problem+json errors and a default response everywhere', () => {
