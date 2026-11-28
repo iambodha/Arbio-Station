@@ -1,21 +1,28 @@
-**/node_modules
-**/dist
+# Build context for infra/docker/*.Dockerfile (context = repo root).
+# Never send secrets, local data or build output to the Docker daemon.
 **/.env
 **/.env.*
 !**/.env.example
-.git
-.githooks
-.claude
 secrets
 .secrets
+**/.secrets
+**/.data
 **/.pglite
+**/node_modules
+**/dist
 **/coverage
+**/playwright-report
+**/test-results
 **/*.log
-.DS_Store
-apps/guest/*
-!apps/guest/package.json
-apps/ops/*
-!apps/ops/package.json
+**/.DS_Store
+
+# Not needed by any image.
+.git
+.githooks
+.github
+.claude
 docs
-apps/voice/*
-!apps/voice/package.json
+infra/docker
+docker-compose.yml
+apps/voice/graphify-out
+**/.superpowers
