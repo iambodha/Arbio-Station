@@ -20,17 +20,17 @@ Open a booking at `http://localhost:5174/` (reservation ID or booking reference)
 
 ## Demo mode
 
-Add `?demo=1` to any URL (or press Ctrl/Cmd+Shift+D). A small "Demo" link appears bottom right. It opens the guest switcher:
+Add `?demo=1` to any URL (or press Ctrl/Cmd+Shift+D). A small "Demo" link appears bottom right. It opens the guest switcher, which also sets the demo clock. Typing a reference on `/` opens the stay but keeps the current clock, so use the switcher for a demo.
 
-| Preset | What it shows |
-|---|---|
-| Anna, 28 Nov 10:00 | Boiler F.28. Lime "When can the technician come in?" on Home and in the issue. Pick a slot or "Other time": about 10 s later the mock confirms it and the issue moves to "Scheduled" by itself. |
-| Daniel, 28 Nov 18:30 | Late arrival; lock battery case with a deadline tonight. |
-| Carlos, 28 Nov 15:50 | Three open issues (washer, cleaning, garage remote), washer out of order in the guide. |
-| Carlos, 30 Nov 20:00 | Home warns that the house door code changes at midnight. |
-| Arjun, 28 Nov 12:00 | Requests: extending to 7 Dec is not available, Hofgarten Top 12 is offered instead. |
-| Laura, 28 Nov 11:00 (IT) | Italian UI; parking held until 1 Dec 18:00 with a demo payment; cot and high chair being checked. |
-| Owen, 28 Nov 15:00 | After the stay: lime "Do you accept a partial refund?" (proposed amount). |
+| Preset | Reference | What it shows |
+|---|---|---|
+| Anna, 28 Nov 10:00 | `rsv-3eeb36b503f1` | Boiler F.28. Lime "When can the technician come in?" on Home and in the issue. Pick a slot or "Other time": about 10 s later the mock confirms it and the issue moves to "Scheduled" by itself. |
+| Daniel, 28 Nov 18:30 | `rsv-198d6c3f0eda` | Late arrival; lock battery case with a deadline tonight. |
+| Carlos, 28 Nov 15:50 | `rsv-7d4f21c4d58c` | Three open issues (washer, cleaning, garage remote), washer out of order in the guide. |
+| Carlos, 30 Nov 20:00 | `rsv-7d4f21c4d58c` | Home warns that the house door code changes at midnight. |
+| Arjun, 28 Nov 12:00 | `rsv-42e3c5922f83` | Requests: extending to 7 Dec is not available, Hofgarten Top 12 is offered instead. |
+| Laura, 28 Nov 11:00 (IT) | `rsv-0a334b7e3d49` | Italian UI; parking held until 1 Dec 18:00 with a demo payment; cot and high chair being checked. |
+| Owen, 28 Nov 15:00 | `rsv-4008fed7aa7f` | After the stay: lime "Do you accept a partial refund?" (proposed amount). |
 
 A preset sets the demo clock (`arbio.demoNow` in localStorage) and reloads. Answers, new issues and requests persist across reloads; "Reset demo" in the switcher clears them (the clock stays). `VITE_DEMO_NOW` sets the default clock.
 
