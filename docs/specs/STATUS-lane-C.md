@@ -3,7 +3,7 @@
 Branch `lane-c`, based on `ticket-system` (step 0, `55eb55b`). Only `apps/api/**` and this file
 changed. No new dependencies; only `apps/api/package.json` scripts changed.
 
-Tests: **107 in `apps/api`** (16 files), plus the 109 unchanged `packages/tickets` tests.
+Tests: **107 in `apps/api`** (15 files), plus the 109 unchanged `packages/tickets` tests.
 `pnpm check` (typecheck + Biome + all tests) is green.
 
 ## Done
