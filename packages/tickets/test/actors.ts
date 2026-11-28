@@ -22,6 +22,14 @@ export const stefan: Actor = {
   roles: [],
 };
 
+/** A second Property Management Berlin member (demo account, not in people.json). */
+export const pmColleague: Actor = {
+  source: 'staff',
+  staffId: 'pm.colleague',
+  team: 'property_management_de',
+  roles: [],
+};
+
 /** A Guest Communication lead (people.json has none; demo account for lead-only rules). */
 export const gcLead: Actor = {
   source: 'staff',
