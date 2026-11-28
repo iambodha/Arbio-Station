@@ -22,3 +22,9 @@ Decided by Yashveer on 2026-11-28. Full design: `docs/superpowers/specs/2026-11-
 | 16 | Device panel | Own page under More. |
 | — | Desktop layout | Text-only sidebar (no background or border), centred column. Not Arbio's single-scroll reservation page. |
 | — | Colour meaning | Lime = your turn. Amber = in progress. Red = safety. Nothing else uses colour. |
+
+## Changes during integration (Task 11)
+
+- Settings has a Light / Dark / System choice too, so phones (no sidebar) can change the theme.
+- Requests that wait on the guest (pay, confirm, take the offered flat) open by default; an offered alternative flat gets the lime dot (your turn).
+- After a guest proposes an entry time, the issue shows "Technician confirmed" and moves to Scheduled once staff confirm (the mock does this after about 10 s).
