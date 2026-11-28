@@ -4,7 +4,7 @@ import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
 import { getClient } from '../client';
-import type { LiveState, OperationsRow, Page, SortKey } from '../types';
+import type { CaseQuery, LiveState, OperationsRow, Page, SortKey } from '../types';
 import { AiStateChip, ConfidenceBar, PriorityChip, SimBadge, SlaCell } from '../ui/chips';
 import { SheetToolbar, ViewTabs } from './SheetToolbar';
 import { serializeQuery } from './query';
@@ -42,7 +42,7 @@ export function SheetTable({ rows, selectedId, sort, dir, now, onOpen, onSort }:
                 className="sticky top-0 z-[1] whitespace-nowrap border-b border-[var(--ark-divider)] bg-[var(--ark-background)] px-2.5 py-2 text-left font-normal"
               >
                 {c.sort ? (
-                  <button type="button" onClick={() => onSort(c.sort!)} className={`font-mono text-[11px] uppercase tracking-[0.02em] ${sorted ? 'text-[var(--ark-text-default)]' : muted}`}>
+                  <button type="button" onClick={() => onSort(c.sort!)} className={`ark-focusable font-mono text-[11px] uppercase tracking-[0.02em] ${sorted ? 'text-[var(--ark-text-default)]' : muted}`}>
                     {c.label}{sorted ? (dir === 'asc' ? ' ↑' : ' ↓') : ''}
                   </button>
                 ) : (
@@ -60,7 +60,7 @@ export function SheetTable({ rows, selectedId, sort, dir, now, onOpen, onSort }:
           const td = `${cell} ${bg}`;
           return (
             <tr
-              key={r.caseId} data-case={r.caseId} aria-selected={sel} onClick={() => onOpen(r.caseId)}
+              key={r.caseId} data-case={r.caseId} aria-current={sel ? 'true' : undefined} onClick={() => onOpen(r.caseId)}
               className="group cursor-pointer [contain-intrinsic-size:auto_38px] [content-visibility:auto]"
             >
               <td className={`${td} ${sel ? 'shadow-[inset_3px_0_0_var(--ark-text-default)]' : ''}`}>
@@ -86,6 +86,19 @@ export function SheetTable({ rows, selectedId, sort, dir, now, onOpen, onSort }:
   );
 }
 
+/** Fetches the first page, then follows nextCursor; meta comes from the first page. */
+export async function loadAllPages(list: (q: CaseQuery) => Promise<Page<OperationsRow>>, q: CaseQuery): Promise<Page<OperationsRow>> {
+  const first = await list(q);
+  const data = [...first.data];
+  let cursor = first.meta.nextCursor;
+  while (cursor) {
+    const next = await list({ ...q, cursor });
+    data.push(...next.data);
+    cursor = next.meta.nextCursor;
+  }
+  return { data, meta: first.meta };
+}
+
 const LIVE: Record<LiveState, string> = { live: 'Live', reconnecting: 'Reconnecting…', stale: 'Stale' };
 const LIVE_DOT: Record<LiveState, string> = { live: 'bg-[#3fa66b]', reconnecting: 'bg-[var(--ark-amber)]', stale: 'bg-[var(--ark-red)]' };
 
@@ -104,7 +117,8 @@ export default function OperationsSheet() {
 
   useEffect(() => {
     let stale = false;
-    getClient().listCases(query).then(
+    const client = getClient();
+    loadAllPages(q => client.listCases(q), query).then(
       p => { if (!stale) { setPage(p); setError(false); } },
       () => { if (!stale) setError(true); },
     );

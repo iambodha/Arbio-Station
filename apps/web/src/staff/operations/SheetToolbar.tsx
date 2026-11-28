@@ -18,7 +18,7 @@ export function ViewTabs({ view, counts, onChange }: { view: ViewId; counts: Rec
         return (
           <button
             key={t.id} role="tab" aria-selected={on} type="button" onClick={() => onChange(t.id)}
-            className={`flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-2 ${on ? 'border-[var(--ark-text-default)] text-[var(--ark-text-default)]' : 'border-transparent text-[var(--ark-text-subtle)]'}`}
+            className={`ark-focusable flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-2 ${on ? 'border-[var(--ark-text-default)] text-[var(--ark-text-default)]' : 'border-transparent text-[var(--ark-text-subtle)]'}`}
           >
             <span>{t.label}</span>
             {n !== undefined && (
@@ -34,8 +34,8 @@ export function ViewTabs({ view, counts, onChange }: { view: ViewId; counts: Rec
 function FilterMenu({ label, options, selected, onChange }: { label: string; options: { value: string; label: string }[]; selected: string[]; onChange(next: string[]): void }) {
   const n = selected.length;
   return (
-    <details className="relative">
-      <summary className={`inline-flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg border border-[var(--ark-divider-medium)] px-2.5 ${n ? 'bg-[var(--ark-background-tint)] text-[var(--ark-text-default)]' : 'text-[var(--ark-text-subtle)]'}`}>
+    <details className="relative" onKeyDown={e => { if (e.key === 'Escape' && e.currentTarget.open) { e.stopPropagation(); e.currentTarget.open = false; e.currentTarget.querySelector('summary')?.focus(); } }}>
+      <summary className={`ark-focusable inline-flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg border border-[var(--ark-divider-medium)] px-2.5 ${n ? 'bg-[var(--ark-background-tint)] text-[var(--ark-text-default)]' : 'text-[var(--ark-text-subtle)]'}`}>
         {label}{n ? `: ${n}` : ''} ▾
       </summary>
       <div className="absolute left-0 top-9 z-10 flex min-w-44 flex-col gap-1 rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] p-2 shadow-lg">
@@ -43,7 +43,7 @@ function FilterMenu({ label, options, selected, onChange }: { label: string; opt
         {options.map(o => (
           <label key={o.value} className="flex cursor-pointer items-center gap-2 px-1 py-0.5">
             <input
-              type="checkbox" checked={selected.includes(o.value)}
+              type="checkbox" className="ark-focusable" checked={selected.includes(o.value)}
               onChange={e => onChange(e.target.checked ? [...selected, o.value] : selected.filter(v => v !== o.value))}
             />
             {o.label}
@@ -65,6 +65,7 @@ export function SheetToolbar({ query, rows, onChange, searchRef }: {
   const [text, setText] = useState(query.search);
   const latest = useRef({ query, onChange });
   latest.current = { query, onChange };
+  useEffect(() => { setText(query.search); }, [query.search]);
   useEffect(() => {
     if (text === latest.current.query.search) return;
     const id = setTimeout(() => latest.current.onChange({ search: text }), 200);
@@ -81,7 +82,7 @@ export function SheetToolbar({ query, rows, onChange, searchRef }: {
         <span aria-hidden className="text-[var(--ark-text-subtle)]">⌕</span>
         <input
           ref={searchRef} aria-label="Search" value={text} onChange={e => setText(e.target.value)}
-          placeholder="Search cases, properties, guests…" className="flex-1 bg-transparent outline-none"
+          placeholder="Search cases, properties, guests…" className="ark-focusable flex-1 bg-transparent outline-none"
         />
         <kbd aria-hidden className="rounded-[3px] border border-[var(--ark-divider-medium)] px-1 font-mono text-[10px] text-[var(--ark-text-subtle)]">/</kbd>
       </label>
