@@ -9,15 +9,18 @@ export function BottomTabs({ issuesOpen }: { issuesOpen: boolean }) {
   const active = useActiveTab();
   return (
     <nav aria-label={t('shell.nav.label')} className="fixed inset-x-0 bottom-0 z-10 border-t border-[var(--ark-divider)] bg-[var(--ark-background)] pb-[env(safe-area-inset-bottom)] sm:hidden">
-      <ul className="m-0 flex h-[60px] list-none items-center justify-around p-0 px-1">
+      <ul className="m-0 flex h-[60px] list-none items-stretch justify-around p-0 px-1">
         {NAV.map(n => (
-          <li key={n.tab}>
+          <li key={n.tab} className="flex h-full">
+            {/* The whole bar height is the hit area (≥ 44 px); the lime pill is only the visual. */}
             <Link
               to={n.to} aria-current={active === n.tab ? 'page' : undefined}
-              className={`ark-focusable ark-t-display-14 inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[13px] ${active === n.tab ? 'bg-lime text-[var(--ark-dark-100)]' : 'text-[var(--ark-text-subtle)]'}`}
+              className="ark-focusable flex h-full items-center rounded-sm px-0.5"
             >
-              {t(`shell.nav.${n.tab}`)}
-              {n.tab === 'issues' && issuesOpen && <StatusDot tone="amber" size={6} label={t('shell.nav.issuesOpen')} />}
+              <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 font-display text-[13px] leading-5 ${active === n.tab ? 'bg-lime text-[var(--ark-dark-100)]' : 'text-[var(--ark-text-subtle)]'}`}>
+                {t(`shell.nav.${n.tab}`)}
+                {n.tab === 'issues' && issuesOpen && <StatusDot tone="amber" size={6} label={t('shell.nav.issuesOpen')} />}
+              </span>
             </Link>
           </li>
         ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { AREAS, mergeMessages, setLocale, t } from './i18n';
+import { AREAS, formatDate, mergeMessages, setLocale, t } from './i18n';
 
 describe('i18n', () => {
   beforeEach(() => setLocale('en'));
@@ -27,5 +27,9 @@ describe('i18n', () => {
   it('substitutes {name} placeholders', () => {
     mergeMessages({ en: { 'test.hello': 'Hello, {name}. {n} left.' } });
     expect(t('test.hello', { name: 'Anna', n: 3 })).toBe('Hello, Anna. 3 left.');
+  });
+
+  it('formats English dates the European way (en-GB, 24 h) in the unit zone', () => {
+    expect(formatDate('2026-11-28T06:40:00+01:00', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }, 'Europe/Berlin')).toBe('28 Nov, 06:40');
   });
 });

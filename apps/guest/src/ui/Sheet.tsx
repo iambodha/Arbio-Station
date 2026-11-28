@@ -18,7 +18,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
     <dialog
       ref={ref} aria-label={title} onClose={() => { if (open) onClose(); }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[420px] border-0 border-l border-[var(--ark-divider)] bg-[var(--ark-background)] p-0 text-[var(--ark-text-default)] backdrop:bg-[rgba(18,18,18,0.35)]"
+      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[420px] border-0 border-l border-[var(--ark-divider)] bg-[var(--ark-background)] p-0 text-[var(--ark-text-default)] backdrop:bg-[color-mix(in_srgb,var(--ark-dark-100)_35%,transparent)]"
     >
       <div className="flex h-full flex-col">
         <header className="flex items-center justify-between gap-4 px-6 pt-6 pb-4">

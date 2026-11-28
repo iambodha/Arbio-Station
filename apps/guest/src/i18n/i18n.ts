@@ -66,6 +66,9 @@ export function initLocale(reservationId: string, fallback: Locale): void {
   apply(p.success ? p.data : fallback);
 }
 
+/** Forget the current reservation (entry / not-found), so setLocale stops persisting to its key. */
+export function clearLocaleReservation(): void { reservation = null; }
+
 const subscribe = (cb: () => void) => { subs.add(cb); return () => void subs.delete(cb); };
 
 /** Re-renders the component when the locale changes. */
@@ -76,5 +79,5 @@ export function useT(): typeof t {
 
 /** Intl date in the unit's city zone (Europe/Berlin or Europe/Vienna), in the current locale. */
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions, timeZone: string): string {
-  return new Intl.DateTimeFormat(current, { ...opts, timeZone }).format(new Date(iso));
+  return new Intl.DateTimeFormat(current === 'en' ? 'en-GB' : current, { ...opts, timeZone }).format(new Date(iso));
 }

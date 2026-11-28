@@ -1,17 +1,18 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { toGuestView } from '../domain/toGuestView';
-import { useT } from '../i18n/i18n';
+import { clearLocaleReservation, useT } from '../i18n/i18n';
 import { Button } from '../ui/Button';
 
 /** Full-page frame outside a stay: wordmark top-left, centred column. */
 export function Page({ children }: { children: ReactNode }) {
   const t = useT();
+  useLayoutEffect(clearLocaleReservation, []); // outside a stay, setLocale must not write to the last guest's key
   return (
     <div className="flex min-h-dvh flex-col px-5 py-5 sm:px-9 sm:py-7">
       <p className="ark-t-display-24">{t('shell.brand')}</p>
-      <main id="main" className="mx-auto flex w-full max-w-[600px] flex-1 flex-col py-10">{children}</main>
+      <main id="main" tabIndex={-1} className="mx-auto focus:outline-none flex w-full max-w-[600px] flex-1 flex-col py-10">{children}</main>
     </div>
   );
 }
@@ -40,7 +41,7 @@ export default function Entry() {
           id={id} value={ref} autoComplete="off" autoCapitalize="off" spellCheck={false} placeholder={t('shell.entry.placeholder')}
           aria-invalid={error} aria-describedby={error ? `${id}-err` : undefined}
           onChange={e => { setRef(e.target.value); setError(false); }}
-          className="ark-t-display-18 mt-10 border-b-[1.5px] border-[var(--ark-text-default)] bg-transparent py-3 outline-none placeholder:text-[var(--ark-text-subtle)] focus:border-b-2"
+          className="ark-t-display-18 mt-10 border-b-[1.5px] border-[var(--ark-text-default)] bg-transparent py-3 outline-none placeholder:text-[var(--ark-text-subtle)] focus:shadow-[0_2px_0_0_var(--ark-text-default)]"
         />
         {error && <p id={`${id}-err`} role="alert" className="ark-t-display-14 mt-3">{t('shell.entry.notFound')}</p>}
         <div className="mt-8"><Button type="submit" size="lg">{t('shell.entry.submit')}</Button></div>

@@ -21,7 +21,7 @@ export function ChatLine({ placeholder, onSubmit, onPhoto, onMic, suggestions }:
 
   return (
     <div>
-      <form onSubmit={e => { e.preventDefault(); submit(); }} className="flex items-center gap-1 border-b-[1.5px] border-[var(--ark-text-default)] py-2 focus-within:border-b-2">
+      <form onSubmit={e => { e.preventDefault(); submit(); }} className="flex items-center gap-1 border-b-[1.5px] border-[var(--ark-text-default)] py-2 focus-within:shadow-[0_2px_0_0_var(--ark-text-default)]">
         <label htmlFor={id} className="sr-only">{placeholder}</label>
         <input
           id={id} value={text} onChange={e => setText(e.target.value)} placeholder={placeholder} autoComplete="off"
@@ -38,8 +38,8 @@ export function ChatLine({ placeholder, onSubmit, onPhoto, onMic, suggestions }:
       </form>
       {suggestions && suggestions.length > 0 && (
         <div className="ark-t-display-14 mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[var(--ark-text-subtle)]">
-          {suggestions.map(s => (
-            <button key={s.label} type="button" onClick={s.onClick} className="ark-focusable rounded-sm underline decoration-dotted underline-offset-4 hover:text-[var(--ark-text-default)]">{s.label}</button>
+          {suggestions.map((s, i) => (
+            <button key={`${i}-${s.label}`} type="button" onClick={s.onClick} className="ark-focusable rounded-sm underline decoration-dotted underline-offset-4 hover:text-[var(--ark-text-default)]">{s.label}</button>
           ))}
         </div>
       )}

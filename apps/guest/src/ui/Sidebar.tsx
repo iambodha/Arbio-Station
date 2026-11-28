@@ -1,9 +1,8 @@
-import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { Bell } from 'lucide-react';
 import { LOCALES, getLocale, setLocale, useT } from '../i18n/i18n';
-import { getThemePref, setThemePref } from './Shell';
-import type { ThemePref } from './Shell';
+import { setThemePref, useThemePref } from './theme';
+import type { ThemePref } from './theme';
 import { StatusDot } from './StatusDot';
 
 export type Tab = 'home' | 'issues' | 'requests' | 'guide' | 'more';
@@ -28,7 +27,7 @@ const FOOT = 'ark-focusable rounded-sm text-left hover:text-[var(--ark-text-defa
 export function Sidebar({ issuesOpen, unread, onBell }: { issuesOpen: boolean; unread: number; onBell(): void }) {
   const t = useT();
   const active = useActiveTab();
-  const [theme, setTheme] = useState(getThemePref);
+  const theme = useThemePref();
   const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
 
   return (
@@ -60,7 +59,7 @@ export function Sidebar({ issuesOpen, unread, onBell }: { issuesOpen: boolean; u
         <Link to="emergency" className="ark-focusable rounded-sm text-red hover:underline">{t('shell.emergency')}</Link>
         <button
           type="button" className={FOOT} aria-label={`${t('shell.theme.label')}: ${t(`shell.theme.${theme}`)}`}
-          onClick={() => { setThemePref(next); setTheme(next); }}
+          onClick={() => setThemePref(next)}
         >
           {t(`shell.theme.${theme}`)}
         </button>

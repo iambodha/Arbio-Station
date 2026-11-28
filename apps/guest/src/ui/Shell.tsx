@@ -12,27 +12,9 @@ import { Sheet } from './Sheet';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
-// ---- Theme: html[data-theme] is always 'light' or 'dark'; 'system' follows the OS. ----
-export type ThemePref = 'light' | 'dark' | 'system';
-const THEME_KEY = 'guest.theme'; // not 'arbio.*', so "Reset demo" keeps it
-const dark = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
-
-export function getThemePref(): ThemePref {
-  try { const v = localStorage.getItem(THEME_KEY); if (v === 'light' || v === 'dark') return v; } catch { /* storage blocked */ }
-  return 'system';
-}
-function applyTheme(p: ThemePref) {
-  document.documentElement.dataset.theme = p === 'system' ? (dark() ? 'dark' : 'light') : p;
-}
-export function setThemePref(p: ThemePref): void {
-  try { localStorage.setItem(THEME_KEY, p); } catch { /* storage blocked */ }
-  applyTheme(p);
-}
-/** Call once before the first render (main.tsx). */
-export function initTheme(): void {
-  applyTheme(getThemePref());
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (getThemePref() === 'system') applyTheme('system'); });
-}
+// Kept for existing imports; the theme store lives in ./theme.
+export { getThemePref, setThemePref, initTheme } from './theme';
+export type { ThemePref } from './theme';
 
 function useUnread(reservationId: string): number {
   const [n, setN] = useState(0);
@@ -69,7 +51,7 @@ function Frame({ reservationId }: { reservationId: string }) {
       <Sidebar issuesOpen={issuesOpen} unread={unread} onBell={() => setBell(true)} />
       <TopBar unread={unread} onBell={() => setBell(true)} />
       {/* Screens get a flex column: use my-auto to centre vertically (Home), or just stack. */}
-      <main id="main" className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-[600px] flex-col px-5 pt-6 pb-28 sm:ml-[200px] sm:min-h-dvh sm:px-8 sm:py-16 lg:mx-auto">
+      <main id="main" tabIndex={-1} className="mx-auto focus:outline-none flex min-h-[calc(100dvh-3.5rem)] max-w-[600px] flex-col px-5 pt-6 pb-28 sm:ml-[200px] sm:min-h-dvh sm:px-8 sm:py-16 lg:mx-auto">
         <Outlet />
       </main>
       <BottomTabs issuesOpen={issuesOpen} />
