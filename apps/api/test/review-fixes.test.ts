@@ -51,7 +51,11 @@ const ticketsOf = async (t: StationTestApp, reservationId: string) =>
     (c) => c.refs.reservationIds.includes(reservationId) && c.ticketKind === 'case',
   );
 
-describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', () => {
+// Each step replays hours of situations through /demo/advance: well over the 20 s default on a
+// loaded machine (the pre-commit hook runs every workspace's tests in parallel).
+describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', {
+  timeout: 120_000,
+}, () => {
   let t: StationTestApp;
   let jonas: string;
   let marek: string;

@@ -46,13 +46,13 @@ describe('GET /stream (server-sent events)', () => {
   afterEach(() => t.close());
 
   it('is staff only', async () => {
-    const res = await t.app.request('/stream');
+    const res = await t.request('/stream');
     expect(res.status).toBe(401);
   });
 
   it('delivers a published event to a connected client, then heartbeats', async () => {
     const cookie = await signInWithTotp(t, await provision(t));
-    const res = await t.app.request('/stream', { headers: { cookie, origin: ORIGIN } });
+    const res = await t.request('/stream', { headers: { cookie, origin: ORIGIN } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     const sse = reader(res);
@@ -77,7 +77,7 @@ describe('GET /stream (server-sent events)', () => {
   it('events appended to the store reach the stream (ids only, no payload)', async () => {
     const cookie = await signInWithTotp(t, await provision(t));
     const store = createCaseEventStore(t.deps.db, { onAppended: publishAppended(t.deps.bus) });
-    const res = await t.app.request('/stream', { headers: { cookie, origin: ORIGIN } });
+    const res = await t.request('/stream', { headers: { cookie, origin: ORIGIN } });
     const sse = reader(res);
     await sse.next((f) => f.event === 'ready');
     await store.append(CASE_A, 0, notes(CASE_A, 1, 1));

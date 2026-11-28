@@ -1,8 +1,7 @@
 import '@aikidosec/firewall';
 
 import { chmod, writeFile } from 'node:fs/promises';
-import { addHonoMiddleware, setUser } from '@aikidosec/firewall';
-import { serve } from '@hono/node-server';
+import { addExpressMiddleware, setUser } from '@aikidosec/firewall';
 import { createApp } from './app.js';
 import {
   credentialsJson,
@@ -38,10 +37,14 @@ const main = async (): Promise<void> => {
     }
   }
 
-  const app = createApp({ ...deps, zen: { addHonoMiddleware, setUser } });
-  const server = serve({ fetch: app.fetch, port: env.port }, (info) => {
+  const app = createApp({ ...deps, zen: { addExpressMiddleware, setUser } });
+  const server = app.listen(env.port, (error?: Error) => {
+    if (error) {
+      process.stderr.write(`api failed to listen: ${error.name}\n`);
+      process.exit(1);
+    }
     logger.info('api listening', {
-      port: info.port,
+      port: env.port,
       database: database.kind,
       zenBlocking: env.aikidoBlock,
       demoMode: env.demoMode,

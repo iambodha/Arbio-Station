@@ -1,7 +1,7 @@
 import type { Clock } from '@arbio-station/tickets';
-import type { MiddlewareHandler } from 'hono';
-import type { AppContext, AppEnv } from '../context.js';
+import type { RequestHandler } from 'express';
 import { ApiError } from '../errors.js';
+import type { ClientIpResolver } from './client-ip.js';
 
 /**
  * Local rate limiter (fixed window per key, in memory). Works without an Aikido token; Zen's
@@ -66,18 +66,18 @@ export interface RateLimitOptions {
   readonly rule: RateLimitRule;
   /** Separates counters of different limits for the same client. */
   readonly bucket: string;
-  readonly keyOf: (c: AppContext) => string;
+  readonly keyOf: ClientIpResolver;
 }
 
 export const rateLimit =
-  ({ limiter, rule, bucket, keyOf }: RateLimitOptions): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
-    if (c.req.method === 'OPTIONS') return next();
-    const decision = limiter.consume(`${bucket}:${keyOf(c)}`, rule);
+  ({ limiter, rule, bucket, keyOf }: RateLimitOptions): RequestHandler =>
+  (req, _res, next) => {
+    if (req.method === 'OPTIONS') return next();
+    const decision = limiter.consume(`${bucket}:${keyOf(req)}`, rule);
     if (!decision.allowed) {
       throw new ApiError(429, 'RATE_LIMITED', 'Too many requests, try again later', {
         'Retry-After': String(decision.retryAfterSeconds),
       });
     }
-    await next();
+    next();
   };

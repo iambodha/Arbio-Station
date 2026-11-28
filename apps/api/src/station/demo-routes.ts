@@ -1,8 +1,8 @@
 import type { ArbioDataSource } from '@arbio-station/tickets';
-import { Hono } from 'hono';
+import { Router } from 'express';
 import { z } from 'zod';
-import type { AppEnv } from '../context.js';
 import { ApiError } from '../errors.js';
+import { lenientJsonBodyOf } from '../http/body.js';
 import type { EventBus } from '../stream/bus.js';
 import { advanceDemo } from './demo.js';
 import type { StationHolder } from './holder.js';
@@ -22,12 +22,8 @@ const DEMO_END = new Date('2026-12-31T23:00:00.000Z');
  * Every change reaches /stream: projected events as usual, plus a DemoReset notice so
  * clients drop what they cached from the previous run.
  */
-export const demoRoutes = (
-  holder: StationHolder,
-  pack: ArbioDataSource,
-  bus: EventBus,
-): Hono<AppEnv> => {
-  const routes = new Hono<AppEnv>();
+export const demoRoutes = (holder: StationHolder, pack: ArbioDataSource, bus: EventBus): Router => {
+  const routes = Router({ caseSensitive: true, strict: true });
   let running: Promise<unknown> = Promise.resolve();
   let resets = 0;
   /** One demo control at a time (the clock only moves forward). */
@@ -37,17 +33,17 @@ export const demoRoutes = (
     return run;
   };
 
-  routes.post('/reset', async (c) => {
+  routes.post('/reset', async (_req, res) => {
     if (!holder.canReset) throw new ApiError(409, 'CONFLICT', 'This station cannot be reset');
     const station = await exclusive(() => holder.reset());
     resets += 1;
     const now = station.clock.now().toISOString();
     bus.publish({ streamId: 'demo', seq: resets, type: 'DemoReset', occurredAt: now });
-    return c.json({ now, tickets: (await station.tickets()).length });
+    res.json({ now, tickets: (await station.tickets()).length });
   });
 
-  routes.post('/advance', async (c) => {
-    const body = AdvanceBodySchema.parse(await c.req.json().catch(() => ({})));
+  routes.post('/advance', async (req, res) => {
+    const body = AdvanceBodySchema.parse(lenientJsonBodyOf(req));
     const until = new Date(body.until);
     const report = await exclusive(async () => {
       const clock = holder.demoClock();
@@ -60,7 +56,7 @@ export const demoRoutes = (
       }
       return advanceDemo(holder.current(), clock, pack, until);
     });
-    return c.json(report);
+    res.json(report);
   });
 
   return routes;

@@ -22,6 +22,7 @@ import { Station } from '../../src/station/station.js';
 import { createEventBus, type StreamNotice } from '../../src/stream/bus.js';
 import { ORIGIN, provision, signInWithTotp, staffSpec, type TestApp } from './app.js';
 import { testEnvVars } from './env.js';
+import { serve } from './http.js';
 
 let pack: ArbioDataSource | null = null;
 
@@ -88,8 +89,11 @@ export const createStationApp = async (
     station: holder,
     pack: data,
   };
+  const app = createApp(deps);
+  const served = await serve(app);
   return {
-    app: createApp(deps),
+    app,
+    request: served.request,
     deps,
     database,
     logs: lines,
@@ -98,6 +102,7 @@ export const createStationApp = async (
     pack: data,
     notices,
     close: async () => {
+      await served.close();
       await holder.close();
       await database.close();
     },
@@ -108,17 +113,15 @@ export const createStationApp = async (
 export const signedPost = (t: StationTestApp, path: string, body: unknown): Promise<Response> => {
   const raw = JSON.stringify(body);
   const ts = Math.floor(t.deps.clock.now().getTime() / 1000);
-  return Promise.resolve(
-    t.app.request(path, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        [TIMESTAMP_HEADER]: String(ts),
-        [SIGNATURE_HEADER]: signWebhook(t.deps.env.intakeWebhookSecret, ts, raw),
-      },
-      body: raw,
-    }),
-  );
+  return t.request(path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      [TIMESTAMP_HEADER]: String(ts),
+      [SIGNATURE_HEADER]: signWebhook(t.deps.env.intakeWebhookSecret, ts, raw),
+    },
+    body: raw,
+  });
 };
 
 /** A 2FA-verified session cookie for a staff member of the directory (people.json ids). */
@@ -136,18 +139,16 @@ export const call = (
   path: string,
   options: { readonly cookie?: string; readonly bearer?: string; readonly body?: unknown } = {},
 ): Promise<Response> =>
-  Promise.resolve(
-    t.app.request(path, {
-      method,
-      headers: {
-        origin: ORIGIN,
-        ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(options.cookie ? { cookie: options.cookie } : {}),
-        ...(options.bearer ? { authorization: `Bearer ${options.bearer}` } : {}),
-      },
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-    }),
-  );
+  t.request(path, {
+    method,
+    headers: {
+      origin: ORIGIN,
+      ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(options.cookie ? { cookie: options.cookie } : {}),
+      ...(options.bearer ? { authorization: `Bearer ${options.bearer}` } : {}),
+    },
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  });
 
 /** Every secret of the pack (access codes, default lock codes, key box codes, wifi passwords). */
 export const knownSecrets = (data: ArbioDataSource): string[] => [...packSecretsOf(data)];

@@ -5,21 +5,24 @@ import {
   GUEST_OWNER_TEAM,
   ReservationIdSchema,
 } from '@arbio-station/tickets';
-import { Hono, type MiddlewareHandler } from 'hono';
+import express, { type Express, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
 import type { Auth } from './auth/better-auth.js';
 import { checkInLookupFrom, type GuestTokens, requireGuest } from './auth/guest-token.js';
 import { authRoutes } from './auth/routes.js';
 import { requireStaff, requireStaffRole, staffIdentityOf } from './auth/staff.js';
-import { type AppContext, type AppEnv, staffActorOf } from './context.js';
+import { staffActorOf } from './context.js';
 import type { Db } from './db/client.js';
 import { recordIntake } from './db/intake-log.js';
 import type { Env } from './env.js';
 import { ApiError, createErrorHandler, notFoundHandler } from './errors.js';
+import { lenientJsonBodyOf } from './http/body.js';
+import { onHeaders } from './http/headers.js';
+import { headerOf, requestPath } from './http/request.js';
 import type { Logger } from './logging/logger.js';
 import { type BodyLimits, DEFAULT_BODY_LIMITS, requestSizeLimit } from './security/body-limit.js';
-import { createClientIpResolver } from './security/client-ip.js';
+import { type ClientIpResolver, createClientIpResolver } from './security/client-ip.js';
 import { noStore, securityHeaders } from './security/headers.js';
 import {
   createMemoryReplayCache,
@@ -41,6 +44,7 @@ import type { StationHolder } from './station/holder.js';
 import { intakeRoutes, staffRoutes } from './station/routes.js';
 import type { EventBus } from './stream/bus.js';
 import { streamRoutes } from './stream/routes.js';
+import type { ScopesFor, ServiceVerifier } from './v1/authorize.js';
 import { createV1Router } from './v1/router.js';
 
 export interface AppDeps {
@@ -65,19 +69,27 @@ export interface AppDeps {
   readonly replayCache?: ReplayCache;
   readonly bodyLimits?: BodyLimits;
   readonly heartbeatMs?: number;
-  readonly clientIp?: (c: AppContext) => string;
+  readonly clientIp?: ClientIpResolver;
+  /**
+   * The /v1 authorize(operation) hook (v1/authorize.ts): the role → scope matrix (policy, W3a;
+   * default: pass-through) and the intakeHmac v1 verifier (none yet: intake ops are refused).
+   */
+  readonly authorization?: {
+    readonly scopesFor?: ScopesFor;
+    readonly verifyService?: ServiceVerifier;
+  };
   /** Integration mount point: add routes behind the guards (see RouteKit). */
-  readonly extend?: (app: Hono<AppEnv>, kit: RouteKit) => void;
+  readonly extend?: (app: Express, kit: RouteKit) => void;
 }
 
 /** Guards for routes added at integration. All throw typed ApiErrors. */
 export interface RouteKit {
-  /** 2FA-verified staff → c.var.staffActor (use staffActorOf(c)). */
-  readonly requireStaff: MiddlewareHandler<AppEnv>;
-  /** Guest token → c.var.guestActor (use guestActorOf(c) / assertOwnReservation). */
-  readonly requireGuest: MiddlewareHandler<AppEnv>;
-  /** HMAC-signed webhook → c.var.rawBody. Already applied to /intake/*. */
-  readonly requireWebhook: MiddlewareHandler<AppEnv>;
+  /** 2FA-verified staff → res.locals.staffActor (use staffActorOf(res)). */
+  readonly requireStaff: RequestHandler;
+  /** Guest token → res.locals.guestActor (use guestActorOf(res) / assertOwnReservation). */
+  readonly requireGuest: RequestHandler;
+  /** HMAC-signed webhook → res.locals.rawBody. Already applied to /intake/*. */
+  readonly requireWebhook: RequestHandler;
 }
 
 const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -104,49 +116,58 @@ const VOICE_GUEST_TOKEN_BEFORE_ARRIVAL_MS = 24 * 60 * 60 * 1000;
 
 /** Request id (X-Request-Id) and one structured access-log line per request. */
 const requestContext =
-  (logger: Logger, clock: Clock): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
-    const incoming = c.req.header('x-request-id');
+  (logger: Logger, clock: Clock): RequestHandler =>
+  (req, res, next) => {
+    const incoming = headerOf(req, 'x-request-id');
     const requestId = incoming && REQUEST_ID.test(incoming) ? incoming : randomUUID();
-    c.set('requestId', requestId);
+    res.locals.requestId = requestId;
     const started = clock.now().getTime();
-    await next();
-    c.res.headers.set('X-Request-Id', requestId);
-    logger.info('request', {
-      requestId,
-      method: c.req.method,
-      path: c.req.path,
-      status: c.res.status,
-      durationMs: clock.now().getTime() - started,
-    });
+    const path = requestPath(req);
+    onHeaders(res, () => res.setHeader('X-Request-Id', requestId));
+    let logged = false;
+    const log = () => {
+      if (logged) return;
+      logged = true;
+      logger.info('request', {
+        requestId,
+        method: req.method,
+        path,
+        status: res.statusCode,
+        durationMs: clock.now().getTime() - started,
+      });
+    };
+    res.on('finish', log);
+    res.on('close', log);
+    next();
   };
 
 /** Tells Zen who is calling (opaque ids only) before its middleware runs. Never throws. */
 const identifyForZen =
-  (deps: AppDeps, zen: ZenHooks): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
+  (deps: AppDeps, zen: ZenHooks): RequestHandler =>
+  async (req, res, next) => {
     try {
-      const bearer = /^Bearer (.+)$/.exec(c.req.header('authorization') ?? '')?.[1];
+      const bearer = /^Bearer (.+)$/.exec(headerOf(req, 'authorization') ?? '')?.[1];
       if (bearer) {
         const claims = await deps.guestTokens.verify(bearer);
         zen.setUser({ id: `guest:${claims.reservationId}` });
       } else {
-        const identity = await staffIdentityOf(c, deps.auth);
+        const identity = await staffIdentityOf(req, res, deps.auth);
         if (identity.status !== 'none') zen.setUser({ id: `staff:${identity.userId}` });
       }
     } catch {
       // Invalid credentials are rejected by the route guards, not here.
     }
-    await next();
+    next();
   };
 
 /**
- * Builds the API. Everything is injected (db, auth, bus, clock, env, logger) so tests run
- * in-process with app.request(). Middleware order matters and is fixed here:
- * request id/log → security headers → origin allowlist + CORS → body size limit →
- * local rate limits → (Zen identify + Zen) → routes.
+ * Builds the API (Express 5). Everything is injected (db, auth, bus, clock, env, logger) so
+ * tests run in-process against app.listen(0). Middleware order matters and is fixed here:
+ * request id/log → security headers → no-store → origin allowlist + CORS → body size limit
+ * (reads the body once: raw text for HMAC, req.body for Better Auth/Zen) → local rate limits →
+ * (Zen identify + Zen) → routes → 404 → error handler.
  */
-export const createApp = (deps: AppDeps): Hono<AppEnv> => {
+export const createApp = (deps: AppDeps): Express => {
   const { env, db, auth, bus, clock, logger } = deps;
   const clientIp = deps.clientIp ?? createClientIpResolver(env.trustProxy);
   const limiter = deps.rateLimiter ?? createMemoryRateLimiter(clock);
@@ -164,50 +185,58 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     }),
   };
 
-  const app = new Hono<AppEnv>();
-  app.onError(createErrorHandler(logger));
-  app.notFound(notFoundHandler);
+  const app = express();
+  // No framework fingerprint, no automatic ETags (ETag means "case version" in /v1, ADR 0005),
+  // paths as strict as the spec (case-sensitive, trailing slash matters).
+  app.disable('x-powered-by');
+  app.set('etag', false);
+  app.set('case sensitive routing', true);
+  app.set('strict routing', true);
 
-  app.use('*', requestContext(logger, clock));
-  app.use('*', securityHeaders());
-  app.use('*', noStore());
-  app.use('*', originGuard(env.allowedOrigins));
-  app.use('*', corsPolicy(env.allowedOrigins));
-  app.use('*', requestSizeLimit(deps.bodyLimits ?? DEFAULT_BODY_LIMITS));
+  app.use(requestContext(logger, clock));
+  app.use(securityHeaders());
+  app.use(noStore());
+  app.use(originGuard(env.allowedOrigins));
+  app.use(corsPolicy(env.allowedOrigins));
+  app.use(requestSizeLimit(deps.bodyLimits ?? DEFAULT_BODY_LIMITS));
 
-  app.use('/auth/sign-in/*', limit('signIn'));
-  app.use('/auth/two-factor/*', limit('twoFactor'));
-  app.use('/auth/*', limit('auth'));
-  app.use('/guest/*', limit('guest'));
+  app.use('/auth/sign-in', limit('signIn'));
+  app.use('/auth/two-factor', limit('twoFactor'));
+  app.use('/auth', limit('auth'));
+  app.use('/guest', limit('guest'));
   app.use('/intake/guest-token', limit('guestToken'));
-  app.use('/v1/auth/sign-in/*', limit('signIn'));
-  app.use('/v1/auth/two-factor/*', limit('twoFactor'));
-  app.use('/v1/auth/*', limit('auth'));
-  app.use('/v1/guest/*', limit('guest'));
+  app.use('/v1/auth/sign-in', limit('signIn'));
+  app.use('/v1/auth/two-factor', limit('twoFactor'));
+  app.use('/v1/auth', limit('auth'));
+  app.use('/v1/guest', limit('guest'));
 
   if (deps.zen) {
-    app.use('*', identifyForZen(deps, deps.zen));
-    deps.zen.addHonoMiddleware(app);
+    app.use(identifyForZen(deps, deps.zen));
+    deps.zen.addExpressMiddleware(app);
   }
 
   // Public.
-  app.get('/health', (c) => c.json({ status: 'ok', demoMode: env.demoMode }));
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok', demoMode: env.demoMode });
+  });
 
   // Staff auth (Better Auth, allowlisted endpoints only).
-  app.route('/auth', authRoutes(auth, clientIp));
+  app.use('/auth', authRoutes(auth, clientIp));
 
   // Staff (2FA-verified).
-  app.get('/me', kit.requireStaff, (c) => c.json({ actor: staffActorOf(c) }));
+  app.get('/me', kit.requireStaff, (_req, res) => {
+    res.json({ actor: staffActorOf(res) });
+  });
   // A guest link for one reservation (sent by Guest Communication). The token is returned once
   // and never logged; it is valid until check-out + 24 h.
   // Only Guest Communication (who talks to guests) or a lead issues links; each is audited on
   // the station stream (GuestLinkIssued: who, for which reservation, link id, expiry).
-  app.post('/guest-links', kit.requireStaff, async (c) => {
-    const actor = staffActorOf(c);
+  app.post('/guest-links', kit.requireStaff, async (req, res) => {
+    const actor = staffActorOf(res);
     if (actor.team !== GUEST_OWNER_TEAM && !actor.roles.includes('lead')) {
       throw new ApiError(403, 'FORBIDDEN', 'Only Guest Communication or a lead issues guest links');
     }
-    const body = GuestLinkBodySchema.parse(await c.req.json().catch(() => ({})));
+    const body = GuestLinkBodySchema.parse(lenientJsonBodyOf(req));
     const issued = await deps.guestTokens.issue(body.reservationId);
     await deps.station?.current().recordGuestLink(actor, {
       reservationId: issued.reservationId,
@@ -219,40 +248,31 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       issuedBy: actor.staffId,
       linkId: issued.jti,
     });
-    return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
+    res.status(201).json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() });
   });
   app.use('/stream', kit.requireStaff);
-  app.route('/stream', streamRoutes({ bus, clock, heartbeatMs: deps.heartbeatMs }));
-  app.use('/audit/*', kit.requireStaff);
+  app.use('/stream', streamRoutes({ bus, clock, heartbeatMs: deps.heartbeatMs }));
+  app.use('/audit', kit.requireStaff);
   // Events and read tables live in the station's database (the same one outside demo mode).
-  app.route(
+  app.use(
     '/audit',
     auditRoutes(() => deps.station?.db() ?? db),
   );
   const station = deps.station;
   if (station) {
-    for (const path of [
-      '/inbox',
-      '/decisions',
-      '/queue',
-      '/approvals',
-      '/tickets/*',
-      '/buildings',
-      '/buildings/*',
-      '/learning',
-      '/learning/*',
-    ]) {
-      app.use(path, kit.requireStaff);
-    }
-    app.route('/', staffRoutes(station));
+    app.use(
+      ['/inbox', '/decisions', '/queue', '/approvals', '/tickets', '/buildings', '/learning'],
+      kit.requireStaff,
+    );
+    app.use(staffRoutes(station));
   }
 
   // Signed webhooks.
-  app.use('/intake/*', kit.requireWebhook);
+  app.use('/intake', kit.requireWebhook);
   // A short-lived guest token for a conversation the voice server verified (INTEGRATION.md §4).
   // Audited as an insert-only intake_log receipt (link id, never the token); never logged.
-  app.post('/intake/guest-token', async (c) => {
-    const raw = c.get('rawBody');
+  app.post('/intake/guest-token', async (_req, res) => {
+    const raw = res.locals.rawBody;
     let parsed: unknown = {};
     try {
       parsed = JSON.parse(typeof raw === 'string' ? raw : '') as unknown;
@@ -287,24 +307,28 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       verification: body.verification,
       linkId: issued.jti,
     });
-    return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
+    res.status(201).json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() });
   });
-  if (station) app.route('/intake', intakeRoutes(station));
+  if (station) app.use('/intake', intakeRoutes(station));
 
   // Guests (token scoped to one reservation).
-  app.use('/guest/*', kit.requireGuest);
-  if (station) app.route('/guest', guestRoutes(station));
+  app.use('/guest', kit.requireGuest);
+  if (station) app.use('/guest', guestRoutes(station));
 
   // Demo controls: only with DEMO_MODE=true, only for leads (2FA-verified like every staff route).
   if (station && deps.pack && env.demoMode) {
-    app.use('/demo/*', kit.requireStaff, requireStaffRole('lead'));
-    app.route('/demo', demoRoutes(station, deps.pack, bus));
+    app.use('/demo', kit.requireStaff, requireStaffRole('lead'));
+    app.use('/demo', demoRoutes(station, deps.pack, bus));
   }
 
   // The one API (docs/api/openapi.yaml). Every operation is registered; unimplemented ones answer
   // 501 problem+json. Legacy routes above stay until their clients move to /v1.
-  app.route('/v1', createV1Router(deps));
+  app.use('/v1', createV1Router(deps));
 
   deps.extend?.(app, kit);
+
+  // Last: typed 404 and the error handler (both problem+json under /v1).
+  app.use(notFoundHandler);
+  app.use(createErrorHandler(logger));
   return app;
 };

@@ -1,6 +1,8 @@
+import type { OperationDef } from '@arbio-station/contracts';
 import type { Actor, StaffActor } from '@arbio-station/tickets';
-import type { Context } from 'hono';
+import type { Response } from 'express';
 import { ApiError } from './errors.js';
+import type { Authorizer, Principal } from './v1/authorize.js';
 
 export type GuestActor = Extract<Actor, { source: 'guest' }>;
 
@@ -15,32 +17,40 @@ export type StaffIdentity =
   | { readonly status: 'not_staff'; readonly userId: string }
   | { readonly status: 'ok'; readonly userId: string; readonly actor: StaffActor };
 
-/** Hono environment of the API: request-scoped variables set by middleware. */
-export interface AppEnv {
-  Variables: {
-    requestId: string;
-    staff: StaffIdentity;
-    /** Set by requireStaff: the authenticated, 2FA-verified staff actor. */
-    staffActor: StaffActor;
-    /** Set by requireGuest: the guest of exactly one reservation. */
-    guestActor: GuestActor;
-    /** Set by the webhook signature middleware: the exact signed body. */
-    rawBody: string;
-  };
+/** Request-scoped variables set by middleware (Express `res.locals`). */
+export interface AppLocals {
+  requestId?: string;
+  staff?: StaffIdentity;
+  /** Set by requireStaff: the authenticated, 2FA-verified staff actor. */
+  staffActor?: StaffActor;
+  /** Set by requireGuest: the guest of exactly one reservation. */
+  guestActor?: GuestActor;
+  /** Set by the webhook signature middleware: the exact signed body. */
+  rawBody?: string;
+  /** Set by op() under /v1: the contract operation being served. */
+  operation?: OperationDef;
+  /** Set by op() under /v1 once authorize() admitted the caller. */
+  principal?: Principal;
+  /** Installed by createV1Router: the authorize(operation) hook op() calls. */
+  authorizer?: Authorizer;
 }
 
-export type AppContext = Context<AppEnv>;
+declare global {
+  namespace Express {
+    interface Locals extends AppLocals {}
+  }
+}
 
 /** The staff actor of a request behind requireStaff (throws 401 if the route forgot it). */
-export const staffActorOf = (c: AppContext): StaffActor => {
-  const actor = c.get('staffActor');
+export const staffActorOf = (res: Response): StaffActor => {
+  const actor = res.locals.staffActor;
   if (!actor) throw new ApiError(401, 'UNAUTHENTICATED', 'Staff sign-in required');
   return actor;
 };
 
 /** The guest actor of a request behind requireGuest (throws 401 if the route forgot it). */
-export const guestActorOf = (c: AppContext): GuestActor => {
-  const actor = c.get('guestActor');
+export const guestActorOf = (res: Response): GuestActor => {
+  const actor = res.locals.guestActor;
   if (!actor) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
   return actor;
 };

@@ -1,9 +1,10 @@
-import { Hono } from 'hono';
+import { Router } from 'express';
 import { z } from 'zod';
-import { type AppEnv, staffActorOf } from '../context.js';
+import { staffActorOf } from '../context.js';
 import type { Db } from '../db/client.js';
 import { listAudit } from '../db/read-models.js';
 import { ApiError } from '../errors.js';
+import { paramOf, queryOf } from '../http/request.js';
 import { verifyChain } from '../store/hash-chain.js';
 
 const PageQuerySchema = z.object({
@@ -30,23 +31,23 @@ const HeadQuerySchema = z.object({
  * - GET /audit/people/:staffId            per person: yourself, or a lead / senior
  * Pagination: ?limit=1..500 (default 100) & ?before=<position>, newest first.
  */
-export const auditRoutes = (dbOf: () => Db): Hono<AppEnv> => {
-  const routes = new Hono<AppEnv>();
+export const auditRoutes = (dbOf: () => Db): Router => {
+  const routes = Router({ caseSensitive: true, strict: true });
 
-  routes.get('/chain', async (c) => {
-    const q = HeadQuerySchema.parse(c.req.query());
+  routes.get('/chain', async (req, res) => {
+    const q = HeadQuerySchema.parse(queryOf(req));
     const expectedHead =
       q.position !== undefined && q.hash !== undefined
         ? { position: q.position, hash: q.hash }
         : undefined;
     const result = await verifyChain(dbOf(), expectedHead ? { expectedHead } : {});
-    return c.json(result, result.ok ? 200 : 409);
+    res.status(result.ok ? 200 : 409).json(result);
   });
 
-  routes.get('/tickets/:ticketId', async (c) => {
-    const page = PageQuerySchema.parse(c.req.query());
-    const ticketId = IdSchema.parse(c.req.param('ticketId'));
-    return c.json({
+  routes.get('/tickets/:ticketId', async (req, res) => {
+    const page = PageQuerySchema.parse(queryOf(req));
+    const ticketId = IdSchema.parse(paramOf(req, 'ticketId'));
+    res.json({
       entries: await listAudit(dbOf(), {
         ticketId,
         limit: page.limit,
@@ -55,10 +56,10 @@ export const auditRoutes = (dbOf: () => Db): Hono<AppEnv> => {
     });
   });
 
-  routes.get('/buildings/:buildingId', async (c) => {
-    const page = PageQuerySchema.parse(c.req.query());
-    const buildingId = IdSchema.parse(c.req.param('buildingId'));
-    return c.json({
+  routes.get('/buildings/:buildingId', async (req, res) => {
+    const page = PageQuerySchema.parse(queryOf(req));
+    const buildingId = IdSchema.parse(paramOf(req, 'buildingId'));
+    res.json({
       entries: await listAudit(dbOf(), {
         buildingId,
         limit: page.limit,
@@ -67,10 +68,10 @@ export const auditRoutes = (dbOf: () => Db): Hono<AppEnv> => {
     });
   });
 
-  routes.get('/people/:staffId', async (c) => {
-    const page = PageQuerySchema.parse(c.req.query());
-    const staffId = IdSchema.parse(c.req.param('staffId'));
-    const actor = staffActorOf(c);
+  routes.get('/people/:staffId', async (req, res) => {
+    const page = PageQuerySchema.parse(queryOf(req));
+    const staffId = IdSchema.parse(paramOf(req, 'staffId'));
+    const actor = staffActorOf(res);
     const privileged = actor.roles.includes('lead') || actor.roles.includes('senior');
     if (actor.staffId !== staffId && !privileged) {
       throw new ApiError(
@@ -79,7 +80,7 @@ export const auditRoutes = (dbOf: () => Db): Hono<AppEnv> => {
         'Only leads and seniors may read another person’s trail',
       );
     }
-    return c.json({
+    res.json({
       entries: await listAudit(dbOf(), {
         actorId: staffId,
         limit: page.limit,
