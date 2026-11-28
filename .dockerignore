@@ -12,8 +12,10 @@ secrets
 **/coverage
 **/*.log
 .DS_Store
-apps/web/*
-!apps/web/package.json
+apps/guest/*
+!apps/guest/package.json
+apps/ops/*
+!apps/ops/package.json
 docs
 apps/voice/*
 !apps/voice/package.json

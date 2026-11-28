@@ -1,0 +1,144 @@
+@import "tailwindcss";
+/* Shared components live in this package: let Tailwind see their classes. */
+@source "..";
+
+@font-face { font-family: "Neue Haas Grotesk Display Pro"; src: url(../../fonts/NeueHaasDisplay-400.ttf) format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Neue Haas Grotesk Display Pro"; src: url(../../fonts/NeueHaasDisplay-500.ttf) format("truetype"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "ABC Monument Grotesk Mono"; src: url(../../fonts/MonumentGroteskMono-400.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+
+/* ---- ark tokens (from docs/reference/guest-reservation-page-mock.html) ---- */
+:root {
+	--font-neue-haas: "Neue Haas Grotesk Display Pro";
+	--font-abc-monument: "ABC Monument Grotesk Mono";
+	--ark-amber: #E0A030;
+	--ark-red: #E5484D;
+	--ark-brand: #ddf299;
+	--ark-dark-100: #121212;
+	--ark-dark-80: #161616;
+	--ark-dark-60: #212121;
+	--ark-dark-40: #2c2c2c;
+	--ark-light-100: #ffffff;
+	--ark-light-80: #f3f3f3;
+	--ark-light-60: #e2e2e2;
+	--ark-light-20: #939393;
+	--ark-dark-alpha-10: rgba(18, 18, 18, 0.1);
+	--ark-dark-alpha-4: rgba(18, 18, 18, 0.04);
+	--ark-light-alpha-10: rgba(255, 255, 255, 0.1);
+
+	--ark-background: var(--ark-light-100);
+	--ark-background-secondary: var(--ark-light-80);
+	--ark-background-inverse: var(--ark-dark-100);
+	--ark-background-highlight: var(--ark-brand);
+	--ark-text-default: var(--ark-dark-100);
+	--ark-text-muted: var(--ark-light-20);
+	--ark-text-inverse: var(--ark-light-100);
+	--ark-divider: var(--ark-dark-alpha-10);
+	--ark-background-raised: var(--ark-light-80);
+	--ark-background-soft: var(--ark-light-60);
+	--ark-background-tint: var(--ark-dark-alpha-4);
+	--ark-text-subtle: color-mix(in srgb, var(--ark-dark-100) 60%, var(--ark-light-100));
+	--ark-divider-subtle: var(--ark-dark-alpha-10);
+	--ark-divider-medium: color-mix(in srgb, var(--ark-dark-100) 20%, transparent);
+	--ark-divider-emphasis: color-mix(in srgb, var(--ark-dark-100) 30%, transparent);
+	--ark-divider-strong: color-mix(in srgb, var(--ark-dark-100) 40%, transparent);
+	--ark-icon-filter: none;
+
+	--ark-font-display: var(--font-neue-haas), "Neue Haas Grotesk Display Pro", system-ui, sans-serif;
+	--ark-font-mono: var(--font-abc-monument), "ABC Monument Grotesk Mono", ui-monospace, monospace;
+
+	--ark-radius-card: 1.25rem;
+	--ark-radius-lg: 0.5rem;
+	--ark-radius-xl: 0.75rem;
+
+	--ark-ease: cubic-bezier(0.4, 0, 0.2, 1);
+	--ark-ease-out: cubic-bezier(0, 0, 0.2, 1);
+
+	color: var(--ark-text-default);
+	font-family: var(--ark-font-display);
+	background-color: var(--ark-background);
+	color-scheme: light;
+}
+
+/* Dark set, as `[data-theme="dark"] .ark-reservation-page` in arbio.css. The mock puts the
+   theme on <html> and themes the app bar, page and footer together. */
+html[data-theme="dark"] {
+	--ark-background: var(--ark-dark-100);
+	--ark-background-secondary: var(--ark-dark-60);
+	--ark-background-inverse: var(--ark-light-100);
+	--ark-text-default: var(--ark-light-100);
+	--ark-text-muted: var(--ark-light-60);
+	--ark-text-inverse: var(--ark-dark-100);
+	--ark-divider: var(--ark-light-alpha-10);
+	--ark-background-raised: var(--ark-dark-80);
+	--ark-background-soft: var(--ark-dark-40);
+	--ark-background-tint: color-mix(in srgb, var(--ark-light-100) 5%, transparent);
+	--ark-text-subtle: var(--ark-light-20);
+	--ark-divider-subtle: color-mix(in srgb, var(--ark-light-100) 15%, transparent);
+	--ark-divider-medium: color-mix(in srgb, var(--ark-light-100) 20%, transparent);
+	--ark-divider-emphasis: color-mix(in srgb, var(--ark-light-100) 30%, transparent);
+	--ark-divider-strong: color-mix(in srgb, var(--ark-light-100) 40%, transparent);
+	--ark-icon-filter: brightness(0) invert(1);
+	color-scheme: dark;
+}
+
+
+@theme inline {
+	--color-lime: var(--ark-brand);
+	--color-ink: var(--ark-text-default);
+	--color-muted: var(--ark-text-muted);
+	--color-amber: var(--ark-amber);
+	--color-red: var(--ark-red);
+	--font-display: var(--ark-font-display);
+	--font-mono: var(--ark-font-mono);
+}
+
+/* ---- Base (layered so Tailwind utilities on button/a/input win) ---- */
+@layer base {
+html, body { margin: 0; padding: 0; }
+body { background: var(--ark-background); color: var(--ark-text-default); font-family: var(--ark-font-display); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+input { font: inherit; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@layer components {
+
+.ark-t-display-40 { font-family: var(--ark-font-display); font-size: 2.5rem; line-height: 1; letter-spacing: -0.02em; }
+.ark-t-display-24 { font-family: var(--ark-font-display); font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.01em; }
+.ark-t-display-20 { font-family: var(--ark-font-display); font-size: 1.25rem; line-height: 1.1; }
+.ark-t-display-18 { font-family: var(--ark-font-display); font-size: 1.125rem; line-height: 1.4; }
+.ark-t-display-16 { font-family: var(--ark-font-display); font-size: 1rem; line-height: 1.5; }
+.ark-t-display-14 { font-family: var(--ark-font-display); font-size: 0.875rem; line-height: 1.4286; }
+.ark-t-mono-32 { font-family: var(--ark-font-mono); font-size: 2rem; line-height: 1; font-variant-numeric: slashed-zero; }
+.ark-t-mono-12uc { font-family: var(--ark-font-mono); font-size: 0.75rem; line-height: 1; text-transform: uppercase; font-variant-numeric: slashed-zero; }
+.ark-t-mono-11uc { font-family: var(--ark-font-mono); font-size: 0.6875rem; line-height: 1; letter-spacing: 0.02em; text-transform: uppercase; font-variant-numeric: slashed-zero; }
+.ark-t-reservation-hero { font-family: var(--ark-font-display); font-size: clamp(3.5rem, 16vw, 4.5rem); font-weight: 400; line-height: 0.86; letter-spacing: -0.05em; }
+@media (min-width: 640px) { .ark-t-reservation-hero { font-size: clamp(3.5rem, 6vw, 5.5rem); } }
+/* ---- Buttons ---- */
+.ark-btn {
+	display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+	min-height: 2.5rem; padding-block: 0.5rem; padding-inline: 1rem;
+	border-radius: var(--ark-radius-lg);
+	font-family: var(--ark-font-mono); font-size: 0.875rem; line-height: 1.4286;
+	text-transform: uppercase; text-align: center; text-wrap: balance; cursor: pointer;
+	box-shadow: inset 0 0 0 9999px rgba(0, 0, 0, 0);
+	transition: box-shadow 0.15s var(--ark-ease);
+}
+.ark-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.ark-btn-lg { min-height: 3rem; padding-inline: 1.5rem; }
+.ark-btn-pill { border-radius: 9999px; padding-inline: 2rem; }
+.ark-btn-primary { background-color: var(--ark-background-inverse); color: var(--ark-text-inverse); }
+.ark-btn-primary:hover:not(:disabled) { box-shadow: inset 0 0 0 9999px var(--ark-light-alpha-10); }
+html[data-theme="dark"] .ark-btn-primary:hover:not(:disabled) { box-shadow: inset 0 0 0 9999px var(--ark-dark-alpha-10); }
+.ark-btn-outline { border: 1px solid var(--ark-text-default); background-color: transparent; color: var(--ark-text-default); }
+.ark-btn-outline:hover:not(:disabled) { box-shadow: inset 0 0 0 9999px var(--ark-divider); }
+.ark-btn-on-image { background-color: var(--ark-light-100); color: var(--ark-dark-100); }
+.ark-btn-on-image:hover:not(:disabled) { box-shadow: inset 0 0 0 9999px var(--ark-dark-alpha-10); }
+.ark-btn-full { width: 100%; }
+.ark-focusable:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ark-background), 0 0 0 4px var(--ark-text-default); }
+.ark-eyebrow { display: inline-flex; align-items: center; height: 1.5rem; padding-inline: 0.625rem; border-radius: var(--ark-radius-lg); background-color: var(--ark-background-highlight); color: var(--ark-dark-100); }
+.ark-divider { border-top: 1px solid var(--ark-divider); }
+}
+
+@media (prefers-reduced-motion: reduce) { *{transition:none!important;animation:none!important} }

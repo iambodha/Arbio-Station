@@ -45,7 +45,7 @@ async function stop(code) {
   process.exitCode = code;
   await Promise.all(children.map(stopChild));
 }
-for (const [name, script] of [['api', 'dev'], ['web', 'dev'], ['voice', 'dev:server']]) {
+for (const [name, script] of [['api', 'dev'], ['guest', 'dev'], ['ops', 'dev'], ['voice', 'dev:server']]) {
   const child = spawn(process.execPath, [pnpmCli, '--filter', `@arbio-station/${name}`, script], {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
