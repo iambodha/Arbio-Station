@@ -67,7 +67,7 @@ describe('station: intake → ticket tree → inbox → decisions (one ticket en
   });
 
   it('rejects an unsigned or wrongly signed intake (no ticket is opened)', async () => {
-    const unsigned = await t.app.request('/intake/guest-case', {
+    const unsigned = await t.request('/intake/guest-case', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...ANNA_CASE, extractionId: 'other' }),

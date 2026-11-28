@@ -1,8 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Clock } from '@arbio-station/tickets';
-import type { MiddlewareHandler } from 'hono';
-import type { AppEnv } from '../context.js';
+import type { RequestHandler } from 'express';
 import { ApiError, type ApiErrorCode } from '../errors.js';
+import { rawBodyOf } from '../http/body.js';
+import { headerOf } from '../http/request.js';
 
 /**
  * Signed webhooks for /intake/* (extraction service, voice/chat bot, devices).
@@ -100,17 +101,17 @@ export interface WebhookOptions {
 }
 
 /**
- * Middleware for /intake/*: verifies the signature over the exact raw body and exposes it as
- * c.var.rawBody (c.req.json() still works afterwards; Hono caches the body).
+ * Middleware for /intake/*: verifies the signature over the exact raw body (as read by the
+ * body limit, http/body.ts) and exposes it as res.locals.rawBody.
  */
-export const requireWebhookSignature = (options: WebhookOptions): MiddlewareHandler<AppEnv> => {
+export const requireWebhookSignature = (options: WebhookOptions): RequestHandler => {
   const tolerance = options.toleranceSeconds ?? DEFAULT_TOLERANCE_SECONDS;
-  return async (c, next) => {
-    const rawBody = await c.req.text();
+  return (req, res, next) => {
+    const rawBody = rawBodyOf(req);
     const check = verifyWebhookSignature({
       secret: options.secret,
-      timestampHeader: c.req.header(TIMESTAMP_HEADER),
-      signatureHeader: c.req.header(SIGNATURE_HEADER),
+      timestampHeader: headerOf(req, TIMESTAMP_HEADER),
+      signatureHeader: headerOf(req, SIGNATURE_HEADER),
       rawBody,
       nowMs: options.clock.now().getTime(),
       toleranceSeconds: tolerance,
@@ -120,7 +121,7 @@ export const requireWebhookSignature = (options: WebhookOptions): MiddlewareHand
     if (options.replayCache.checkAndRecord(check.digest, replayUntil)) {
       throw new ApiError(401, 'WEBHOOK_REPLAY', 'This request was already received');
     }
-    c.set('rawBody', rawBody);
-    await next();
+    res.locals.rawBody = rawBody;
+    next();
   };
 };

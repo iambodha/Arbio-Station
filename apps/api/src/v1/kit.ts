@@ -1,34 +1,43 @@
 import { type OperationDef, operationById } from '@arbio-station/contracts';
-import type { Handler, MiddlewareHandler } from 'hono';
-import type { AppEnv } from '../context.js';
+import { type RequestHandler, type Response, Router } from 'express';
 import { problemResponse } from '../errors.js';
+import { requireIdempotencyKeyOf, requiresIdempotencyKey } from '../http/idempotency.js';
 
-/** Hono environment of /v1 routes: AppEnv plus the contract operation of the request. */
-export interface V1Env extends AppEnv {
-  Variables: AppEnv['Variables'] & {
-    /** Set by op(): the OpenAPI operation (audience, scopes, idempotency, ...) being served. */
-    operation: OperationDef;
-  };
-}
+/** A module router: paths are case-sensitive and strict about trailing slashes (as in the spec). */
+export const v1Router = (): Router => Router({ caseSensitive: true, strict: true });
 
 /**
  * First middleware of every v1 route: binds the request to its contract operation
- * (docs/api/openapi.yaml). Authorization, idempotency, audit and logging read
- * c.var.operation instead of re-declaring scopes per route. Throws at startup for an
- * operationId that is not in the contract.
+ * (docs/api/openapi.yaml) as res.locals.operation, then runs the single authorization hook
+ * (authorize(operation), v1/authorize.ts: audience + x-required-scopes → res.locals.principal,
+ * and res.locals.staffActor / guestActor) and requires an Idempotency-Key on mutations
+ * (ADR 0005). Handlers read the operation instead of re-declaring scopes per route.
+ * Throws at startup for an operationId that is not in the contract.
  */
-export const op = (operationId: string): MiddlewareHandler<V1Env> => {
+export const op = (operationId: string): RequestHandler => {
   const operation = operationById(operationId);
-  return async (c, next) => {
-    c.set('operation', operation);
-    await next();
+  return async (req, res, next) => {
+    res.locals.operation = operation;
+    const authorize = res.locals.authorizer;
+    // Fail closed: an op() outside createV1Router has nobody to admit the caller.
+    if (!authorize) throw new Error(`op(${operationId}) is mounted outside createV1Router`);
+    res.locals.principal = await authorize(operation, req, res);
+    if (requiresIdempotencyKey(operation)) requireIdempotencyKeyOf(req);
+    next();
   };
 };
 
+/** The contract operation of a /v1 request (set by op()). */
+export const operationOf = (res: Response): OperationDef => {
+  const operation = res.locals.operation;
+  if (!operation) throw new Error('operationOf: the route has no op()');
+  return operation;
+};
+
 /** Placeholder handler: 501 problem+json naming the operation. Replace per route when implemented. */
-export const notImplemented: Handler<V1Env> = (c) => {
-  const { operationId } = c.get('operation');
-  return problemResponse(c, 'not_implemented', {
+export const notImplemented: RequestHandler = (req, res) => {
+  const { operationId } = operationOf(res);
+  problemResponse(req, res, 'not_implemented', {
     status: 501,
     detail: `${operationId} is part of the v1 contract but not implemented yet`,
     operationId,

@@ -6,9 +6,9 @@ import {
   type StaffActor,
   TeamIdSchema,
 } from '@arbio-station/tickets';
-import { Hono } from 'hono';
+import { type Request, type Response, Router } from 'express';
 import { z } from 'zod';
-import { type AppContext, type AppEnv, staffActorOf } from '../context.js';
+import { staffActorOf } from '../context.js';
 import {
   getBuildingView,
   getTicketTreeRow,
@@ -19,6 +19,8 @@ import {
   type TicketTreeRow,
 } from '../db/read-models.js';
 import { ApiError } from '../errors.js';
+import { jsonBodyOf } from '../http/body.js';
+import { paramOf } from '../http/request.js';
 import { apiErrorOf, assertAllowed } from './errors.js';
 import type { StationHolder } from './holder.js';
 import { DecisionRequestSchema, type IntakeResult } from './station.js';
@@ -33,8 +35,8 @@ export const unwrap = <T>(r: Result<T, Parameters<typeof apiErrorOf>[0]>): T => 
 };
 
 /** The exact signed body (set by the webhook signature middleware), as JSON. */
-const signedJson = (c: AppContext): unknown => {
-  const raw = c.get('rawBody');
+const signedJson = (res: Response): unknown => {
+  const raw = res.locals.rawBody;
   if (typeof raw !== 'string') throw new ApiError(400, 'BAD_REQUEST', 'Signed body missing');
   try {
     return JSON.parse(raw) as unknown;
@@ -43,34 +45,25 @@ const signedJson = (c: AppContext): unknown => {
   }
 };
 
-/** JSON body, or {} when the request has none (commands without fields). */
-const jsonBody = async (c: AppContext): Promise<unknown> => {
-  const text = await c.req.text();
-  if (text.trim() === '') return {};
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new ApiError(400, 'BAD_REQUEST', 'Body is not valid JSON');
-  }
+const intakeResponse = (res: Response, r: IntakeResult) => {
+  res.status(r.duplicate ? 200 : 202).json(r);
 };
-
-const intakeResponse = (c: AppContext, r: IntakeResult) => c.json(r, r.duplicate ? 200 : 202);
 
 /**
  * POST /intake/guest-case | /intake/intent | /intake/external-event. Mounted behind the HMAC
  * webhook guard: only the exact signed body is read. Idempotent per extractionId / intentId /
  * eventId (a repeat answers 200 with duplicate: true).
  */
-export const intakeRoutes = (holder: StationHolder): Hono<AppEnv> => {
-  const routes = new Hono<AppEnv>();
-  routes.post('/guest-case', async (c) =>
-    intakeResponse(c, unwrap(await holder.current().intakeGuestCase(signedJson(c)))),
+export const intakeRoutes = (holder: StationHolder): Router => {
+  const routes = Router({ caseSensitive: true, strict: true });
+  routes.post('/guest-case', async (_req, res) =>
+    intakeResponse(res, unwrap(await holder.current().intakeGuestCase(signedJson(res)))),
   );
-  routes.post('/intent', async (c) =>
-    intakeResponse(c, unwrap(await holder.current().intakeIntent(signedJson(c)))),
+  routes.post('/intent', async (_req, res) =>
+    intakeResponse(res, unwrap(await holder.current().intakeIntent(signedJson(res)))),
   );
-  routes.post('/external-event', async (c) =>
-    intakeResponse(c, unwrap(await holder.current().intakeExternalEvent(signedJson(c)))),
+  routes.post('/external-event', async (_req, res) =>
+    intakeResponse(res, unwrap(await holder.current().intakeExternalEvent(signedJson(res)))),
   );
   return routes;
 };
@@ -108,55 +101,55 @@ const DecisionsBodySchema = z.union([
  * - POST /tickets/:id/claim | release | handover | accept | decline | escalate
  * - GET /buildings, GET /buildings/:id
  */
-export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
-  const routes = new Hono<AppEnv>();
+export const staffRoutes = (holder: StationHolder): Router => {
+  const routes = Router({ caseSensitive: true, strict: true });
 
-  routes.get('/inbox', async (c) => {
-    const cards = await holder.current().inbox(staffActorOf(c));
-    return c.json({ cards });
+  routes.get('/inbox', async (_req, res) => {
+    const cards = await holder.current().inbox(staffActorOf(res));
+    res.json({ cards });
   });
 
-  routes.post('/decisions', async (c) => {
-    const body = DecisionsBodySchema.parse(await jsonBody(c));
+  routes.post('/decisions', async (req, res) => {
+    const body = DecisionsBodySchema.parse(jsonBodyOf(req));
     const requests = 'decisions' in body ? body.decisions : [body];
-    const results = await holder.current().decide(staffActorOf(c), requests);
+    const results = await holder.current().decide(staffActorOf(res), requests);
     const status = results.every((r) => r.ok) ? 200 : results.some((r) => r.ok) ? 207 : 422;
-    return c.json({ results }, status);
+    res.status(status).json({ results });
   });
 
-  routes.get('/queue', async (c) => {
-    const actor = staffActorOf(c);
-    return c.json({ team: actor.team, entries: await listTeamQueue(holder.db(), actor.team) });
+  routes.get('/queue', async (_req, res) => {
+    const actor = staffActorOf(res);
+    res.json({ team: actor.team, entries: await listTeamQueue(holder.db(), actor.team) });
   });
 
   // "Waiting for approval" (read table): cards my team approves; a lead sees every team's.
-  routes.get('/approvals', async (c) => {
-    const actor = staffActorOf(c);
+  routes.get('/approvals', async (_req, res) => {
+    const actor = staffActorOf(res);
     const cards = await listApprovalsWaiting(
       holder.db(),
       actor.roles.includes('lead') ? {} : { teams: [actor.team] },
     );
-    return c.json({ cards });
+    res.json({ cards });
   });
 
   // Learning: stats and suggestions for leads; only a lead approves rules or promotes autonomy.
-  const requireLead = (c: AppContext): StaffActor => {
-    const actor = staffActorOf(c);
+  const requireLead = (res: Response): StaffActor => {
+    const actor = staffActorOf(res);
     if (!actor.roles.includes('lead')) throw new ApiError(403, 'FORBIDDEN', 'Requires role: lead');
     return actor;
   };
-  const learning = async (c: AppContext, command: LearningCommandInput) => {
+  const learning = async (res: Response, command: LearningCommandInput) => {
     const r = unwrap(await holder.current().learningCommand(command));
     const denied = r.events.find((e) => e.type === 'LearningPolicyEvaluated' && !e.payload.allowed);
     if (denied && denied.type === 'LearningPolicyEvaluated') {
       throw new ApiError(403, 'POLICY_DENIED', `${denied.payload.rule}: ${denied.payload.reason}`);
     }
-    return c.json({ events: r.events.map((e) => e.type) });
+    res.json({ events: r.events.map((e) => e.type) });
   };
-  routes.get('/learning', async (c) => {
-    requireLead(c);
+  routes.get('/learning', async (_req, res) => {
+    requireLead(res);
     const state = await holder.current().learningState();
-    return c.json({
+    res.json({
       version: state.version,
       stats: state.stats,
       suggestions: state.suggestions,
@@ -165,50 +158,50 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
       promoted: state.promoted,
     });
   });
-  routes.post('/learning/rules/:id/approve', async (c) => {
-    const actor = requireLead(c);
-    const body = z.strictObject({ reason: ReasonSchema.optional() }).parse(await jsonBody(c));
-    return learning(c, {
+  routes.post('/learning/rules/:id/approve', async (req, res) => {
+    const actor = requireLead(res);
+    const body = z.strictObject({ reason: ReasonSchema.optional() }).parse(jsonBodyOf(req));
+    return learning(res, {
       type: 'ApproveRuleSuggestion',
       actor,
-      suggestionId: IdSchema.parse(c.req.param('id')),
+      suggestionId: IdSchema.parse(paramOf(req, 'id')),
       ...(body.reason ? { reason: body.reason } : {}),
     });
   });
-  routes.post('/learning/rules/:id/reject', async (c) => {
-    const actor = requireLead(c);
-    const body = ReasonBodySchema.parse(await jsonBody(c));
-    return learning(c, {
+  routes.post('/learning/rules/:id/reject', async (req, res) => {
+    const actor = requireLead(res);
+    const body = ReasonBodySchema.parse(jsonBodyOf(req));
+    return learning(res, {
       type: 'RejectRuleSuggestion',
       actor,
-      suggestionId: IdSchema.parse(c.req.param('id')),
+      suggestionId: IdSchema.parse(paramOf(req, 'id')),
       reason: body.reason,
     });
   });
-  routes.post('/learning/autonomy/:id/dismiss', async (c) => {
-    const actor = requireLead(c);
-    const body = ReasonBodySchema.parse(await jsonBody(c));
-    return learning(c, {
+  routes.post('/learning/autonomy/:id/dismiss', async (req, res) => {
+    const actor = requireLead(res);
+    const body = ReasonBodySchema.parse(jsonBodyOf(req));
+    return learning(res, {
       type: 'DismissAutonomySuggestion',
       actor,
-      suggestionId: IdSchema.parse(c.req.param('id')),
+      suggestionId: IdSchema.parse(paramOf(req, 'id')),
       reason: body.reason,
     });
   });
-  routes.post('/learning/promote', async (c) => {
-    const actor = requireLead(c);
+  routes.post('/learning/promote', async (req, res) => {
+    const actor = requireLead(res);
     const body = z
       .strictObject({ actionType: ActionTypeSchema, reason: ReasonSchema })
-      .parse(await jsonBody(c));
-    return learning(c, { type: 'PromoteActionType', actor, ...body });
+      .parse(jsonBodyOf(req));
+    return learning(res, { type: 'PromoteActionType', actor, ...body });
   });
 
-  routes.get('/tickets/:id', async (c) => {
-    const id = IdSchema.parse(c.req.param('id'));
+  routes.get('/tickets/:id', async (req, res) => {
+    const id = IdSchema.parse(paramOf(req, 'id'));
     const row = await getTicketTreeRow(holder.db(), id);
     if (!row) throw new ApiError(404, 'NOT_FOUND', `No ticket ${id}`);
     const children = await listTicketChildren(holder.db(), id);
-    return c.json({
+    res.json({
       ticketId: row.ticketId,
       kind: row.kind,
       parentId: row.parentId,
@@ -231,20 +224,20 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
         readonly param: (name: string) => string;
       }) => CommandInput,
     ) =>
-    async (c: AppContext) => {
-      const ticketId = IdSchema.parse(c.req.param('id'));
-      const body = schema.parse(await jsonBody(c));
-      const actor = staffActorOf(c);
+    async (req: Request, res: Response) => {
+      const ticketId = IdSchema.parse(paramOf(req, 'id'));
+      const body = schema.parse(jsonBodyOf(req));
+      const actor = staffActorOf(res);
       const events = unwrap(
         await holder
           .current()
           .ticketCommand(ticketId, (caseId) =>
-            build({ ticketId, caseId, actor, body, param: (n) => IdSchema.parse(c.req.param(n)) }),
+            build({ ticketId, caseId, actor, body, param: (n) => IdSchema.parse(paramOf(req, n)) }),
           ),
       );
       assertAllowed(events);
       const row = await getTicketTreeRow(holder.db(), ticketId);
-      return c.json({
+      res.json({
         ticketId,
         nextActor: row?.nextActor ?? null,
         events: events.map((e) => e.type),
@@ -315,21 +308,21 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
       }),
     ),
   );
-  routes.post('/tickets/:id/escalate', async (c) => {
-    const id = IdSchema.parse(c.req.param('id'));
-    EmptyBodySchema.parse(await jsonBody(c));
-    const link = unwrap(await holder.current().escalateToIncident(id, staffActorOf(c)));
-    return c.json(link);
+  routes.post('/tickets/:id/escalate', async (req, res) => {
+    const id = IdSchema.parse(paramOf(req, 'id'));
+    EmptyBodySchema.parse(jsonBodyOf(req));
+    const link = unwrap(await holder.current().escalateToIncident(id, staffActorOf(res)));
+    res.json(link);
   });
 
-  routes.get('/buildings', async (c) =>
-    c.json({ buildings: await listBuildingViews(holder.db()) }),
-  );
-  routes.get('/buildings/:id', async (c) => {
-    const id = IdSchema.parse(c.req.param('id'));
+  routes.get('/buildings', async (_req, res) => {
+    res.json({ buildings: await listBuildingViews(holder.db()) });
+  });
+  routes.get('/buildings/:id', async (req, res) => {
+    const id = IdSchema.parse(paramOf(req, 'id'));
     const view = await getBuildingView(holder.db(), id);
     if (!view) throw new ApiError(404, 'NOT_FOUND', `No building ${id}`);
-    return c.json(view);
+    res.json(view);
   });
 
   return routes;

@@ -1,6 +1,6 @@
-import { Hono } from 'hono';
+import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
-import { notImplemented, op, type V1Env } from '../v1/kit.js';
+import { notImplemented, op, v1Router } from '../v1/kit.js';
 
 /**
  * v1 routes of the `context` module (x-module: context in docs/api/openapi.yaml).
@@ -8,8 +8,8 @@ import { notImplemented, op, type V1Env } from '../v1/kit.js';
  * Paths are relative to /v1. Keep op('<operationId>') first; replace notImplemented with the
  * handler. Adding/removing a route = changing packages/contracts/src/api/operations.ts first.
  */
-export const contextRoutes = (_deps: AppDeps): Hono<V1Env> => {
-  const r = new Hono<V1Env>();
+export const contextRoutes = (_deps: AppDeps): Router => {
+  const r = v1Router();
   r.get('/sources/:sourceId', op('getSource'), notImplemented);
   r.get('/cases/:caseId/evidence', op('listCaseEvidence'), notImplemented);
   r.get('/properties', op('listProperties'), notImplemented);

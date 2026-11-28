@@ -9,7 +9,7 @@ describe('api skeleton', () => {
   afterAll(() => t.close());
 
   it('answers /health', async () => {
-    const res = await t.app.request('/health');
+    const res = await t.request('/health');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: 'ok', demoMode: false });
   });
