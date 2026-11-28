@@ -242,5 +242,27 @@ export const createIntakeClient = (
       send('/intake/guest-case', GuestCaseSchema.parse(input)),
     externalEvent: async (input: ExternalEventInput) =>
       send('/intake/external-event', ExternalEventSchema.parse(input)),
+    /**
+     * A guest token for a conversation the voice server verified (INTEGRATION.md §4).
+     * Keep it in memory for that session only: never log it, return it or put it in a prompt.
+     */
+    guestToken: async (input: {
+      readonly reservationId: string;
+      readonly verification: 'web_guest_token' | 'phone_booking_ref_confirmed';
+    }) => {
+      const rawBody = JSON.stringify({
+        reservationId: input.reservationId,
+        verification: input.verification,
+      });
+      const headers = { ...(await signIntake(opts.secret, rawBody, opts.now?.() ?? Date.now())) };
+      return (
+        await http<{ token: string; expiresAt: string }>({
+          method: 'POST',
+          path: '/intake/guest-token',
+          rawBody,
+          headers,
+        })
+      ).data;
+    },
   };
 };

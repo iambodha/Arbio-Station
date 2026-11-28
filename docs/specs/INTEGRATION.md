@@ -116,8 +116,9 @@ only (`apps/voice/apps/server`). The secret never reaches a browser or the LLM.
 2. **Phone**: match the caller number (E.164-normalised: strip spaces, leading `00` → `+`)
    against `reservation.guest.phone` in the data pack (`arbio_data/data/reservations.json`,
    current reservations only, today within arrival−1 … departure+1). Status: **unverified**.
-   Intents/guest cases are still sent with that `reservationId` and `details.verification:
-   'phone_match_unconfirmed'` in free-text-free form. Promotion to **verified** needs the
+   Intents/guest cases are still sent with that `reservationId`; the unverified state is
+   tracked inside voice only (the strict `IntentSchema.details` has no `verification` key, and
+   we keep it that way). Unverified links never send `guest_needs_backup_access`. Promotion to **verified** needs the
    caller to confirm the booking reference (`channelReservationId` or `externalId`) or arrival
    date + surname; only then the voice server may obtain a guest token (NEEDS-API:
    `POST /intake/guest-token`, HMAC-signed, `{ reservationId, verification }` → `{ token }`,
