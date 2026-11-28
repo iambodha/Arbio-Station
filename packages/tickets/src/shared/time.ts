@@ -82,9 +82,17 @@ const formatterFor = (tz: TimeZone): Intl.DateTimeFormat => {
   return f;
 };
 
-const localParts = (at: Date, tz: TimeZone): Record<string, string> => {
+const LOCAL_PARTS_CACHE_SIZE = 50_000;
+const localPartsCache = new Map<string, Readonly<Record<string, string>>>();
+
+const localParts = (at: Date, tz: TimeZone): Readonly<Record<string, string>> => {
+  const key = `${tz}|${at.getTime()}`;
+  const cached = localPartsCache.get(key);
+  if (cached) return cached;
   const parts: Record<string, string> = {};
   for (const p of formatterFor(tz).formatToParts(at)) parts[p.type] = p.value;
+  if (localPartsCache.size >= LOCAL_PARTS_CACHE_SIZE) localPartsCache.clear();
+  localPartsCache.set(key, parts);
   return parts;
 };
 
