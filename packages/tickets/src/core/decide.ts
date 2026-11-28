@@ -51,6 +51,7 @@ import {
 import { Draft } from './draft.js';
 import { isStaff } from './policy.js';
 import { applyPriorityFloors, findSubticket, higherPriority, pendingApprovals } from './queries.js';
+import { redactCommand } from './redact.js';
 import { computeDueAt } from './sla.js';
 import { isOpenSubticket } from './tree.js';
 
@@ -164,7 +165,9 @@ export const decide = (command: Command, state: Case | null, ctx: DecideContext)
     });
     return ok(draft.events);
   }
-  const problem = handle(command, draft, { ...ctx, now });
+  // Free text is cleaned before any handler sees it: events never hold names, contact
+  // details or codes (SECURITY.md).
+  const problem = handle(redactCommand(command, state, ctx.data), draft, { ...ctx, now });
   return problem ? err(problem) : ok(draft.events);
 };
 
@@ -496,10 +499,12 @@ const applyPriorityAssessment = (
   if (a.ticketId !== c.id) {
     return domainError('UNKNOWN_TICKET', `Assessment is for ${a.ticketId}, not ${c.id}`);
   }
-  const floored =
-    c.category === 'safety'
-      ? higherPriority(a.priority, applyPriorityFloors('low', 'safety', false, ctx.config))
-      : a.priority;
+  // An assessment may lower a repair, never below the category's safety floors (safety and
+  // vulnerable guests without heating stay urgent, access at least high: RULES.md).
+  const floored = higherPriority(
+    a.priority,
+    applyPriorityFloors('low', c.category, c.facts?.vulnerableGuests ?? false, ctx.config),
+  );
   if (floored === c.priority) return null;
   const reasons = a.reasons.map((r) => r.text);
   const reason = `Priority assessment: ${reasons[0] ?? 'building occupancy changed'}`;

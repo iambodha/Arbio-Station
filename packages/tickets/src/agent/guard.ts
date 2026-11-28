@@ -18,7 +18,8 @@ export interface GuardReport {
 const rootOf = (tickets: readonly Case[], id: string) =>
   tickets.find((t) => t.id === id || t.subtickets.some((s) => s.id === id));
 
-const stepProblem = (
+/** Why a step does not fit the world it claims to be about (null: it fits). Also used for edits. */
+export const stepProblem = (
   step: ProposalStep,
   ticket: Case | null,
   opens: readonly string[],

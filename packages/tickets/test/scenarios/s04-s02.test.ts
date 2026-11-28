@@ -255,10 +255,31 @@ describe('Scenario S04 + S02: building incident with live child cases, proactive
     expect(notes).toContain('operationalInfo.notes');
     // Access codes never reach events (SECURITY.md): not in notes, warnings or any payload.
     expect(JSON.stringify(history)).not.toMatch(/2580|1937|833445/);
-    expect(lock.actions.find((a) => a.type === 'send_backup_key_code')?.state).toBe('executed');
-    // The bot sent it after Marek's one tap: the audit names the human who approved.
-    const executed = ofType(history, 'ActionExecuted')[0];
-    expect(executed).toMatchObject({ source: 'bot', actorId: 'bipo', approvedBy: 'marek.nowak' });
+  });
+
+  it('S02 23:47: the bot sends an intent; Marek approves the backup code; it is NOT released because Studio 11’s sources disagree', async () => {
+    const lock = (await world.service.get(state.lockCaseId)) as Case;
+    const history = await world.service.history(state.lockCaseId);
+    // The bot sent an intent, the planner proposed the release with the conflict as a reason.
+    const proposal = lock.proposals.find((p) => p.trigger.ref === 'S02-daniel-2347');
+    expect(
+      proposal?.steps.map((st) => (st.kind === 'propose_action' ? st.actionType : st.kind)),
+    ).toEqual(['release_backup_code']);
+    expect(proposal?.reasons.map((r) => r.code)).toContain('conflicting_backup_codes');
+    // Marek's one tap approved it (he may: one tap for Guest Communication) …
+    const release = lock.actions.find((a) => a.type === 'release_backup_code');
+    expect(release?.state).toBe('approved');
+    expect(release?.approvals.map((a) => a.actorId)).toEqual(['marek.nowak']);
+    // … but the verified guest's request was refused: the key box code is not certain.
+    expect(state.releaseRules).toEqual(['false:backup_code_sources_disagree']);
+    expect(ofType(history, 'AccessCodeReleased')).toEqual([]);
+    expect(ofType(history, 'ActionExecuted').map((e) => e.payload.actionId)).not.toContain(
+      release?.id,
+    );
+    // The lockout stays urgent and with Property Management (on call) to solve on site.
+    expect(lock.priority).toBe('urgent');
+    expect(lock.owningTeam).toBe('property_management_de');
+    expect(JSON.stringify(history)).not.toMatch(/2580|1937|833445/);
   });
 
   it('S01 (Loft 31, back building, own boiler) is NOT attached although same property and also no heating', async () => {

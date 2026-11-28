@@ -10,10 +10,14 @@
  * Communication (HOW_WE_WORK §11.4: Guest Communication calls and logs every call).
  */
 
+import { buildDecisionCards } from '../../src/agent/cards.js';
+import { mapIntent } from '../../src/agent/intents.js';
+import { runDecision } from '../../src/agent/run-decision.js';
 import { detectLowLockBatteries } from '../../src/detectors/lock-battery.js';
 import type { Case } from '../../src/domain/case.js';
-import type { Actor } from '../../src/domain/common.js';
+import type { Actor, StaffActor } from '../../src/domain/common.js';
 import type { GuestCaseInputDraft } from '../../src/domain/guest-case.js';
+import { IntentSchema } from '../../src/domain/intent.js';
 import { type GuestView, toGuestView } from '../../src/guest-view/project.js';
 import type { SituationHandler } from '../../src/simulation/harness.js';
 import { tomas } from '../actors.js';
@@ -63,6 +67,8 @@ export interface S04S02State {
   lockCaseId: string;
   annaCaseId: string;
   escalateAnnaError: string | null;
+  /** PolicyEvaluated rules of Daniel's backup-code request at 23:52 ("allowed:rule"). */
+  releaseRules: string[];
   views: Record<string, GuestView | null>;
   snapshots: Record<string, Case>;
 }
@@ -133,6 +139,7 @@ export const setupS04S02 = async (world: TestWorld): Promise<S04S02State> => {
     lockCaseId: lockCase.id,
     annaCaseId: anna.id,
     escalateAnnaError: escalated.ok ? null : escalated.error.code,
+    releaseRules: [],
     views: {},
     snapshots: {},
   };
@@ -280,38 +287,93 @@ export const handlersS04S02 = (
     'S02 2026-11-28T23:46': async () =>
       note(s.lockCaseId, 'Keypad Lindenhof 11: code entered, lock not reachable.'),
     'S02 2026-11-28T23:47': async () => {
+      // The bot understood "the door does not open": an intent, never an action (Phase 4).
+      const intent = IntentSchema.parse({
+        schemaVersion: 1,
+        intentId: 'S02-daniel-2347',
+        kind: 'guest_needs_backup_access',
+        channel: 'voice',
+        botId: 'bipo',
+        reservationId: DANIEL,
+        ticketId: s.lockCaseId,
+        occurredAt: at('23:47'),
+        details: {},
+        confidence: 0.9,
+      });
+      const proposal = must(
+        mapIntent(intent, {
+          trigger: { kind: 'intent', intent },
+          tickets: await service.list(),
+          data: service.data,
+          jobs: world.plan.snapshot(),
+          config: service.config,
+          now: world.clock.now(),
+          ids: world.ids,
+        }),
+      );
       must(
         await service.execute({
-          type: 'ProposeAction',
+          type: 'RecordProposal',
           caseId: s.lockCaseId,
           actor: bot,
-          actionType: 'send_backup_key_code',
-          params: { reservationId: DANIEL },
-          reason: 'Keypad blinks red: lock not reachable (battery). Guest in the staircase.',
+          proposal,
         }),
       );
     },
     'S02 2026-11-28T23:52': async () => {
-      const lock = (await service.get(s.lockCaseId)) as Case;
-      const action = lock.actions.find((a) => a.type === 'send_backup_key_code');
-      if (!action) throw new Error('backup code action missing');
-      // The night phone (Marek) approves with one tap; the bot then sends it (approvedBy Marek).
+      // The night phone (Marek, Guest Communication) confirms the card with one tap …
+      const tickets = await service.list();
+      const now = world.clock.now();
+      const card = buildDecisionCards({
+        tickets,
+        viewer: marek as StaffActor,
+        data: service.data,
+        now,
+      }).find((c) =>
+        c.recommended.steps.some(
+          (st) => st.kind === 'propose_action' && st.actionType === 'release_backup_code',
+        ),
+      );
+      if (!card) throw new Error('backup code card missing');
       must(
+        await runDecision(
+          service,
+          {
+            id: world.ids.next('dec'),
+            cardId: card.id,
+            ticketId: card.ticketId,
+            subject: card.subject,
+            outcome: 'confirm',
+            optionId: null,
+            edits: [],
+            reason: null,
+            actionType: null,
+            correction: null,
+            decidedBy: 'marek.nowak',
+            decidedAt: now.toISOString(),
+          },
+          card,
+          { tickets, actor: marek as StaffActor, ids: world.ids, now },
+        ),
+      );
+      // … and Daniel, verified by his guest link, asks for the code. Studio 11's sources
+      // disagree on the key box code, so nothing is released: a person checks on site.
+      const lock = (await service.get(s.lockCaseId)) as Case;
+      const release = lock.actions.find(
+        (a) => a.type === 'release_backup_code' && a.state === 'approved',
+      );
+      if (!release) throw new Error('approved release missing');
+      const r = must(
         await service.execute({
-          type: 'ApproveAction',
+          type: 'ReleaseBackupCode',
           caseId: s.lockCaseId,
-          actor: marek,
-          actionId: action.id,
+          actor: { source: 'guest', reservationId: DANIEL, sessionId: 'gst-daniel-link' },
+          actionId: release.id,
+          channel: 'guest_app',
         }),
       );
-      must(
-        await service.execute({
-          type: 'ExecuteAction',
-          caseId: s.lockCaseId,
-          actor: bot,
-          actionId: action.id,
-          result: 'Backup key box location sent after checking the conflict note',
-        }),
+      s.releaseRules = r.events.flatMap((e) =>
+        e.type === 'PolicyEvaluated' ? [`${e.payload.allowed}:${e.payload.rule}`] : [],
       );
     },
     'S02 2026-11-28T23:58': async () => note(s.lockCaseId, 'Guest phone at 8% battery.', bot),
@@ -320,7 +382,7 @@ export const handlersS04S02 = (
     'S02 2026-11-29T00:40': async () => {
       await note(
         s.lockCaseId,
-        'Guest is inside via the backup key. Lock batteries still to be replaced.',
+        'Guest is inside via the backup key after the key box code was checked by a person (the system refused to release it). Lock batteries still to be replaced.',
         bot,
       );
       await note(s.danielChildId, 'Guest inside: very cold, no hot water (as warned).', bot);
