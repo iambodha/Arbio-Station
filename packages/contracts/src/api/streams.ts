@@ -6,6 +6,11 @@ import {
   ConversationTurnSchema,
   HandoffSchema,
 } from '../entities/conversation.js';
+import {
+  eventEnvelopeFields,
+  hasMatchingEventId,
+  hasMatchingEventMetadata,
+} from '../event-envelope.js';
 import { DomainEventSchema, DomainEventTypeSchema } from '../events.js';
 import {
   ActionIdSchema,
@@ -33,6 +38,7 @@ import { component } from '../registry.js';
  *   event: <type>
  *   data: {"id": "<StreamCursor>", "type": "<type>", "occurredAt": "...", "data": {...}}
  *
+ * Frames also carry eventId = id and resource/action derived from type (change notices use data.eventType).
  * Reconnect with `Last-Event-ID: <cursor>` (or `?cursor=` on first connect) to replay every
  * frame after it; replay never re-runs actions. Clients dedupe presentation by `id`.
  * Keep-alive: an SSE comment line (`: ping`) every 15 s. Audiences:
@@ -43,12 +49,13 @@ import { component } from '../registry.js';
  */
 
 const frame = <T extends string, D extends z.ZodType>(type: T, data: D) =>
-  z.object({
-    id: StreamCursorSchema,
-    type: z.literal(type),
-    occurredAt: UtcTimestampSchema,
-    data,
-  });
+  z
+    .object({
+      ...eventEnvelopeFields(type, StreamCursorSchema),
+      occurredAt: UtcTimestampSchema,
+      data,
+    })
+    .refine(hasMatchingEventId, { path: ['eventId'], message: 'eventId must equal id' });
 
 /** Pascal name for a stream frame: ("Conversation", "turn.accepted") → ConversationTurnAcceptedFrame. */
 const frameName = (prefix: string, type: string): string =>
@@ -405,31 +412,55 @@ export type GuestStreamEvent = z.infer<typeof GuestStreamEventSchema>;
 
 export const DomainEventFrameSchema = component(
   'DomainEventFrame',
-  z.object({
-    id: StreamCursorSchema,
-    type: DomainEventTypeSchema,
-    occurredAt: UtcTimestampSchema,
-    data: DomainEventSchema,
-  }),
+  z
+    .object({
+      id: StreamCursorSchema,
+      eventId: StreamCursorSchema,
+      type: DomainEventTypeSchema,
+      resource: z.string().min(1),
+      action: z.string().min(1),
+      occurredAt: UtcTimestampSchema,
+      data: DomainEventSchema,
+    })
+    .refine(hasMatchingEventId, { path: ['eventId'], message: 'eventId must equal id' })
+    .refine(hasMatchingEventMetadata, { message: 'resource/action must match type' })
+    .refine((frame) => frame.type === frame.data.type, {
+      path: ['type'],
+      message: 'Frame type must match domain event type',
+    }),
   'Staff case stream frame: the full domain event (staff audience, permission-filtered).',
 );
 export type DomainEventFrame = z.infer<typeof DomainEventFrameSchema>;
 
 export const ChangeNoticeFrameSchema = component(
   'ChangeNoticeFrame',
-  z.object({
-    id: StreamCursorSchema,
-    type: z.literal('change'),
-    occurredAt: UtcTimestampSchema,
-    data: z.object({
-      eventId: EventIdSchema,
-      eventType: DomainEventTypeSchema,
-      streamId: z.string().max(100),
-      caseId: CaseIdSchema.nullable(),
-      conversationId: ConversationIdSchema.nullable(),
-      incidentId: IncidentIdSchema.nullable(),
+  z
+    .object({
+      id: StreamCursorSchema,
+      eventId: StreamCursorSchema,
+      type: z.literal('change'),
+      resource: z.string().min(1),
+      action: z.string().min(1),
+      occurredAt: UtcTimestampSchema,
+      data: z.object({
+        eventId: EventIdSchema,
+        eventType: DomainEventTypeSchema,
+        resource: z.string().min(1),
+        action: z.string().min(1),
+        streamId: z.string().max(100),
+        caseId: CaseIdSchema.nullable(),
+        conversationId: ConversationIdSchema.nullable(),
+        incidentId: IncidentIdSchema.nullable(),
+      }),
+    })
+    .refine(hasMatchingEventId, { path: ['eventId'], message: 'eventId must equal id' })
+    .refine((frame) => hasMatchingEventMetadata({ ...frame, type: frame.data.eventType }), {
+      message: 'resource/action must match data.eventType',
+    })
+    .refine((frame) => hasMatchingEventMetadata({ ...frame.data, type: frame.data.eventType }), {
+      path: ['data'],
+      message: 'resource/action must match eventType',
     }),
-  }),
   'Staff firehose frame: ids only, for cache invalidation of the operations table.',
 );
 export type ChangeNoticeFrame = z.infer<typeof ChangeNoticeFrameSchema>;

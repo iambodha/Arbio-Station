@@ -47,3 +47,24 @@
 - Changing the API is one reviewed commit: contracts + regenerated YAML + route + handler.
 - The legacy routes (`/tickets/*`, `/inbox`, `/guest/status`, `/intake/*`, ...) remain mounted next to
   `/v1` and are deleted per surface once its client is migrated.
+
+## Amended (2026-11-28, W0b)
+
+This amendment supersedes the pagination envelope above. Following Arbio's shipped REST,
+camelCase, Zod, `{ data, meta }` list envelopes and resource/action event convention documented in
+`orchestration/reports/S6-arbio-stack.md` (sections 2.2 and 3.5):
+
+- Every `Page<T>`, including workspace timeline/evidence previews, is
+  `{ data: T[], meta: { nextCursor: string | null, limit: number, hasMore: boolean } }`.
+  `limit` is the effective requested size (default 50, maximum 200), and `hasMore` is true iff
+  `nextCursor` is non-null. Clients migrate `page.nextCursor` to `page.meta.nextCursor`;
+  workspace previews also migrate `items` to `data`. Single-resource responses stay bare objects.
+- Existing domain events and SSE frames retain `id`, `type`, `occurredAt` and `data` and add
+  `eventId = id`, `resource` and `action`. Split `type` at its first dot, e.g.
+  `action.execution_confirmed` gives resource `action` and action `execution_confirmed`.
+  Producers can use `eventEnvelope(id, type)`; schemas reject mismatched aliases.
+  SSE `eventId` aliases the frame cursor; a nested domain event retains its own event id.
+  Firehose frames keep type `change` and derive resource/action from `data.eventType`, also exposing
+  them in the notice payload alongside its existing domain `data.eventId`.
+
+The YAML is regenerated from these Zod contracts; the original SSE transport and event type names remain.

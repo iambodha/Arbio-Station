@@ -23,7 +23,7 @@ import { AdapterStatusSchema } from '../runtime.js';
 import { ToolDescriptorSchema } from '../tools.js';
 import { LearningSuggestionSchema, SavedViewSchema } from './bodies.js';
 
-/** `{ data: T[], nextCursor }` page components for every list endpoint. */
+/** `{ data: T[], meta: { nextCursor, limit, hasMore } }` page components for every list endpoint. */
 export const AdapterStatusPageSchema = pageComponent('AdapterStatus', AdapterStatusSchema);
 export const ConversationPageSchema = pageComponent('Conversation', ConversationSchema);
 export const ConversationTurnPageSchema = pageComponent('ConversationTurn', ConversationTurnSchema);

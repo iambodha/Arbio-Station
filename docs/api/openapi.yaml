@@ -19,12 +19,12 @@ info:
     - **JSON** is camelCase. Responses are open objects: clients MUST ignore unknown fields (additive changes are non-breaking). Request bodies are closed: unknown fields are rejected with 400 `validation_failed`.
     - **Ids** are strings with a type prefix. `<prefix>_<8-40 [0-9a-z]>` is minted by Station (`cas_`, `prb_`, `inc_`, `act_`, `apr_`, `cnv_`, `trn_`, `evd_`, `src_`, `run_`, ...). `<prefix>-<id>` is mastered by the system of record (PMS / data pack: `rsv-`, `unt-`, `prp-`, `bld-`) and passed through. Legacy `cas-`/`act-` + 12 hex are accepted until the case-core migration.
     - **Time** is ISO-8601 UTC with `Z` (`2026-11-28T09:00:00.000Z`). Stay dates/times are local to the property and always come with its IANA time zone. Money is integer minor units + ISO 4217 currency.
-    - **Pagination**: `?cursor=&limit=` → `{ "data": [...], "nextCursor": "..." | null }`. Cursors are opaque. Default limit 50, max 200.
+    - **Pagination**: `?cursor=&limit=` → `{ "data": [...], "meta": { "nextCursor": "..." | null, "limit": 50, "hasMore": true | false } }`. Cursors are opaque. Default limit 50, max 200. Single-resource responses stay bare objects.
     - **Errors**: RFC 9457 `application/problem+json` (`ProblemDetails`) with a stable snake_case `type` code (`ErrorType`). Clients branch on `type`. Validation errors list paths, never input values. Every response carries `X-Request-Id`.
     - **Idempotency**: `Idempotency-Key` is REQUIRED on every non-GET call (exception: Better Auth credential exchange under `/v1/auth`). Same key + same body replays the original response (`Idempotency-Replayed: true`); same key + different body → 422 `idempotency_key_reused`; still running → 409 `idempotency_in_progress`. Conversation turns use `<turnId>:<revision>`; intake uses the source event id.
     - **Concurrency**: case commands accept `If-Match: "<version>"` (ETag of GET /v1/cases/{caseId}); stale → 412 `version_conflict`. Invalid state-machine moves → 409 `invalid_transition`.
     - **Async work**: `202 Accepted` means durably stored and processing, never "done". Outcomes arrive as events (an action is only confirmed by a receipt or an explicit human assertion).
-    - **Streams**: Server-Sent Events. Each frame has `id: <cursor>`, `event: <type>` and `data: {"id","type","occurredAt","data"}`. Resume with `Last-Event-ID` (or `?cursor=` on first connect); replay never re-runs actions; dedupe by `id`. Keep-alive comment every 15 s.
+    - **Streams**: Server-Sent Events. Each frame has `id: <cursor>`, `event: <type>` and `data: {"id","type","occurredAt","data"}`. Resume with `Last-Event-ID` (or `?cursor=` on first connect); replay never re-runs actions; dedupe by `id`. Frames additionally carry eventId = id plus resource/action derived from the dotted type (change notices use data.eventType). Keep-alive comment every 15 s.
     - **Security**: `staffSession` (Better Auth cookie + TOTP), `guestBearer` (reservation-bound guest token), `intakeHmac` (per-client signed server-to-server calls; voice may add the guest bearer to act for a verified guest). Every operation declares `x-audience`, `x-required-scopes` (all required) and `x-module` (owning apps/api module).
     - **Tenancy**: the tenant comes from the credential, never from the request. Every row and every request context carries `tenantId` (SEC-001).
     - **Guest safety**: `guest` operations and conversation streams return server-side guest-safe projections only. Access codes appear only in `POST /v1/guest/backup-code`.
@@ -8589,9 +8589,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.authorized
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: authorized
         schemaVersion:
           type: number
           const: 1
@@ -8644,7 +8652,10 @@ components:
             - policyVersion
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -8660,9 +8671,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.cancelled
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: cancelled
         schemaVersion:
           type: number
           const: 1
@@ -8704,7 +8723,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -8738,9 +8760,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.execution_confirmed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_confirmed
         schemaVersion:
           type: number
           const: 1
@@ -8787,7 +8817,10 @@ components:
             - proof
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -8803,9 +8836,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.execution_failed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_failed
         schemaVersion:
           type: number
           const: 1
@@ -8857,7 +8898,10 @@ components:
             - willRetry
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -8873,9 +8917,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.execution_started
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_started
         schemaVersion:
           type: number
           const: 1
@@ -8934,7 +8986,10 @@ components:
             - jobId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -8950,9 +9005,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.execution_unknown
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_unknown
         schemaVersion:
           type: number
           const: 1
@@ -9006,7 +9069,10 @@ components:
             - reconcileAt
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -9027,9 +9093,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.proposed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: proposed
         schemaVersion:
           type: number
           const: 1
@@ -9087,7 +9161,10 @@ components:
             - runId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -9103,9 +9180,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: action.rejected
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: rejected
         schemaVersion:
           type: number
           const: 1
@@ -9159,7 +9244,10 @@ components:
             - approvalId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -9212,13 +9300,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ActionView"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of ActionView.
     Actor:
       oneOf:
@@ -9476,13 +9562,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AdapterStatus"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of AdapterStatus.
     AddCaseNoteRequest:
       type: object
@@ -9534,9 +9618,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.proposed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: proposed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -9558,7 +9650,10 @@ components:
             - inputPreview
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: The run proposed an action (see approvals/actions for the decision).
@@ -9567,9 +9662,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: copilot.delta
+        resource:
+          type: string
+          const: copilot
+        action:
+          type: string
+          const: delta
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -9595,7 +9698,10 @@ components:
             - delta
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Incremental copilot answer text.
@@ -9604,9 +9710,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: copilot.message
+        resource:
+          type: string
+          const: copilot
+        action:
+          type: string
+          const: message
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -9653,7 +9767,10 @@ components:
             - proposedActionIds
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Final copilot answer with evidence links.
@@ -9893,9 +10010,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.completed
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: completed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -9907,7 +10032,10 @@ components:
             - run
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Run completed.
@@ -9916,9 +10044,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.failed
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: failed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -9930,7 +10066,10 @@ components:
             - run
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Run failed.
@@ -9952,9 +10091,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.started
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: started
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -9966,7 +10113,10 @@ components:
             - run
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Run started.
@@ -10054,9 +10204,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.step
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: step
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -10071,7 +10229,10 @@ components:
             - step
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: "Progress: searching, reading, proposing, waiting (S-009)."
@@ -10119,13 +10280,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentRunSummary"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of AgentRunSummary.
     AgentRunView:
       type: object
@@ -10394,22 +10553,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ApprovalCard"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of ApprovalCard.
     ApprovalDecidedEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: approval.decided
+        resource:
+          type: string
+          const: approval
+        action:
+          type: string
+          const: decided
         schemaVersion:
           type: number
           const: 1
@@ -10472,7 +10637,10 @@ components:
             - modifiedInput
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -10504,9 +10672,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: approval.expired
+        resource:
+          type: string
+          const: approval
+        action:
+          type: string
+          const: expired
         schemaVersion:
           type: number
           const: 1
@@ -10547,7 +10723,10 @@ components:
             - caseId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -10567,9 +10746,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: approval.required
+        resource:
+          type: string
+          const: approval
+        action:
+          type: string
+          const: required
         schemaVersion:
           type: number
           const: 1
@@ -10618,7 +10805,10 @@ components:
             - expiresAt
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -10822,9 +11012,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: attachment.added
+        resource:
+          type: string
+          const: attachment
+        action:
+          type: string
+          const: added
         schemaVersion:
           type: number
           const: 1
@@ -10877,7 +11075,10 @@ components:
             - mediaType
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11253,9 +11454,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.agent_mode_changed
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: agent_mode_changed
         schemaVersion:
           type: number
           const: 1
@@ -11302,7 +11511,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11318,9 +11530,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.assigned
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: assigned
         schemaVersion:
           type: number
           const: 1
@@ -11361,7 +11581,10 @@ components:
             - previous
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11391,9 +11614,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.handover_accepted
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: handover_accepted
         schemaVersion:
           type: number
           const: 1
@@ -11436,7 +11667,10 @@ components:
             - toStaffId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11452,9 +11686,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.handover_declined
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: handover_declined
         schemaVersion:
           type: number
           const: 1
@@ -11496,7 +11738,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11512,9 +11757,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.handover_requested
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: handover_requested
         schemaVersion:
           type: number
           const: 1
@@ -11552,7 +11805,10 @@ components:
             - handover
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11573,9 +11829,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.linked
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: linked
         schemaVersion:
           type: number
           const: 1
@@ -11632,7 +11896,10 @@ components:
             - explanation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11670,9 +11937,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.note_added
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: note_added
         schemaVersion:
           type: number
           const: 1
@@ -11710,7 +11985,10 @@ components:
             - note
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11728,22 +12006,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CaseNote"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of CaseNote.
     CaseOpenedEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.opened
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: opened
         schemaVersion:
           type: number
           const: 1
@@ -11791,7 +12075,10 @@ components:
             - owner
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11820,9 +12107,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.released
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: released
         schemaVersion:
           type: number
           const: 1
@@ -11866,7 +12161,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11901,9 +12199,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.state_changed
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: state_changed
         schemaVersion:
           type: number
           const: 1
@@ -11965,7 +12271,10 @@ components:
             - nextEvent
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -11981,9 +12290,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.unlinked
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: unlinked
         schemaVersion:
           type: number
           const: 1
@@ -12038,7 +12355,10 @@ components:
             - explanation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -12054,9 +12374,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: case.updated
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: updated
         schemaVersion:
           type: number
           const: 1
@@ -12097,7 +12425,10 @@ components:
             - changed
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -12183,17 +12514,15 @@ components:
         timeline:
           type: object
           properties:
-            items:
+            data:
               type: array
               items:
                 $ref: "#/components/schemas/TimelineItem"
-            nextCursor:
-              anyOf:
-                - $ref: "#/components/schemas/PageCursor"
-                - type: "null"
+            meta:
+              $ref: "#/components/schemas/PageMeta"
           required:
-            - items
-            - nextCursor
+            - data
+            - meta
         plan:
           anyOf:
             - $ref: "#/components/schemas/Plan"
@@ -12209,17 +12538,15 @@ components:
         evidence:
           type: object
           properties:
-            items:
+            data:
               type: array
               items:
                 $ref: "#/components/schemas/EvidenceItem"
-            nextCursor:
-              anyOf:
-                - $ref: "#/components/schemas/PageCursor"
-                - type: "null"
+            meta:
+              $ref: "#/components/schemas/PageMeta"
           required:
-            - items
-            - nextCursor
+            - data
+            - meta
         incident:
           anyOf:
             - $ref: "#/components/schemas/Incident"
@@ -12268,9 +12595,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: change
+        resource:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12280,6 +12615,12 @@ components:
               $ref: "#/components/schemas/EventId"
             eventType:
               $ref: "#/components/schemas/DomainEventType"
+            resource:
+              type: string
+              minLength: 1
+            action:
+              type: string
+              minLength: 1
             streamId:
               type: string
               maxLength: 100
@@ -12298,13 +12639,18 @@ components:
           required:
             - eventId
             - eventType
+            - resource
+            - action
             - streamId
             - caseId
             - conversationId
             - incidentId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: "Staff firehose frame: ids only, for cache invalidation of the operations table."
@@ -12435,16 +12781,27 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.authorized
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: authorized
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/GuestActionNotice"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: An action was authorized and is queued.
@@ -12453,16 +12810,27 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.execution_confirmed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_confirmed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/GuestActionNotice"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: An action is confirmed by a receipt/assertion.
@@ -12471,16 +12839,27 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.execution_failed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_failed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/GuestActionNotice"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: An action failed.
@@ -12489,16 +12868,27 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.execution_started
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_started
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/GuestActionNotice"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: An action is being carried out (not yet confirmed).
@@ -12507,16 +12897,27 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.execution_unknown
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: execution_unknown
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/GuestActionNotice"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Outcome unknown; being checked. Never say it worked.
@@ -12525,16 +12926,27 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: action.proposed
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: proposed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/GuestActionNotice"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: An action was proposed (guest-safe summary).
@@ -12543,9 +12955,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: approval.required
+        resource:
+          type: string
+          const: approval
+        action:
+          type: string
+          const: required
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12565,7 +12985,10 @@ components:
             - guestSummary
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: A human must approve before Station proceeds.
@@ -12594,9 +13017,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: case.linked
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: linked
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12616,7 +13047,10 @@ components:
             - guestCase
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: The conversation now contributes to this case.
@@ -12625,9 +13059,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: case.updated
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: updated
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12642,7 +13084,10 @@ components:
             - guestCase
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Guest-visible case status changed.
@@ -12663,9 +13108,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: clarification.required
+        resource:
+          type: string
+          const: clarification
+        action:
+          type: string
+          const: required
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12696,7 +13149,10 @@ components:
             - caseId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: The planner needs an answer before continuing (e.g. which issue a "fixed" refers to).
@@ -12705,9 +13161,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: conversation.ended
+        resource:
+          type: string
+          const: conversation
+        action:
+          type: string
+          const: ended
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12720,7 +13184,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: The conversation was closed.
@@ -12744,9 +13211,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: conversation.ended
+        resource:
+          type: string
+          const: conversation
+        action:
+          type: string
+          const: ended
         schemaVersion:
           type: number
           const: 1
@@ -12790,7 +13265,10 @@ components:
             - lastTurnId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -12806,9 +13284,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: conversation.handoff_requested
+        resource:
+          type: string
+          const: conversation
+        action:
+          type: string
+          const: handoff_requested
         schemaVersion:
           type: number
           const: 1
@@ -12854,7 +13340,10 @@ components:
             - caseId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -12870,9 +13359,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: handoff.required
+        resource:
+          type: string
+          const: handoff
+        action:
+          type: string
+          const: required
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12888,7 +13385,10 @@ components:
             - guestMessage
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: A human takes over / will call back.
@@ -12901,9 +13401,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: identity.expired
+        resource:
+          type: string
+          const: identity
+        action:
+          type: string
+          const: expired
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -12918,7 +13426,10 @@ components:
             - capabilities
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Verification expired or was revoked; stop disclosing stay details.
@@ -12927,9 +13438,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: conversation.identity_verified
+        resource:
+          type: string
+          const: conversation
+        action:
+          type: string
+          const: identity_verified
         schemaVersion:
           type: number
           const: 1
@@ -12970,7 +13489,10 @@ components:
             - reservationId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -12986,9 +13508,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: identity.verified
+        resource:
+          type: string
+          const: identity
+        action:
+          type: string
+          const: verified
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13003,7 +13533,10 @@ components:
             - capabilities
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: The caller was verified; scope/capabilities changed.
@@ -13014,22 +13547,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Conversation"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Conversation.
     ConversationResponseDeltaFrame:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: response.delta
+        resource:
+          type: string
+          const: response
+        action:
+          type: string
+          const: delta
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13053,7 +13592,10 @@ components:
             - delta
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Incremental assistant text (may be discarded if superseded).
@@ -13062,9 +13604,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: response.final
+        resource:
+          type: string
+          const: response
+        action:
+          type: string
+          const: final
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13097,7 +13647,10 @@ components:
             - sourceIds
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Final assistant response to speak/show.
@@ -13106,9 +13659,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.completed
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: completed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13120,7 +13681,10 @@ components:
             - runId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Station finished processing (follow-up work may continue as jobs).
@@ -13129,9 +13693,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.failed
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: failed
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13152,7 +13724,10 @@ components:
             - guestMessage
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Processing failed; voice must say so (pending/degraded), never invent success.
@@ -13161,9 +13736,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: run.started
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: started
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13175,7 +13758,10 @@ components:
             - runId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: Station started working on the latest turn.
@@ -13234,9 +13820,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: conversation.started
+        resource:
+          type: string
+          const: conversation
+        action:
+          type: string
+          const: started
         schemaVersion:
           type: number
           const: 1
@@ -13277,7 +13871,10 @@ components:
             - scope
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -13480,9 +14077,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: turn.accepted
+        resource:
+          type: string
+          const: turn
+        action:
+          type: string
+          const: accepted
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -13514,7 +14119,10 @@ components:
             - problemIds
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: A turn was durably accepted.
@@ -13525,13 +14133,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConversationTurn"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of ConversationTurn.
     CopilotMessageAccepted:
       type: object
@@ -13913,15 +14519,26 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           $ref: "#/components/schemas/DomainEventType"
+        resource:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
           $ref: "#/components/schemas/DomainEvent"
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: "Staff case stream frame: the full domain event (staff audience, permission-filtered)."
@@ -13932,13 +14549,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DomainEvent"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of DomainEvent.
     DomainEventType:
       type: string
@@ -14268,13 +14883,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EvidenceItem"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of EvidenceItem.
     EvidenceLink:
       type: object
@@ -14356,9 +14969,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: evidence.linked
+        resource:
+          type: string
+          const: evidence
+        action:
+          type: string
+          const: linked
         schemaVersion:
           type: number
           const: 1
@@ -14393,7 +15014,10 @@ components:
             - link
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -14812,22 +15436,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Feedback"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Feedback.
     FeedbackRecordedEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: feedback.recorded
+        resource:
+          type: string
+          const: feedback
+        action:
+          type: string
+          const: recorded
         schemaVersion:
           type: number
           const: 1
@@ -14880,7 +15510,10 @@ components:
             - category
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -14983,9 +15616,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: followup.cancelled
+        resource:
+          type: string
+          const: followup
+        action:
+          type: string
+          const: cancelled
         schemaVersion:
           type: number
           const: 1
@@ -15029,7 +15670,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -15045,9 +15689,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: followup.fired
+        resource:
+          type: string
+          const: followup
+        action:
+          type: string
+          const: fired
         schemaVersion:
           type: number
           const: 1
@@ -15085,7 +15737,10 @@ components:
             - followupId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -15107,22 +15762,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Followup"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Followup.
     FollowupScheduledEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: followup.scheduled
+        resource:
+          type: string
+          const: followup
+        action:
+          type: string
+          const: scheduled
         schemaVersion:
           type: number
           const: 1
@@ -15160,7 +15821,10 @@ components:
             - followup
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -15216,9 +15880,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: access.revoked
+        resource:
+          type: string
+          const: access
+        action:
+          type: string
+          const: revoked
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -15233,7 +15905,10 @@ components:
             - reason
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: The guest credential no longer works; show sign-in/recovery.
@@ -15467,22 +16142,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GuestCase"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of GuestCase.
     GuestCaseUpdatedFrame:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: case.updated
+        resource:
+          type: string
+          const: case
+        action:
+          type: string
+          const: updated
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -15494,7 +16175,10 @@ components:
             - guestCase
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: One of my cases changed.
@@ -15573,9 +16257,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/StreamCursor"
+        eventId:
+          $ref: "#/components/schemas/StreamCursor"
         type:
           type: string
           const: notification.created
+        resource:
+          type: string
+          const: notification
+        action:
+          type: string
+          const: created
         occurredAt:
           $ref: "#/components/schemas/UtcTimestamp"
         data:
@@ -15587,7 +16279,10 @@ components:
             - notification
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - occurredAt
         - data
       description: New in-app notification.
@@ -15598,22 +16293,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GuestNotification"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of GuestNotification.
     GuestNotifiedEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: guest.notified
+        resource:
+          type: string
+          const: guest
+        action:
+          type: string
+          const: notified
         schemaVersion:
           type: number
           const: 1
@@ -15657,7 +16358,10 @@ components:
             - receipt
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -15791,13 +16495,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GuestRequest"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of GuestRequest.
     GuestSignal:
       type: object
@@ -16086,9 +16788,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: handoff.required
+        resource:
+          type: string
+          const: handoff
+        action:
+          type: string
+          const: required
         schemaVersion:
           type: number
           const: 1
@@ -16138,7 +16848,10 @@ components:
             - escalation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -16229,13 +16942,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HistoricalConversationHit"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of HistoricalConversationHit.
     HistoricalResolutionHit:
       type: object
@@ -16328,13 +17039,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HistoricalResolutionHit"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of HistoricalResolutionHit.
     HumanAssertion:
       type: object
@@ -16637,9 +17346,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: incident.case_linked
+        resource:
+          type: string
+          const: incident
+        action:
+          type: string
+          const: case_linked
         schemaVersion:
           type: number
           const: 1
@@ -16680,7 +17397,10 @@ components:
             - explanation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -16696,9 +17416,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: incident.case_unlinked
+        resource:
+          type: string
+          const: incident
+        action:
+          type: string
+          const: case_unlinked
         schemaVersion:
           type: number
           const: 1
@@ -16739,7 +17467,10 @@ components:
             - explanation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -16772,9 +17503,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: incident.opened
+        resource:
+          type: string
+          const: incident
+        action:
+          type: string
+          const: opened
         schemaVersion:
           type: number
           const: 1
@@ -16852,7 +17591,10 @@ components:
             - scope
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -16870,22 +17612,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Incident"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Incident.
     IncidentStatusChangedEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: incident.status_changed
+        resource:
+          type: string
+          const: incident
+        action:
+          type: string
+          const: status_changed
         schemaVersion:
           type: number
           const: 1
@@ -16936,7 +17684,10 @@ components:
             - to
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -17084,13 +17835,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LearningSuggestion"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of LearningSuggestion.
     LinkExplanation:
       type: object
@@ -17573,13 +18322,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/OperationsRow"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of OperationsRow.
     OperationsSort:
       type: string
@@ -17622,6 +18369,25 @@ components:
       type: string
       pattern: ^[A-Za-z0-9_-]{1,512}$
       description: Opaque pagination cursor. Pass back unchanged.
+    PageMeta:
+      type: object
+      properties:
+        nextCursor:
+          anyOf:
+            - $ref: "#/components/schemas/PageCursor"
+            - type: "null"
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+        hasMore:
+          type: boolean
+      required:
+        - nextCursor
+        - limit
+        - hasMore
+      description: Cursor pagination metadata. limit is the effective requested page size; hasMore is true
+        iff nextCursor is non-null.
     PasswordConfirmationRequest:
       type: object
       properties:
@@ -17853,9 +18619,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: policy.evaluated
+        resource:
+          type: string
+          const: policy
+        action:
+          type: string
+          const: evaluated
         schemaVersion:
           type: number
           const: 1
@@ -17903,7 +18677,10 @@ components:
             - decision
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -18205,9 +18982,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: problem.marked_duplicate
+        resource:
+          type: string
+          const: problem
+        action:
+          type: string
+          const: marked_duplicate
         schemaVersion:
           type: number
           const: 1
@@ -18248,7 +19033,10 @@ components:
             - explanation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -18264,9 +19052,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: problem.moved
+        resource:
+          type: string
+          const: problem
+        action:
+          type: string
+          const: moved
         schemaVersion:
           type: number
           const: 1
@@ -18310,7 +19106,10 @@ components:
             - explanation
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -18345,9 +19144,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: problem.opened
+        resource:
+          type: string
+          const: problem
+        action:
+          type: string
+          const: opened
         schemaVersion:
           type: number
           const: 1
@@ -18392,7 +19199,10 @@ components:
             - fingerprint
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -18410,22 +19220,28 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Problem"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Problem.
     ProblemResolvedEvent:
       type: object
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: problem.resolved
+        resource:
+          type: string
+          const: problem
+        action:
+          type: string
+          const: resolved
         schemaVersion:
           type: number
           const: 1
@@ -18466,7 +19282,10 @@ components:
             - resolutionId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -18482,9 +19301,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: problem.updated
+        resource:
+          type: string
+          const: problem
+        action:
+          type: string
+          const: updated
         schemaVersion:
           type: number
           const: 1
@@ -18528,7 +19355,10 @@ components:
             - changed
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -18672,13 +19502,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Property"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Property.
     ProposeActionRequest:
       type: object
@@ -18973,13 +19801,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Reservation"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Reservation.
     ReservationStatus:
       type: string
@@ -19072,13 +19898,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Resolution"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of Resolution.
     RetryClass:
       type: string
@@ -19095,9 +19919,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: run.completed
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: completed
         schemaVersion:
           type: number
           const: 1
@@ -19158,7 +19990,10 @@ components:
             - degraded
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -19174,9 +20009,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: run.failed
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: failed
         schemaVersion:
           type: number
           const: 1
@@ -19232,7 +20075,10 @@ components:
             - degraded
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -19252,9 +20098,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: run.started
+        resource:
+          type: string
+          const: run
+        action:
+          type: string
+          const: started
         schemaVersion:
           type: number
           const: 1
@@ -19306,7 +20160,10 @@ components:
             - plannerId
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -19365,13 +20222,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SavedView"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of SavedView.
     ScheduleFollowupRequest:
       type: object
@@ -19864,9 +20719,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: subticket.opened
+        resource:
+          type: string
+          const: subticket
+        action:
+          type: string
+          const: opened
         schemaVersion:
           type: number
           const: 1
@@ -19904,7 +20767,10 @@ components:
             - subticket
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -19920,9 +20786,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: subticket.status_changed
+        resource:
+          type: string
+          const: subticket
+        action:
+          type: string
+          const: status_changed
         schemaVersion:
           type: number
           const: 1
@@ -19984,7 +20858,10 @@ components:
             - outcome
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -20172,13 +21049,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TimelineItem"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of TimelineItem.
     TimeZone:
       type: string
@@ -20269,13 +21144,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ToolDescriptor"
-        nextCursor:
-          anyOf:
-            - $ref: "#/components/schemas/PageCursor"
-            - type: "null"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
       required:
         - data
-        - nextCursor
+        - meta
       description: Cursor page of ToolDescriptor.
     ToolExecution:
       type: object
@@ -20403,9 +21276,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: turn.accepted
+        resource:
+          type: string
+          const: turn
+        action:
+          type: string
+          const: accepted
         schemaVersion:
           type: number
           const: 1
@@ -20464,7 +21345,10 @@ components:
             - signal
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -20542,9 +21426,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: turn.delivery_recorded
+        resource:
+          type: string
+          const: turn
+        action:
+          type: string
+          const: delivery_recorded
         schemaVersion:
           type: number
           const: 1
@@ -20582,7 +21474,10 @@ components:
             - delivery
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -20808,9 +21703,17 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
         type:
           type: string
           const: verification.completed
+        resource:
+          type: string
+          const: verification
+        action:
+          type: string
+          const: completed
         schemaVersion:
           type: number
           const: 1
@@ -20851,7 +21754,10 @@ components:
             - resolution
       required:
         - id
+        - eventId
         - type
+        - resource
+        - action
         - schemaVersion
         - occurredAt
         - tenantId
@@ -20943,7 +21849,7 @@ components:
       name: cursor
       in: query
       required: false
-      description: Opaque cursor from the previous page (nextCursor).
+      description: Opaque cursor from the previous page (meta.nextCursor).
       schema:
         $ref: "#/components/schemas/PageCursor"
     PageLimit:

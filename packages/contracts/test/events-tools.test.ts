@@ -8,6 +8,7 @@ import {
   DomainEventSchema,
   defineTool,
   ESCALATION_REASONS,
+  eventEnvelope,
   TOOL_CATALOGUE,
   ToolIdSchema,
   toolDefProblems,
@@ -47,8 +48,7 @@ describe('domain event catalogue (A-008)', () => {
 
   it('parses a confirmed execution only with a proof', () => {
     const base = {
-      id: 'evt_01jdq7m3k2a9x8c7v6b5n4m3k2',
-      type: 'action.execution_confirmed',
+      ...eventEnvelope('evt_01jdq7m3k2a9x8c7v6b5n4m3k2', 'action.execution_confirmed'),
       schemaVersion: 1,
       occurredAt: '2026-11-28T09:15:00.000Z',
       tenantId: 'ten_01jdq7m3k2a9x8c7v6b5n4m3k2',

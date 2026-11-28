@@ -29,6 +29,7 @@ import {
 } from './entities/conversation.js';
 import { EvidenceLinkSchema } from './entities/evidence.js';
 import { EscalationReasonSchema, EscalationSchema } from './escalation.js';
+import { eventEnvelopeFields, hasMatchingEventId } from './event-envelope.js';
 import {
   ActionIdSchema,
   AdapterIdSchema,
@@ -77,23 +78,24 @@ export const eventComponentName = (type: string): string =>
 const domainEvent = <T extends string, D extends z.ZodRawShape>(type: T, data: D, doc: string) =>
   component(
     eventComponentName(type),
-    z.object({
-      id: EventIdSchema,
-      type: z.literal(type),
-      schemaVersion: z.literal(1),
-      occurredAt: UtcTimestampSchema,
-      tenantId: TenantIdSchema,
-      streamId: z
-        .string()
-        .min(1)
-        .max(100)
-        .describe('Aggregate stream, e.g. a case or conversation id.'),
-      seq: z.number().int().min(1).describe('Position within the stream.'),
-      actor: ActorRefSchema,
-      correlationId: CorrelationIdSchema,
-      causationId: EventIdSchema.nullable().describe('Event that caused this one, if any.'),
-      data: z.object(data),
-    }),
+    z
+      .object({
+        ...eventEnvelopeFields(type, EventIdSchema),
+        schemaVersion: z.literal(1),
+        occurredAt: UtcTimestampSchema,
+        tenantId: TenantIdSchema,
+        streamId: z
+          .string()
+          .min(1)
+          .max(100)
+          .describe('Aggregate stream, e.g. a case or conversation id.'),
+        seq: z.number().int().min(1).describe('Position within the stream.'),
+        actor: ActorRefSchema,
+        correlationId: CorrelationIdSchema,
+        causationId: EventIdSchema.nullable().describe('Event that caused this one, if any.'),
+        data: z.object(data),
+      })
+      .refine(hasMatchingEventId, { path: ['eventId'], message: 'eventId must equal id' }),
     doc,
   );
 

@@ -6,6 +6,7 @@ import {
   CaseIdSchema,
   ConversationStreamEventSchema,
   canTransition,
+  eventEnvelope,
   isMintedId,
   ProblemDetailsSchema,
   ReservationIdSchema,
@@ -93,8 +94,7 @@ describe('voice turn contract (S2)', () => {
 
   it('stream frames are {id, type, occurredAt, data}', () => {
     const frame = ConversationStreamEventSchema.parse({
-      id: 'cnv:43',
-      type: 'action.execution_unknown',
+      ...eventEnvelope('cnv:43', 'action.execution_unknown'),
       occurredAt: '2026-11-28T09:01:00.000Z',
       data: {
         actionId: 'act_01jdq7m3k2a9x8c7v6b5n4m3k2',

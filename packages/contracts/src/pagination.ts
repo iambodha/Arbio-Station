@@ -18,16 +18,27 @@ export const PageQuerySchema = z.object({
 });
 export type PageQuery = z.infer<typeof PageQuerySchema>;
 
-/** Page<T> = { data: T[], nextCursor }. nextCursor null means this is the last page. */
+export const PageMetaSchema = component(
+  'PageMeta',
+  z.object({
+    nextCursor: PageCursorSchema.nullable(),
+    limit: z.number().int().min(1).max(MAX_PAGE_LIMIT),
+    hasMore: z.boolean(),
+  }),
+  'Cursor pagination metadata. limit is the effective requested page size; hasMore is true iff nextCursor is non-null.',
+);
+export type PageMeta = z.infer<typeof PageMetaSchema>;
+
+/** Page<T> = { data: T[], meta }. A null meta.nextCursor marks the last page. */
 export const pageOf = <T extends z.ZodType>(item: T) =>
   z.object({
     data: z.array(item),
-    nextCursor: PageCursorSchema.nullable(),
+    meta: PageMetaSchema,
   });
 
 export interface Page<T> {
   readonly data: readonly T[];
-  readonly nextCursor: string | null;
+  readonly meta: PageMeta;
 }
 
 /** Registers `${name}Page` as a component for list responses of `item`. */

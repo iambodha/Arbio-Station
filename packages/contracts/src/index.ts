@@ -19,6 +19,7 @@ export * from './entities/conversation.js';
 export * from './entities/evidence.js';
 export * from './entities/stay.js';
 export * from './escalation.js';
+export * from './event-envelope.js';
 export * from './events.js';
 export * from './ids.js';
 export * from './pagination.js';

@@ -354,7 +354,7 @@ export const buildOpenApiDocument = (): JsonObject => {
           name: 'cursor',
           in: 'query',
           required: false,
-          description: 'Opaque cursor from the previous page (nextCursor).',
+          description: 'Opaque cursor from the previous page (meta.nextCursor).',
           schema: ref('PageCursor'),
         },
         PageLimit: {

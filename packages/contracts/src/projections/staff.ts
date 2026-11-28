@@ -34,7 +34,6 @@ import {
   CaseIdSchema,
   EvidenceIdSchema,
   IncidentIdSchema,
-  PageCursorSchema,
   ProblemIdSchema,
   PropertyIdSchema,
   ReservationIdSchema,
@@ -45,6 +44,7 @@ import {
   ToolIdSchema,
   UnitIdSchema,
 } from '../ids.js';
+import { pageOf } from '../pagination.js';
 import { JsonObjectSchema, MoneySchema, UtcTimestampSchema } from '../primitives.js';
 import { component } from '../registry.js';
 import { AutomationTierSchema } from '../tools.js';
@@ -314,17 +314,11 @@ export const CaseWorkspaceSchema = component(
     recentTurns: z
       .array(ConversationTurnSchema)
       .describe('Latest turns across linked conversations.'),
-    timeline: z.object({
-      items: z.array(TimelineItemSchema),
-      nextCursor: PageCursorSchema.nullable(),
-    }),
+    timeline: pageOf(TimelineItemSchema),
     plan: PlanSchema.nullable(),
     actions: z.array(ActionViewSchema),
     approvals: z.array(ApprovalCardSchema),
-    evidence: z.object({
-      items: z.array(EvidenceItemSchema),
-      nextCursor: PageCursorSchema.nullable(),
-    }),
+    evidence: pageOf(EvidenceItemSchema),
     incident: IncidentSchema.nullable(),
     agent: z.object({
       mode: AgentModeSchema,
