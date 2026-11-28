@@ -60,7 +60,9 @@ const sourceReferenceSchema = z.object({
   excerpt: z.string(),
   kind: z.enum(['house', 'history', 'web']),
   maySpeak: z.boolean(),
-  mayDisplay: z.boolean()
+  mayDisplay: z.boolean(),
+  url: z.string().optional(),
+  publishedAt: z.string().optional()
 });
 
 const screenCardSchema = z.object({
@@ -69,7 +71,10 @@ const screenCardSchema = z.object({
   title: z.string().min(1),
   body: z.string(),
   sourceIds: z.array(z.string()),
-  simulated: z.boolean().optional()
+  simulated: z.boolean().optional(),
+  url: z.string().optional(),
+  category: z.enum(['weather', 'places', 'events', 'transit', 'practical', 'itinerary', 'action', 'house']).optional(),
+  items: z.array(z.string()).optional()
 });
 
 const transcriptItemSchema = z.object({

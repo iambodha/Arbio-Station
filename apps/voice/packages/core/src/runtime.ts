@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AudioInput, CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, ProviderCallbacks, ProviderHealth, SourceReference,
+  AudioInput, CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, ProviderCallbacks, ProviderHealth, ScreenCard, SourceReference,
   SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection, VoiceContextResult, VoiceToolRequest, VoiceToolResult
 } from '@arbio-station/contracts';
 import { languageSchema } from '@arbio-station/contracts';
@@ -146,8 +146,38 @@ const repositorySourceSchema = z.object({
   excerpt: z.string().max(50_000),
   kind: z.enum(['house', 'history', 'web']),
   maySpeak: z.boolean(),
-  mayDisplay: z.boolean()
+  mayDisplay: z.boolean(),
+  url: z.string().max(2_048).optional(),
+  publishedAt: z.string().max(80).optional()
 });
+
+const toolScreenCardSchema = z.object({
+  id: z.string().min(1).max(100).regex(PRINTABLE_ID),
+  kind: z.enum(['instruction', 'source', 'notification', 'warning']),
+  title: z.string().min(1).max(200),
+  body: z.string().max(1_200),
+  sourceIds: z.array(z.string().min(1).max(100).regex(PRINTABLE_ID)).max(20).default([]),
+  simulated: z.boolean().optional(),
+  url: z.string().max(2_048).optional(),
+  category: z.enum(['weather', 'places', 'events', 'transit', 'practical', 'itinerary', 'action', 'house']).optional(),
+  items: z.array(z.string().min(1).max(300)).max(8).optional()
+});
+
+function safeCardHttpUrl(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '127.0.0.1' || host === '::1') {
+      return undefined;
+    }
+    return parsed.toString().slice(0, 2_048);
+  } catch {
+    return undefined;
+  }
+}
 
 const contextResult = (status: VoiceContextResult['status'], message: string, sources: SourceReference[] = []): VoiceContextResult =>
   ({ status, retryable: false, message, sources });
@@ -163,7 +193,8 @@ const voiceToolResultSchema = z.object({
   retryable: z.literal(false),
   message: z.string().max(2_000),
   data: z.record(z.string().max(120), z.unknown()).optional(),
-  sources: z.array(z.unknown()).max(CONTEXT_LOOKUP.maxRepositoryResults).optional()
+  sources: z.array(z.unknown()).max(CONTEXT_LOOKUP.maxRepositoryResults).optional(),
+  cards: z.array(z.unknown()).max(4).optional()
 });
 
 const VOICE_TOOL_MAX_ACTIVE = 4;
@@ -171,13 +202,14 @@ const VOICE_TOOL_MAX_ACTIVE = 4;
 const toolResult = (
   status: VoiceToolResult['status'],
   message: string,
-  extra?: { data?: Record<string, unknown>; sources?: SourceReference[] }
+  extra?: { data?: Record<string, unknown>; sources?: SourceReference[]; cards?: ScreenCard[] }
 ): VoiceToolResult => ({
   status,
   retryable: false,
   message,
   ...(extra?.data ? { data: extra.data } : {}),
-  ...(extra?.sources ? { sources: extra.sources } : {})
+  ...(extra?.sources ? { sources: extra.sources } : {}),
+  ...(extra?.cards ? { cards: extra.cards } : {})
 });
 
 const toolTraceId = (requestId: string): string => `trc_tool_${requestId}`.slice(0, 120);
@@ -316,6 +348,8 @@ export class SessionRuntime {
    * generation. Only these may be linked to that connection's assistant transcript items.
    */
   private readonly providedSources = new Map<number, Set<string>>();
+  private lastVoiceActivityAt = 0;
+  private missedVadTimer: NodeJS.Timeout | null = null;
   /** Test/diagnostic counters; contain no content. */
   readonly stats = {
     staleOutputsDropped: 0, audioFramesRouted: 0, outboundAudio: 0, haltedAudioDropped: 0,
@@ -729,6 +763,7 @@ export class SessionRuntime {
     for (const slot of this.translators.values()) { try { slot.conn?.interrupt(); } catch { /* ignore */ } }
     // Lookups belong to the AI conversation epoch being left: none may answer afterwards.
     this.dropLookups(() => true, 'mode_change');
+    this.clearMissedVadTimer();
     const epoch = this.store.changeMode(this.sessionId, mode, actor);
     this.supervisorPending = null;
     this.replyOwed = false;
@@ -767,7 +802,10 @@ export class SessionRuntime {
       delete slot.haltEndsOnAnyNewItem;
     }
     // A stopped AI turn must not resume speaking because its pending lookup answered later.
-    if (recipients.includes('guest')) this.dropLookups(() => true, 'stopped');
+    if (recipients.includes('guest')) {
+      this.dropLookups(() => true, 'stopped');
+      this.clearMissedVadTimer();
+    }
     this.interruptOutputs(recipients, slots, false);
     this.log('stop_speaking', actor, { scope: throttleKey });
     this.sink.stopped(this.sessionId, record.modeEpoch, recipients);
@@ -848,6 +886,7 @@ export class SessionRuntime {
     this.ended = true;
     this.supervisorPending = null;
     this.replyOwed = false;
+    this.clearMissedVadTimer();
     this.dropLookups(() => true, 'shutdown');
     this.lookupBudgets.clear();
     this.providedSources.clear();
@@ -1022,6 +1061,7 @@ export class SessionRuntime {
     });
     if (!item) return 'storage_limited';
     this.emitSpeechTrace(item);
+    this.clearMissedVadTimer();
     let reply = false;
     if (record.mode === 'ai') {
       const voice = this.voice;
@@ -1066,6 +1106,7 @@ export class SessionRuntime {
       };
     } else if (slot.kind === 'voice' && item.kind === 'assistant') {
       if (record.mode !== 'ai') { this.stats.staleOutputsDropped += 1; return; }
+      this.noteVoiceActivity();
       entry = {
         ...common, participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: languageResult.success ? languageResult.data : record.language,
         // Source linkage only to evidence this runtime delivered to this same connection.
@@ -1136,7 +1177,54 @@ export class SessionRuntime {
     } else if (committedId && output) this.slotItems.set(slot.gen, committedId);
     if (entry.final && entry.kind === 'original' && entry.role === 'guest' && committedId && entry.text.trim()) {
       this.requestGuidance({ role: 'guest', text: entry.text, triggerItemId: committedId, reply: false });
+      if (record.mode === 'ai' && entry.provider === 'gradium-stt') {
+        this.scheduleMissedVadRescue(entry.text, record.modeEpoch);
+      }
     }
+  }
+
+  private clearMissedVadTimer(): void {
+    if (this.missedVadTimer !== null) {
+      clearTimeout(this.missedVadTimer);
+      this.missedVadTimer = null;
+    }
+  }
+
+  private noteVoiceActivity(): void {
+    this.lastVoiceActivityAt = this.now();
+    this.clearMissedVadTimer();
+  }
+
+  /**
+   * If live Gradium STT commits a substantive guest utterance while Gemini Live's audio VAD
+   * failed to detect/answer it within 2.2s, nudge Gemini Live with the transcribed text so
+   * the guest never sits in silence or has to ask a second time.
+   */
+  private scheduleMissedVadRescue(rawText: string, epoch: number): void {
+    this.clearMissedVadTimer();
+    const cleaned = rawText.replace(/\s+/g, ' ').trim();
+    if (cleaned.split(/\s+/).length < 2) return;
+    if (/^(?:ok|okay|thanks|thank\s+you|danke|vielen\s+dank|merci|cool|got\s+it|alright|alles\s+klar|bye|goodbye|tschüss)[.!?]*$/i.test(cleaned)) {
+      return;
+    }
+    const committedAt = this.now();
+    this.missedVadTimer = setTimeout(() => {
+      this.missedVadTimer = null;
+      if (this.ended) return;
+      const current = this.record();
+      const voice = this.voice;
+      if (!current || current.status !== 'active' || current.mode !== 'ai' || current.modeEpoch !== epoch) return;
+      if (!voice?.conn || !this.isLive(voice)) return;
+      if (this.lastVoiceActivityAt >= committedAt) return;
+      if (this.lookups.size > 0 || this.toolCalls.size > 0) return;
+      this.noteVoiceActivity();
+      try {
+        voice.conn.sendText(cleaned);
+      } catch {
+        this.onProviderError(voice, { code: 'send_failed', message: 'Voice rejected rescue text.' });
+      }
+    }, 2_200);
+    this.missedVadTimer.unref?.();
   }
 
   private onProviderAudio(slot: Slot<unknown>, audio: { pcm: Uint8Array; sampleRate: number; modeEpoch: number; recipient: SourceRole; source: 'arbio-station' | 'translation'; itemId?: string }): void {
@@ -1150,6 +1238,7 @@ export class SessionRuntime {
     let source: 'arbio-station' | 'translation';
     if (slot.kind === 'voice') {
       if (record.mode !== 'ai' || audio.recipient !== 'guest') return;
+      this.noteVoiceActivity();
       recipient = 'guest'; source = 'arbio-station';
     } else {
       if (record.mode !== 'translated' || audio.recipient !== other(slot.role)) return;
@@ -1204,6 +1293,7 @@ export class SessionRuntime {
 
   /** A lookup may start/answer only on the current, connected AI voice of the same epoch. */
   private lookupCurrent(slot: Slot<VoiceConnection>, epoch: number): boolean {
+    if (slot.kind === 'voice') this.noteVoiceActivity();
     if (this.ended || !this.isLive(slot) || !slot.conn) return false;
     const record = this.record();
     return record !== undefined && record.status === 'active' && record.mode === 'ai' && slot.epoch === epoch && record.modeEpoch === epoch;
@@ -1678,8 +1768,10 @@ export class SessionRuntime {
         if (!parsedSrc.success) continue;
         const src = parsedSrc.data;
         if (src.maySpeak !== true || seenIds.has(src.id)) continue;
-        if (toolName === 'search_public_web') {
-          if (src.kind !== 'web') continue;
+        if (toolName === 'search_public_web' || toolName === 'inspect_public_page') {
+          const validWeb = src.kind === 'web';
+          const validHouse = src.kind === 'house' && src.unitId === unitId;
+          if (!validWeb && !validHouse) continue;
         } else {
           if (src.kind !== 'house' || src.unitId !== unitId) continue;
         }
@@ -1687,6 +1779,7 @@ export class SessionRuntime {
         const version = oneLine(src.version, 100);
         if (!excerpt || !version) continue;
         seenIds.add(src.id);
+        const safeUrl = safeCardHttpUrl(src.url);
         const ref: SourceReference = {
           id: src.id,
           title: oneLine(src.title, CONTEXT_LOOKUP.maxTitleChars) || 'House information',
@@ -1695,7 +1788,9 @@ export class SessionRuntime {
           excerpt,
           kind: src.kind,
           maySpeak: true,
-          mayDisplay: src.mayDisplay
+          mayDisplay: src.mayDisplay,
+          ...(safeUrl ? { url: safeUrl } : {}),
+          ...(src.publishedAt ? { publishedAt: oneLine(src.publishedAt, 80) } : {})
         };
         if (src.page !== undefined) ref.page = src.page;
         filtered.push(ref);
@@ -1703,14 +1798,45 @@ export class SessionRuntime {
       }
       safeSources = filtered;
     }
+    let safeCards: ScreenCard[] | undefined;
+    if (status === 'ok' && Array.isArray(parsed.data.cards)) {
+      const filteredCards: ScreenCard[] = [];
+      for (const rawCard of parsed.data.cards) {
+        const parsedCard = toolScreenCardSchema.safeParse(rawCard);
+        if (!parsedCard.success) continue;
+        const c = parsedCard.data;
+        const cardTitle = oneLine(c.title, 160);
+        const cardBody = oneLine(c.body, 800);
+        if (!cardTitle || !cardBody) continue;
+        const safeUrl = safeCardHttpUrl(c.url);
+        const cleanItems = c.items
+          ?.map(item => oneLine(item, 240))
+          .filter(item => item.length > 0)
+          .slice(0, 6);
+        filteredCards.push({
+          id: c.id,
+          kind: c.kind,
+          title: cardTitle,
+          body: cardBody,
+          sourceIds: c.sourceIds.slice(0, 10),
+          ...(c.simulated !== undefined ? { simulated: c.simulated } : {}),
+          ...(safeUrl ? { url: safeUrl } : {}),
+          ...(c.category ? { category: c.category } : {}),
+          ...(cleanItems && cleanItems.length > 0 ? { items: cleanItems } : {})
+        });
+        if (filteredCards.length >= 3) break;
+      }
+      if (filteredCards.length > 0) safeCards = filteredCards;
+    }
     const hasData = data !== undefined && Object.keys(data).length > 0;
-    if (status === 'ok' && !hasData && Array.isArray(parsed.data.sources) && parsed.data.sources.length > 0 && (!safeSources || safeSources.length === 0)) {
+    if (status === 'ok' && !hasData && !safeCards && Array.isArray(parsed.data.sources) && parsed.data.sources.length > 0 && (!safeSources || safeSources.length === 0)) {
       return { result: toolResult('not_found', CONTEXT_MESSAGES.not_found, { sources: [] }), outcome: 'not_found' };
     }
     return {
       result: toolResult(status, message, {
         ...(status === 'ok' && hasData ? { data } : {}),
-        ...(safeSources ? { sources: safeSources } : {})
+        ...(safeSources ? { sources: safeSources } : {}),
+        ...(safeCards ? { cards: safeCards } : {})
       }),
       outcome: status
     };
@@ -1793,6 +1919,11 @@ export class SessionRuntime {
       return;
     }
     this.stats.contextLookupsAnswered += 1;
+    if (result.status === 'ok' && result.cards && result.cards.length > 0) {
+      for (const card of result.cards) {
+        try { this.store.upsertCard(this.sessionId, card); } catch { /* session may have ended */ }
+      }
+    }
     if (result.status === 'ok' && sources.length > 0) {
       let provided = this.providedSources.get(slot.gen);
       if (!provided) { provided = new Set(); this.providedSources.set(slot.gen, provided); }

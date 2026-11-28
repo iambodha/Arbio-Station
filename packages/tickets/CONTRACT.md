@@ -151,8 +151,11 @@ it, no open subtickets or child cases, no pending actions.
 ```
 
 Tier and approver are **computed by the core** (`ACTION_POLICY`, amount, case, who is on
-duty). Callers only choose `type`, `amountEur`, `params`, `reason`. Only `safe_auto` actions
-run without a person (the API executes them as the system).
+duty). Callers only choose `type`, `amountEur`, `params`, `reason`; `params.reservationId` must
+be a guest of the case. Without a person, the API runs only `safe_auto` actions and `one_tap`
+actions a person approved (once owner consent allows); `human_only` actions are executed by a
+person (`POST /tickets/:id/actions/:actionId/execute`). Actions that hand out codes never run
+through `ExecuteAction` (only `ReleaseBackupCode`).
 
 ## 4. Intents (voice/chat bot → `POST /intake/intent`)
 
@@ -224,7 +227,9 @@ confirm" in one look, only for what this person's team and role may decide, most
   "priority": "urgent", "createdAt": "…" }
 ```
 
-Card text is redacted: no guest names, contact details or codes.
+Card text is redacted: no guest names, contact details or codes. An `edit` may change values
+(amounts, times, params), never a step's `kind`, `ticketId`, `actionType`, `reservationId` or
+`templateKey`; edited steps are checked like planner output.
 
 **`POST /decisions`**: one decision, or `{ "decisions": [ … ] }` for several cards at once:
 
@@ -308,6 +313,12 @@ SlaBreached, GuestUpdateDue, EscalationStepReached`.
 `PolicyEvaluated { subject, actionType, actionId, allowed, rule, reason }` records every
 policy decision, **including denials**. Events are the audit log and the staff timeline.
 
+Two more streams share the envelope (`streamId` instead of `caseId`): `policy` (learning:
+`DecisionObserved, RuleSuggested, RuleSuggestionDecided, AutonomySuggested,
+AutonomySuggestionDismissed, ActionTypePromoted, LearningPolicyEvaluated`) and `station`
+(`GuestLinkIssued, GuestIntentReceived, OccupancyChangeRecorded, CleaningPlanChanged`: resource
+ids only), so guest links, guest-app intents and every occupancy change are in the hash chain.
+
 `GET /stream` (staff, SSE) sends id-only notices `{ streamId, seq, type, occurredAt }` after
 the read tables are updated; clients refetch what they show. `DemoReset` (stream `demo`) means
 "reload everything".
@@ -326,8 +337,11 @@ the read tables are updated; clients refetch what they show. `DemoReset` (stream
 10. **Proactive cases** (e.g. lock battery) stay hidden from guests until Guest Communication told them; only building incidents are visible at once. OK?
 11. **Cleaning duration**: median of past departure cleanings per unit vs. unit notes ("3h"). OK to trust the plan's history?
 12. **Technician estimates** ("180 EUR call-out plus hours") are not structured; who enters the amount that drives the owner-budget check?
-13. **Backup code**: we re-show the reservation's own smart-lock codes (valid now) after a one-tap approval. The physical key box code is never released by the system (Guest Communication tells the guest where the backup key is, §6.2). OK?
+13. **Backup code**: the release hands over the agreed key box code (the backup key, §6.2) plus the guest's own smart-lock codes valid now; it is refused when the sources disagree (Studio 11). One person (Guest Communication) approves; there is no four-eyes rule because a lockout at night has one person on the phone. OK?
 14. **"Admin" for demo controls**: any lead (2FA). Is there a separate admin role?
-15. **Who issues guest links** (`POST /guest-links`): today any 2FA-verified staff member. Restrict to Guest Communication?
+15. **Guest links** are issued by Guest Communication or a lead only, and every link is audited (`GuestLinkIssued`). Should links be sent by the platform instead of handed out?
 16. **Scaling out**: one API process (in-process write lock, SSE bus, replay cache and rate limiter). Several processes need a shared lock/bus/cache (e.g. Postgres advisory locks and LISTEN/NOTIFY).
 17. **Job plan persistence**: partner job changes are replayed after a restart; jobs created by an executed `create_job` and jobs marked finished live only in the in-memory job plan (the case events still record them). Persist the job plan?
+18. **"Available for the remaining nights"** (spec, building-aware priority): a repair drops to low when a suitable unit is free from at most 24 h from now (after its departure cleaning) until check-out, as in the spec's S07 scenario (Top 12 is free from Sunday). The guest may spend one more night in the flat with the problem. Lockouts (`access`) are never lowered, and an assessment never goes below the safety floors. Should the replacement have to cover tonight?
+19. **HMAC scope**: the signature covers `timestamp + "." + body`, not the method and path; the replay cache stops re-use on another route. Bind the path too (a protocol change for the voice and extraction teams)?
+20. **`personal_data` table**: ready (by id, erasable per reservation) but no producer yet; guest names, emails and phones still come from the data pack. Who writes contact data from conversations?

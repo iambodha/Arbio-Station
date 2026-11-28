@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getQontextIntegrationStatus, searchPublicWebWithFetch, searchQontext } from './index.js';
+import {
+  clearTavilyCache,
+  extractPublicPageWithFetch,
+  getQontextIntegrationStatus,
+  searchPublicWebWithFetch,
+  searchQontext
+} from './index.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -10,6 +16,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('optional Tavily adapter', () => {
   afterEach(() => {
+    clearTavilyCache();
     vi.useRealTimers();
   });
 
@@ -102,6 +109,108 @@ describe('optional Tavily adapter', () => {
     const assertion = expect(pending).rejects.toMatchObject({ code: 'WEB_ADAPTER_TIMEOUT' });
     await vi.advanceTimersByTimeAsync(5_100);
     await assertion;
+  });
+
+  it('supports fast search depth, country/time filters, safe URL preservation and TTL caching', async () => {
+    let callCount = 0;
+    const capturedBodies: unknown[] = [];
+    const fetchImplementation = async (_input: string | URL, init?: { body?: string }): Promise<Response> => {
+      callCount += 1;
+      if (init?.body) capturedBodies.push(JSON.parse(init.body));
+      return jsonResponse({
+        results: [
+          {
+            title: 'Berlin Weather Today',
+            url: 'https://weather.example.com/berlin',
+            content: 'Currently 5°C and partly cloudy in Prenzlauer Berg.',
+            published_date: '2026-11-28'
+          }
+        ]
+      });
+    };
+
+    const first = await searchPublicWebWithFetch(
+      { apiKey: 'dummy-tavily-key' },
+      'weather temperature in Prenzlauer Berg 10437 Berlin today',
+      fetchImplementation,
+      {
+        searchDepth: 'fast',
+        country: 'germany',
+        timeRange: 'day',
+        chunksPerSource: 3,
+        useCache: true
+      }
+    );
+    const second = await searchPublicWebWithFetch(
+      { apiKey: 'dummy-tavily-key' },
+      'weather temperature in Prenzlauer Berg 10437 Berlin today',
+      fetchImplementation,
+      {
+        searchDepth: 'fast',
+        country: 'germany',
+        timeRange: 'day',
+        chunksPerSource: 3,
+        useCache: true
+      }
+    );
+
+    expect(callCount).toBe(1);
+    expect(capturedBodies[0]).toMatchObject({
+      search_depth: 'fast',
+      time_range: 'day',
+      chunks_per_source: 3
+    });
+    expect(capturedBodies[0]).not.toHaveProperty('country');
+    expect(first).toHaveLength(1);
+    expect(first[0]?.url).toBe('https://weather.example.com/berlin');
+    expect(first[0]?.version).toBe('tavily-fast-v1');
+    expect(second).toEqual(first);
+  });
+
+  it('extracts public web pages safely and blocks loopback/metadata SSRF URLs before network calls', async () => {
+    let called = false;
+    await expect(
+      extractPublicPageWithFetch(
+        { apiKey: 'dummy-tavily-key' },
+        'http://127.0.0.1:8080/internal',
+        async () => {
+          called = true;
+          return jsonResponse({ results: [] });
+        }
+      )
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(called).toBe(false);
+
+    const extractedBodies: unknown[] = [];
+    const extracted = await extractPublicPageWithFetch(
+      { apiKey: 'dummy-tavily-key' },
+      'https://cafe-kornfeld.example.com/menu',
+      async (input, init) => {
+        expect(String(input)).toBe('https://api.tavily.com/extract');
+        if (init?.body) extractedBodies.push(JSON.parse(init.body));
+        return jsonResponse({
+          results: [
+            {
+              url: 'https://cafe-kornfeld.example.com/menu',
+              title: 'Café Kornfeld Menu',
+              raw_content: 'Open Sundays until 13:00. Vegan sourdough brunch available.'
+            }
+          ]
+        });
+      },
+      { focusQuery: 'Sunday opening hours vegan brunch', chunksPerSource: 3 }
+    );
+
+    expect(extractedBodies[0]).toMatchObject({
+      urls: ['https://cafe-kornfeld.example.com/menu'],
+      extract_depth: 'basic',
+      format: 'text',
+      query: 'Sunday opening hours vegan brunch',
+      chunks_per_source: 3
+    });
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0]?.url).toBe('https://cafe-kornfeld.example.com/menu');
+    expect(extracted[0]?.excerpt).toContain('Open Sundays until 13:00');
   });
 });
 

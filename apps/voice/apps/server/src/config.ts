@@ -80,7 +80,8 @@ export function loadServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
   if (ticketingApiUrl) config.ticketingApiUrl = httpUrlOf(ticketingApiUrl, 'TICKETING_API_URL');
   const ticketingApiToken = present(env.TICKETING_API_TOKEN);
   if (ticketingApiToken) config.ticketingApiToken = ticketingApiToken;
-  if (present(env.VOICE_EXTENDED_TOOLS)?.toLowerCase() === 'true') {
+  const rawExtended = present(env.VOICE_EXTENDED_TOOLS)?.toLowerCase();
+  if (rawExtended === 'true' || (rawExtended !== 'false' && Boolean(present(env.TAVILY_API_KEY)))) {
     config.voiceExtendedTools = true;
   }
   return config;

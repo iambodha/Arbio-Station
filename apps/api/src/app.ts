@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type ArbioDataSource, type Clock, ReservationIdSchema } from '@arbio-station/tickets';
+import {
+  type ArbioDataSource,
+  type Clock,
+  GUEST_OWNER_TEAM,
+  ReservationIdSchema,
+} from '@arbio-station/tickets';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
@@ -190,12 +195,23 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   app.get('/me', kit.requireStaff, (c) => c.json({ actor: staffActorOf(c) }));
   // A guest link for one reservation (sent by Guest Communication). The token is returned once
   // and never logged; it is valid until check-out + 24 h.
+  // Only Guest Communication (who talks to guests) or a lead issues links; each is audited on
+  // the station stream (GuestLinkIssued: who, for which reservation, link id, expiry).
   app.post('/guest-links', kit.requireStaff, async (c) => {
+    const actor = staffActorOf(c);
+    if (actor.team !== GUEST_OWNER_TEAM && !actor.roles.includes('lead')) {
+      throw new ApiError(403, 'FORBIDDEN', 'Only Guest Communication or a lead issues guest links');
+    }
     const body = GuestLinkBodySchema.parse(await c.req.json().catch(() => ({})));
     const issued = await deps.guestTokens.issue(body.reservationId);
+    await deps.station?.current().recordGuestLink(actor, {
+      reservationId: issued.reservationId,
+      linkId: issued.jti,
+      expiresAt: issued.expiresAt,
+    });
     logger.info('guest link issued', {
       reservationId: issued.reservationId,
-      issuedBy: staffActorOf(c).staffId,
+      issuedBy: actor.staffId,
       linkId: issued.jti,
     });
     return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
@@ -214,9 +230,12 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       '/inbox',
       '/decisions',
       '/queue',
+      '/approvals',
       '/tickets/*',
       '/buildings',
       '/buildings/*',
+      '/learning',
+      '/learning/*',
     ]) {
       app.use(path, kit.requireStaff);
     }

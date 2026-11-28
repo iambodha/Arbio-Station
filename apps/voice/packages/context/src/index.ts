@@ -5,8 +5,20 @@ export type {
   ContextRepositoryOptions
 } from './repository.js';
 export { buildLocalGuidance } from './local-guidance.js';
-export { searchPublicWeb, searchPublicWebWithFetch } from './adapters/tavily.js';
-export type { FetchLike } from './adapters/tavily.js';
+export {
+  assertPublicQuery,
+  clearTavilyCache,
+  extractPublicPage,
+  extractPublicPageWithFetch,
+  safePublicHttpUrl,
+  searchPublicWeb,
+  searchPublicWebWithFetch
+} from './adapters/tavily.js';
+export type {
+  FetchLike,
+  PublicPageExtractOptions,
+  PublicWebSearchOptions
+} from './adapters/tavily.js';
 export { getQontextIntegrationStatus, searchQontext } from './adapters/qontext.js';
 export type { QontextAdapterConfig, QontextIntegrationStatus } from './adapters/qontext.js';
 export { ContextRepositoryError, isContextRepositoryError } from './errors.js';

@@ -26,9 +26,14 @@ const shortText = z.string().max(500);
 const id = z.string().min(1).max(100);
 const hex = z.string().regex(/^[0-9a-f]{64}$/);
 
+const screenCardCategorySchema = z.enum(['weather', 'places', 'events', 'transit', 'practical', 'itinerary', 'action', 'house']);
+
 const screenCardSchema = z.object({
   id, kind: z.enum(['instruction', 'source', 'notification', 'warning']), title: shortText, body: z.string().max(2_000),
-  sourceIds: z.array(id).max(20), simulated: z.boolean().optional()
+  sourceIds: z.array(id).max(20), simulated: z.boolean().optional(),
+  url: z.string().max(2_048).optional(),
+  category: screenCardCategorySchema.optional(),
+  items: z.array(shortText).max(8).optional()
 }).strict();
 
 const transcriptSchema = z.object({

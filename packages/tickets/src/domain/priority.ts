@@ -72,17 +72,17 @@ export const PriorityAssessmentSchema = z.object({
 export type PriorityAssessment = z.infer<typeof PriorityAssessmentSchema>;
 
 /** A reservation that did not exist in the snapshot (e.g. S07 "new Airbnb booking"). */
-export const NewReservationSchema = z.object({
+export const NewReservationSchema = z.strictObject({
   resourceId: ReservationIdSchema,
   unitId: UnitIdSchema,
   arrivalDate: LocalDateSchema,
   departureDate: LocalDateSchema,
   checkInTime: HourMinuteSchema,
   checkOutTime: HourMinuteSchema,
-  numberOfGuests: z.number().int().positive(),
-  channelName: z.string(),
-  paymentState: z.string(),
-  preferredLanguage: z.string(),
+  numberOfGuests: z.number().int().positive().max(30),
+  channelName: z.string().min(1).max(100),
+  paymentState: z.string().min(1).max(50),
+  preferredLanguage: z.string().min(2).max(10),
 });
 export type NewReservation = z.infer<typeof NewReservationSchema>;
 

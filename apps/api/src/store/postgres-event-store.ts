@@ -14,6 +14,9 @@ import {
   ok,
   POLICY_STREAM_ID,
   type Result,
+  STATION_STREAM_ID,
+  type StationEvent,
+  StationEventSchema,
   streamIdOf,
   systemClock,
 } from '@arbio-station/tickets';
@@ -266,7 +269,10 @@ export const createCaseEventStore = (
 ): PostgresEventStore<CaseEvent> =>
   new PostgresEventStore<CaseEvent>(
     db,
-    { parse: parseWith<CaseEvent>(CaseEventSchema), owns: (id) => id !== POLICY_STREAM_ID },
+    {
+      parse: parseWith<CaseEvent>(CaseEventSchema),
+      owns: (id) => id !== POLICY_STREAM_ID && id !== STATION_STREAM_ID,
+    },
     options,
   );
 
@@ -280,6 +286,20 @@ export const createLearningEventStore = (
     {
       parse: parseWith<LearningEvent>(LearningEventSchema),
       owns: (id) => id === POLICY_STREAM_ID,
+    },
+    options,
+  );
+
+/** Typed view for the station stream ("station", StationEvent). */
+export const createStationEventStore = (
+  db: Db,
+  options?: PostgresEventStoreOptions,
+): PostgresEventStore<StationEvent> =>
+  new PostgresEventStore<StationEvent>(
+    db,
+    {
+      parse: parseWith<StationEvent>(StationEventSchema),
+      owns: (id) => id === STATION_STREAM_ID,
     },
     options,
   );

@@ -381,6 +381,18 @@ export class SessionStore {
     this.changed(record);
   }
 
+  upsertCard(id: string, card: ScreenCard): void {
+    const record = this.requireActive(id);
+    const existingIdx = record.cards.findIndex(c => c.id === card.id);
+    if (existingIdx >= 0) {
+      record.cards.splice(existingIdx, 1);
+    } else if (record.cards.length >= LIMITS.maxCards) {
+      record.cards.shift();
+    }
+    record.cards.push(card);
+    this.changed(record);
+  }
+
   // ---- lifecycle -------------------------------------------------------------------------
 
   /** Idempotent. Closes open gaps and marks participants disconnected. */

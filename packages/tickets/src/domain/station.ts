@@ -77,9 +77,9 @@ export type StationEvent = z.infer<typeof StationEventSchema>;
 export type StationEventType = StationEvent['type'];
 
 /** The next station event (pure: the caller supplies the sequence number and time). */
-export const stationEvent = <T extends StationEventType>(
-  type: T,
-  payload: Extract<StationEvent, { type: T }>['payload'],
+export const stationEvent = (
+  type: StationEventType,
+  payload: StationEvent['payload'],
   actor: Actor,
   seq: number,
   at: Date,
