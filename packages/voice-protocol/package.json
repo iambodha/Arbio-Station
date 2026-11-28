@@ -17,7 +17,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "lint": "echo \"voice-protocol: linter added by the platform workstream\"",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
     "check": "pnpm typecheck && pnpm test"
   },
   "engines": { "node": ">=22.7" },

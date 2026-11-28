@@ -24,7 +24,8 @@
     "access:check": "node --env-file-if-exists=.env.local scripts/check-access.ts",
     "test:providers:live": "node --conditions=source --import tsx --env-file-if-exists=.env.local scripts/provider-smoke.ts",
     "test:vonage:live": "node --conditions=source --import tsx --env-file-if-exists=.env.local scripts/vonage-smoke.ts",
-    "lint": "echo \"voice: no linter configured\"",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
     "check": "pnpm typecheck && pnpm test"
   },
   "dependencies": {

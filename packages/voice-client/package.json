@@ -11,7 +11,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "echo \"voice-client: linter added by the platform workstream\"",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
     "check": "pnpm typecheck && pnpm test"
   },
   "engines": { "node": ">=22.7" },
