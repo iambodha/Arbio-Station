@@ -180,3 +180,16 @@ scripted copilot transcript + canned streamed replies for each command chip.
 - `useSheetQuery` pure filter/sort/URL round-trip.
 - Mock client: approve resolves via event, never synchronously; failure path surfaces error.
 - One render test: workspace renders three panels from a fixture; citation click focuses evidence card.
+
+## Follow-ups for the wiring session (from final review, deferred)
+
+- `client.ts`: dynamic-import the mock so fixtures don't ship in the prod bundle.
+- `useWorkspace`: clear `pending` when the matching server event arrives, not on resolve+refetch.
+- `loadAllPages`: add a max-page / repeated-cursor guard.
+- Approval `modify`: send datetime edits with offset; send only changed fields; agree idempotency-key semantics when payload changes on retry (also feedback).
+- Filter menus: options come from current (filtered) rows; needs facet data from `listCases`.
+- Mock `takeOver` leaves `needsHumanReason`; `askCopilot` persists only if consumer drains past `done`.
+- Hard-coded relative strings in fixtures ("today 16:00", "Reported 09:11 today") don't follow the time shift.
+- Tests: add jsdom/testing-library for `useWorkspace`, keyboard nav, Esc, Edit form, dialogs, Frame mock gate.
+- A11y polish: tabs `tabpanel`/`aria-controls`/arrow keys; copilot auto-scroll only when near bottom; `aria-live` noise while streaming.
+- Pre-existing: `apps/api/test/review-fixes.test.ts` HookTimeout is flaky under machine load (pre-commit).
