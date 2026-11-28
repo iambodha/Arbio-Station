@@ -350,9 +350,11 @@ export interface TicketsPanelProps {
   sessionId: string;
   token: string;
   canApproveKb: boolean;
+  /** Increments when live WS trace receives ticket-intake/human-action updates to auto-refresh tickets. */
+  liveSignal?: number;
 }
 
-export function TicketsPanel({ sessionId, token, canApproveKb }: TicketsPanelProps) {
+export function TicketsPanel({ sessionId, token, canApproveKb, liveSignal = 0 }: TicketsPanelProps) {
   const [tickets, setTickets] = useState<ParentTicket[]>([]);
   const [kbDrafts, setKbDrafts] = useState<KbUpdateDraft[]>([]);
   const [situations, setSituations] = useState<SituationSummary[]>(DEFAULT_ARBIO_SCENARIOS);
@@ -400,7 +402,7 @@ export function TicketsPanel({ sessionId, token, canApproveKb }: TicketsPanelPro
 
   useEffect(() => {
     void loadWorkspace(true);
-  }, [loadWorkspace]);
+  }, [loadWorkspace, liveSignal]);
 
   const getDraftValue = (key: string, initial?: string): string => {
     const edited = actionDraftEdits[key];

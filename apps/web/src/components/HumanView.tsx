@@ -19,6 +19,10 @@ export function HumanView({ controller }: { controller: SessionController }) {
   if (!snapshot) return null;
   const ended = snapshot.status === 'ended';
 
+  const liveTicketSignal = state.traceSteps.filter(
+    (s) => (s.stage === 'ticket-intake' || s.stage === 'human-action') && s.status !== 'running'
+  ).length;
+
   return (
     <div className="human-layout">
       <section className="panel human-primary-panel" aria-labelledby="human-session-title">
@@ -92,7 +96,7 @@ export function HumanView({ controller }: { controller: SessionController }) {
         defaultCollapsed
       />
 
-      <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={false} />
+      <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={false} liveSignal={liveTicketSignal} />
 
       <section className="panel" aria-labelledby="human-evidence-title">
         <h2 id="human-evidence-title">Evidence export</h2>

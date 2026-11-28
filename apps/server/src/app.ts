@@ -1077,7 +1077,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
         const inputObj = typeof step.input === 'object' && step.input !== null ? (step.input as Record<string, unknown>) : undefined;
         const outputObj = typeof step.output === 'object' && step.output !== null ? (step.output as Record<string, unknown>) : undefined;
         if (rec && inputObj?.['role'] === 'guest' && typeof outputObj?.['text'] === 'string' && outputObj['text'].trim().length > 0) {
-          v2t.observeGuestSpeech(sessionId, rec.unitId, rec.reservationId, outputObj['text']);
+          v2t.observeGuestSpeech(sessionId, rec.unitId, rec.reservationId, outputObj['text'], rec.language);
         }
       }
     }
@@ -1096,6 +1096,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
     close: () => {
       closing ??= (async () => {
         unsubscribeTrace();
+        v2t.dispose?.();
         hub.shutdown();
         await controller.shutdown();
         await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });

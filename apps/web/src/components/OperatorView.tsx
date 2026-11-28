@@ -22,6 +22,10 @@ export function OperatorView({ controller, createdLinks, onSessionCreated }: { c
   if (!snapshot) return null;
   const ended = snapshot.status === 'ended';
 
+  const liveTicketSignal = state.traceSteps.filter(
+    (s) => (s.stage === 'ticket-intake' || s.stage === 'human-action') && s.status !== 'running'
+  ).length;
+
   return (
     <div className="operator-layout">
       <aside className="operator-sidebar">
@@ -54,6 +58,8 @@ export function OperatorView({ controller, createdLinks, onSessionCreated }: { c
 
         <WorkflowTraceCanvas steps={state.traceSteps} onRefresh={actions.refreshTrace} onClear={actions.clearTrace} />
 
+        <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={true} liveSignal={liveTicketSignal} />
+
         <section className="panel" aria-labelledby="operator-transcript-title">
           <div className="panel-heading">
             <div>
@@ -66,7 +72,6 @@ export function OperatorView({ controller, createdLinks, onSessionCreated }: { c
         </section>
 
         <GuidancePanel guidance={state.guidance} snapshot={snapshot} onRefresh={actions.refreshGuidance} />
-        <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={true} />
         <DocumentsPanel sessionId={controller.sessionId} token={controller.token} canManage={canManageDocuments(controller.role)} />
         <OperatorDiagnostics snapshot={snapshot} connection={state.connection} reconnectAttempt={state.reconnectAttempt} peerState={state.peer} lastError={state.lastError} />
       </div>

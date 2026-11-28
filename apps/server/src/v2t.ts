@@ -338,6 +338,9 @@ export interface V2TOrchestratorOptions {
   ticketingApiUrl?: string;
   ticketingApiToken?: string;
   allowLiveTriage?: boolean;
+  /** Auto-run debounced background triage + ticket creation from guest speech (default true outside Vitest). */
+  autoTriageEnabled?: boolean;
+  autoTriageDebounceMs?: number;
   repository?: ContextRepository;
   onDraftChanged?: (sessionId: string, draft: CaseDraftSnapshot) => void;
   onTicketStatusChanged?: (sessionId: string, tickets: GuestTicketStatusView[]) => void;
@@ -391,6 +394,8 @@ export interface SubmitDraftInput {
   situationId?: string;
   estimatedCostEur?: number;
   idempotencyKey?: string;
+  /** When true (background auto-triage), merges guest-safe LLM-extracted facts back into the draft card. */
+  mergeExtractedFacts?: boolean;
 }
 
 export interface SubmitDraftResult {
@@ -449,8 +454,10 @@ export interface V2TOrchestrator {
   listUnitsCatalog(): UnitSummary[];
   getOrCreateDraft(sessionId: string, unitId: string, reservationId?: string): CaseDraftSnapshot;
   updateDraft(input: UpdateDraftInput): CaseDraftSnapshot;
-  /** Zero-latency background guest speech observer: keeps live case draft updated off the audio hot-path. */
-  observeGuestSpeech(sessionId: string, unitId: string, reservationId: string | undefined, text: string): void;
+  /** Zero-latency background guest speech observer: keeps live case draft updated and auto-triages actionable issues off the audio hot-path. */
+  observeGuestSpeech(sessionId: string, unitId: string, reservationId: string | undefined, text: string, language?: Language): void;
+  /** Cleans up any pending background auto-triage timers on server shutdown. */
+  dispose?(): void;
   /** Concise guest-safe ArbioOps excerpt fallback for units without a dedicated house-guide fixture. */
   searchGuestHouseExcerpts(unitId: string, query: string): SourceReference[];
   addPhoto(input: AddPhotoInput): Promise<{ draft: CaseDraftSnapshot; photo: CaseDraftSnapshot['photos'][number] }>;
@@ -1397,6 +1404,21 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
       updatedDraft.buildingOccupancy = payload.buildingOccupancy;
     }
     updatedDraft.conflictWarnings = payload.conflictWarnings;
+    // Merge structured guest-safe facts discovered by System-1 / Case Extractor only during background auto-triage
+    if (input.mergeExtractedFacts === true && payload.case.facts.length > 0) {
+      const mergedFacts = [...updatedDraft.facts];
+      for (const extracted of payload.case.facts) {
+        if (extracted.source === 'staff') continue;
+        const normKey = extracted.key.toLowerCase();
+        const existingIdx = mergedFacts.findIndex((f) => f.key.toLowerCase() === normKey);
+        if (existingIdx >= 0) {
+          mergedFacts[existingIdx] = { ...extracted };
+        } else if (mergedFacts.length < 60) {
+          mergedFacts.push({ ...extracted });
+        }
+      }
+      updatedDraft.facts = mergedFacts;
+    }
     updatedDraft.status = 'submitted';
     updatedDraft.submittedCaseId = payload.case.id;
     updatedDraft.submittedTicketId = ingested.ticket.id;
@@ -1890,6 +1912,64 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
   }
 
   const guestSpeechBuffers = new Map<string, string[]>();
+  const autoTriageTimers = new Map<string, NodeJS.Timeout>();
+  const autoTriageInFlight = new Set<string>();
+  const lastAutoTriagedLength = new Map<string, number>();
+  const autoTriageEnabled = options.autoTriageEnabled ?? !isTestEnv;
+  const autoTriageDebounceMs = options.autoTriageDebounceMs ?? 2_500;
+
+  function scheduleAutoTriage(params: {
+    sessionId: string;
+    unitId: string;
+    reservationId?: string;
+    language: Language;
+  }): void {
+    if (!autoTriageEnabled) return;
+    const prevTimer = autoTriageTimers.get(params.sessionId);
+    if (prevTimer) clearTimeout(prevTimer);
+
+    const timer = setTimeout(() => {
+      autoTriageTimers.delete(params.sessionId);
+      if (autoTriageInFlight.has(params.sessionId)) return;
+
+      const buf = guestSpeechBuffers.get(params.sessionId);
+      if (!buf || buf.length === 0) return;
+      const combined = buf.join(' ').trim();
+      const prevLen = lastAutoTriagedLength.get(params.sessionId) ?? 0;
+      if (combined.length <= prevLen) return;
+
+      autoTriageInFlight.add(params.sessionId);
+      lastAutoTriagedLength.set(params.sessionId, combined.length);
+      const existingDraft = drafts.get(params.sessionId);
+      const turns: TranscriptTurn[] = [{ speaker: 'guest', text: combined }];
+
+      void submitDraft({
+        sessionId: params.sessionId,
+        unitId: params.unitId,
+        ...(params.reservationId ? { reservationId: params.reservationId } : {}),
+        language: params.language,
+        transcript: turns,
+        summary: existingDraft?.summary || clampShort(combined.slice(-360), 360),
+        ...(existingDraft?.category ? { category: existingDraft.category } : {}),
+        mergeExtractedFacts: true
+      })
+        .catch(() => {
+          warn('Background auto-triage run failed.');
+        })
+        .finally(() => {
+          autoTriageInFlight.delete(params.sessionId);
+        });
+    }, autoTriageDebounceMs);
+    timer.unref?.();
+    autoTriageTimers.set(params.sessionId, timer);
+  }
+
+  function dispose(): void {
+    for (const timer of autoTriageTimers.values()) {
+      clearTimeout(timer);
+    }
+    autoTriageTimers.clear();
+  }
 
   function searchGuestHouseExcerpts(unitId: string, query: string): SourceReference[] {
     if (unitId === 'kastanienhof-3b' || unitId === 'demo-unit-01') return [];
@@ -1956,7 +2036,8 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     sessionId: string,
     unitId: string,
     reservationId: string | undefined,
-    text: string
+    text: string,
+    language: Language = 'en'
   ): void {
     const cleaned = text.replace(/\s+/g, ' ').trim();
     if (!cleaned) return;
@@ -1977,12 +2058,10 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     if (combined.split(/\s+/).length < 4) return;
 
     const existing = drafts.get(sessionId);
-    if (existing?.status === 'submitted') return;
-
     const lower = combined.toLowerCase();
     let category: CaseCategory | undefined = existing?.category;
-    if (/\b(gas\s*smell|smoke|fire|alarm|smoke\s*detector|rauchmelder|injured|emergency)\b/i.test(lower)) category = 'safety';
-    else if (/\b(heat|heating|heizung|boiler|therme|radiator|hot\s*water|warmwasser|f\.?28|f\.?29|freezing|kalt)\b/i.test(lower)) category = 'heating-hot-water';
+    if (/\b(gas\s*smell|smoke|fire|alarm|smoke\s*detector|rauchmelder|injured|emergency|might\s*die|danger)\b/i.test(lower)) category = 'safety';
+    else if (/\b(heat|heating|heizung|heater|boiler|therme|radiator|hot\s*water|warmwasser|f\.?28|f\.?29|freezing|kalt|cold)\b/i.test(lower)) category = 'heating-hot-water';
     else if (/\b(shower|dusche|leak|water|wasser|drip|flood|pipe|toilet|wc|drain|sink)\b/i.test(lower)) category = 'water-leak';
     else if (/\b(lock|key|keybox|code|door|tür|schlüssel|locked\s*out|keypad|battery)\b/i.test(lower)) category = 'access';
     else if (/\b(wi-?fi|wlan|internet|router|tv|television|netflix)\b/i.test(lower)) category = 'internet-tv';
@@ -1992,11 +2071,15 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     else if (/\b(noise|loud|party|neighbour|neighbor|lärm)\b/i.test(lower)) category = 'noise-neighbours';
     else if (/\b(check[\s-]?out|check[\s-]?in|extend|extension|booking|pet|dog|cat)\b/i.test(lower)) category = 'booking';
 
+    const requestsSupport = /\b(contact\s*support|send\s*someone|technician|plumber|help\s*us|fix\s*(it|this)|broken|not\s*working|doesn'?t\s*work|stopped\s*working|open\s*a?\s*ticket|report\s*(this|it)|escalate|call\s*(me|support|someone))\b/i.test(lower);
+
     const facts: Array<{ key: string; value: string; source: CaseFact['source'] }> = [];
     const errorCodeMatch = /\b(f\.?\d{2}|e\.?\d{2,3})\b/i.exec(combined);
     if (errorCodeMatch?.[1]) facts.push({ key: 'errorCode', value: errorCodeMatch[1].toUpperCase(), source: 'guest-said' });
     const tempMatch = /\b(\d{1,2})\s*(?:degrees?|°c|grad)\b/i.exec(combined);
     if (tempMatch?.[1]) facts.push({ key: 'temperature', value: `${tempMatch[1]}°C`, source: 'guest-said' });
+    const roomMatch = /\b(bathroom|bedroom|kitchen|living\s*room|hallway|balcony|bad|schlafzimmer|küche|wohnzimmer|flur)\b/i.exec(lower);
+    if (roomMatch?.[1]) facts.push({ key: 'room', value: roomMatch[1], source: 'guest-said' });
     if (/\b(toddler|baby|infant|child|kid|asthma|elderly|medical)\b/i.test(lower)) {
       facts.push({ key: 'guestNote', value: 'Guest mentioned child/vulnerable person', source: 'guest-said' });
     }
@@ -2004,9 +2087,12 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     else if (/\b(boiler|therme|vaillant)\b/i.test(lower)) facts.push({ key: 'appliance', value: 'boiler / heating', source: 'guest-said' });
     else if (/\b(heater|radiator|heizung)\b/i.test(lower)) facts.push({ key: 'appliance', value: 'heater / radiator', source: 'guest-said' });
     else if (/\b(washing\s*machine|washer)\b/i.test(lower)) facts.push({ key: 'appliance', value: 'washing machine', source: 'guest-said' });
+    if (requestsSupport) {
+      facts.push({ key: 'guestRequest', value: 'Guest requested team assistance / repair', source: 'guest-said' });
+    }
 
-    const shouldUpdate = Boolean(category || facts.length > 0);
-    if (!shouldUpdate) return;
+    const actionable = Boolean(category || facts.length > 0 || requestsSupport);
+    if (!actionable) return;
 
     const latestSnippet = clampShort(combined.slice(-360), 360);
     updateDraft({
@@ -2017,6 +2103,18 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
       summary: latestSnippet,
       ...(facts.length > 0 ? { facts } : {})
     });
+
+    const prevTriagedLen = lastAutoTriagedLength.get(sessionId) ?? 0;
+    const isFirstAutoTriage = prevTriagedLen === 0;
+    const hasSubstantialNewInfo = combined.length >= prevTriagedLen + 25;
+    if (isFirstAutoTriage || hasSubstantialNewInfo) {
+      scheduleAutoTriage({
+        sessionId,
+        unitId,
+        ...(reservationId ? { reservationId } : {}),
+        language
+      });
+    }
   }
 
   return {
@@ -2040,6 +2138,7 @@ export function createV2TOrchestrator(options: V2TOrchestratorOptions = {}): V2T
     updateDraft,
     observeGuestSpeech,
     searchGuestHouseExcerpts,
+    dispose,
     addPhoto,
     submitDraft,
     getGuestTicketsForSession,
