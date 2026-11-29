@@ -1,9 +1,20 @@
 import { actorRefOf, type RequestContext, type ToolDef } from '@arbio-station/contracts';
 import type { OperationsSnapshot } from '@arbio-station/tickets';
 import { z } from 'zod';
+import { createTestDatabase, type Database } from '../../src/db/client.js';
 import { scopesFor } from '../../src/policy/index.js';
 
 export const NOW = '2026-11-28T10:00:00.000Z';
+
+/** Migrated test DB with the fixture tenant (case tables reference tenants, 0010). */
+export const createCasesTestDatabase = async (): Promise<Database> => {
+  const database = await createTestDatabase();
+  await database.exec(`
+    insert into tenants (id, slug, name, default_timezone, default_language, source_lineage)
+      values ('ten_00000001', 'fixture', 'Fixture tenant', 'Europe/Berlin', 'de', '{}'::jsonb);
+  `);
+  return database;
+};
 const defaultActor = {
   kind: 'staff' as const,
   staffId: 'sophie.wendt',

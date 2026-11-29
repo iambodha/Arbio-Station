@@ -36,6 +36,48 @@
       "when": 1795908468959,
       "tag": "0004_cases",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795908469959,
+      "tag": "0005_evidence_layer",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795908478264,
+      "tag": "0006_evidence_grants_and_vault",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795911788519,
+      "tag": "0007_evidence_tenant_fks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795911814513,
+      "tag": "0008_evidence_scope_refs",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795912181785,
+      "tag": "0009_access_secret_writer",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795913700648,
+      "tag": "0010_case_tenant_fks",
+      "breakpoints": true
     }
   ]
 }

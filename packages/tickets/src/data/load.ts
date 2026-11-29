@@ -24,16 +24,25 @@ export class DataPackError extends Error {
 const readJson = async (dir: string, file: string): Promise<unknown> =>
   JSON.parse(await readFile(join(dir, file), 'utf8'));
 
-/** Reads and validates every file of the pack. Read-only: never writes to `dir`. */
-export const loadArbioPack = async (dir: string): Promise<ArbioPack> => {
-  const entries = await Promise.all(
-    Object.entries(PACK_FILES).map(async ([key, { file, schema }]) => {
-      const parsed = schema.safeParse(await readJson(dir, file));
+/**
+ * Validates already-read pack files (decoded JSON keyed by file name, e.g. `units.json`). Pure:
+ * callers that must control how files are opened (path containment) read them themselves.
+ */
+export const parseArbioPack = (files: Readonly<Record<string, unknown>>): ArbioPack =>
+  Object.fromEntries(
+    Object.entries(PACK_FILES).map(([key, { file, schema }]) => {
+      const parsed = schema.safeParse(files[file]);
       if (!parsed.success) throw new DataPackError(file, parsed.error.issues);
       return [key, parsed.data] as const;
     }),
+  ) as unknown as ArbioPack;
+
+/** Reads and validates every file of the pack. Read-only: never writes to `dir`. */
+export const loadArbioPack = async (dir: string): Promise<ArbioPack> => {
+  const files = await Promise.all(
+    Object.values(PACK_FILES).map(async ({ file }) => [file, await readJson(dir, file)] as const),
   );
-  return Object.fromEntries(entries) as unknown as ArbioPack;
+  return parseArbioPack(Object.fromEntries(files));
 };
 
 export const loadArbioDataSource = async (
