@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import type { Language, ProviderHealth, SessionSnapshot } from '@arbio-station/voice-contracts';
-import { fetchHealth, fetchUnits } from '../lib/api';
-import type { UnitCatalogItem } from '../lib/protocol';
+﻿import { useEffect, useState, type FormEvent } from 'react';
+import { unitIdParamSchema, type Language, type ProviderHealth, type SessionSnapshot } from '@arbio-station/voice-contracts';
+import { fetchHealth } from '../lib/api';
 
 export interface SessionCreationInput {
   language: Language;
@@ -14,92 +13,24 @@ export interface SessionCreationInput {
 export const sessionLanguageOptions: { value: Language; label: string }[] = [
   { value: 'en', label: 'English' },
   { value: 'de', label: 'German' },
-  { value: 'fr', label: 'French' }
+  { value: 'fr', label: 'French' },
+  { value: 'it', label: 'Italian' }
 ];
 
-export const FEATURED_LINDENHOF_UNIT_IDS = [
-  'unt-a80ad179fd0b',
-  'unt-04d1cfc2733a',
-  'unt-6afae923ccc8',
-  'unt-f781c5368a2e'
-] as const;
+export type UnitIdInputResult = { ok: true; unitId?: string } | { ok: false; message: string };
 
-export const DEFAULT_UNIT_OPTIONS: UnitCatalogItem[] = [
-  {
-    unitId: 'unt-a80ad179fd0b',
-    name: 'Lindenhof Loft 31',
-    city: 'Berlin',
-    buildingId: 'bld-lindenhof',
-    buildingName: 'Lindenhof',
-    propertyName: 'Lindenhof Berlin',
-    situationIds: ['S01', 'S04']
-  },
-  {
-    unitId: 'unt-04d1cfc2733a',
-    name: 'Lindenhof Studio 11',
-    city: 'Berlin',
-    buildingId: 'bld-lindenhof',
-    buildingName: 'Lindenhof',
-    propertyName: 'Lindenhof Berlin',
-    situationIds: ['S02']
-  },
-  {
-    unitId: 'unt-6afae923ccc8',
-    name: 'Lindenhof Balcony 21',
-    city: 'Berlin',
-    buildingId: 'bld-lindenhof',
-    buildingName: 'Lindenhof',
-    propertyName: 'Lindenhof Berlin',
-    situationIds: ['S04', 'S08']
-  },
-  {
-    unitId: 'unt-f781c5368a2e',
-    name: 'Lindenhof Garden Flat 02',
-    city: 'Berlin',
-    buildingId: 'bld-lindenhof',
-    buildingName: 'Lindenhof',
-    propertyName: 'Lindenhof Berlin',
-    situationIds: ['S11']
-  },
-  {
-    unitId: 'kastanienhof-3b',
-    name: 'Kastanienhof 3B',
-    city: 'Berlin',
-    buildingId: 'kastanienhof',
-    buildingName: 'Kastanienhof',
-    situationIds: []
+/**
+ * The optional free-text unit id. Blank means "server default apartment"; anything else
+ * must satisfy the shared `unitIdParamSchema` so the server never sees a malformed id.
+ */
+export function parseUnitIdInput(raw: string): UnitIdInputResult {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true };
+  const parsed = unitIdParamSchema.safeParse(trimmed);
+  if (!parsed.success) {
+    return { ok: false, message: 'Unit ID may only contain letters, digits, ".", "_" and "-" (max 80 characters).' };
   }
-];
-
-export function partitionUnitCatalog(units: UnitCatalogItem[]): {
-  featured: UnitCatalogItem[];
-  others: UnitCatalogItem[];
-} {
-  const byId = new Map<string, UnitCatalogItem>();
-  for (const unit of units) {
-    if (!byId.has(unit.unitId)) byId.set(unit.unitId, unit);
-  }
-  const featured: UnitCatalogItem[] = [];
-  const featuredSet = new Set<string>(FEATURED_LINDENHOF_UNIT_IDS);
-  for (const id of FEATURED_LINDENHOF_UNIT_IDS) {
-    const unit = byId.get(id);
-    if (unit) featured.push(unit);
-  }
-  const others: UnitCatalogItem[] = [];
-  const kastanienhof = byId.get('kastanienhof-3b');
-  if (kastanienhof) others.push(kastanienhof);
-  for (const unit of byId.values()) {
-    if (featuredSet.has(unit.unitId) || unit.unitId === 'kastanienhof-3b') continue;
-    others.push(unit);
-  }
-  return { featured, others };
-}
-
-export function formatUnitOptionLabel(unit: UnitCatalogItem): string {
-  const parts = [`${unit.name} (${unit.city})`];
-  if (unit.activeGuestFirstName) parts.push(`Stay: ${unit.activeGuestFirstName}`);
-  if (unit.situationIds.length > 0) parts.push(`[${unit.situationIds.join(', ')}]`);
-  return parts.join(' · ');
+  return { ok: true, unitId: parsed.data };
 }
 
 export function vonageConfigured(providers: ProviderHealth[]): boolean {
@@ -136,7 +67,6 @@ export function SessionCreationForm({
   const [language, setLanguage] = useState<Language>('en');
   const [humanLanguage, setHumanLanguage] = useState<Language>('de');
   const [transport, setTransport] = useState<SessionSnapshot['transport']>('local');
-  const [units, setUnits] = useState<UnitCatalogItem[]>(DEFAULT_UNIT_OPTIONS);
   const [unitId, setUnitId] = useState<string>('');
   const [reservationId, setReservationId] = useState<string>('');
   const [vonageAvailability, setVonageAvailability] = useState<VonageAvailability>('loading');
@@ -151,35 +81,18 @@ export function SessionCreationForm({
         if (!cancelled) setVonageAvailability('unknown');
       });
 
-    fetchUnits()
-      .then((response) => {
-        if (!cancelled && response.units.length > 0) {
-          setUnits(response.units);
-        }
-      })
-      .catch(() => {
-        // Silently retain DEFAULT_UNIT_OPTIONS fallback.
-      });
-
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const { featured, others } = useMemo(() => partitionUnitCatalog(units), [units]);
-  const selectedUnit = useMemo(() => units.find((item) => item.unitId === unitId) ?? null, [units, unitId]);
-
-  const handleUnitChange = (nextUnitId: string): void => {
-    setUnitId(nextUnitId);
-    const matched = units.find((item) => item.unitId === nextUnitId);
-    setReservationId(matched?.activeReservationId ?? '');
-  };
+  const unitIdResult = parseUnitIdInput(unitId);
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !unitIdResult.ok) return;
     const payload: SessionCreationInput = { language, humanLanguage, transport };
-    if (unitId) payload.unitId = unitId;
+    if (unitIdResult.unitId) payload.unitId = unitIdResult.unitId;
     const trimmedReservation = reservationId.trim();
     if (trimmedReservation) payload.reservationId = trimmedReservation;
     void onSubmit(payload);
@@ -190,29 +103,17 @@ export function SessionCreationForm({
   return (
     <form className="session-create-form" onSubmit={submit}>
       <div className="new-session-grid">
-        <label className="unit-picker-field">
-          Apartment / Unit
-          <select value={unitId} disabled={busy} onChange={(event) => handleUnitChange(event.target.value)}>
-            <option value="">Default apartment (Kastanienhof 3B)</option>
-            {featured.length > 0 ? (
-              <optgroup label="Featured — Lindenhof Berlin">
-                {featured.map((unit) => (
-                  <option key={unit.unitId} value={unit.unitId}>
-                    {formatUnitOptionLabel(unit)}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
-            {others.length > 0 ? (
-              <optgroup label="Other Arbio & Demo Units">
-                {others.map((unit) => (
-                  <option key={unit.unitId} value={unit.unitId}>
-                    {formatUnitOptionLabel(unit)}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
-          </select>
+        <label>
+          Unit ID (optional)
+          <input
+            type="text"
+            value={unitId}
+            disabled={busy}
+            maxLength={80}
+            placeholder="Default apartment"
+            aria-invalid={!unitIdResult.ok}
+            onChange={(event) => setUnitId(event.target.value)}
+          />
         </label>
         <label>
           Reservation ID (optional)
@@ -221,7 +122,6 @@ export function SessionCreationForm({
             value={reservationId}
             disabled={busy}
             maxLength={120}
-            placeholder="Auto-filled from active stay"
             onChange={(event) => setReservationId(event.target.value)}
           />
         </label>
@@ -249,16 +149,9 @@ export function SessionCreationForm({
           </select>
         </label>
       </div>
-      {selectedUnit ? (
-        <p className="unit-picker-meta">
-          Selected: <strong>{selectedUnit.name}</strong> ({selectedUnit.unitId})
-          {selectedUnit.buildingName ? ` · Building: ${selectedUnit.buildingName}` : ''}
-          {selectedUnit.activeReservationId ? ` · Active reservation: ${selectedUnit.activeReservationId}` : ''}
-          {selectedUnit.situationIds.length > 0 ? ` · Scenarios: ${selectedUnit.situationIds.join(', ')}` : ''}
-        </p>
-      ) : null}
+      {!unitIdResult.ok ? <p className="status-text error" role="alert">{unitIdResult.message}</p> : null}
       <p className="transport-note" role="status">{availabilityText(vonageAvailability)}</p>
-      <button type="submit" className={`button ${submitVariant}`} disabled={busy}>{submitLabel}</button>
+      <button type="submit" className={`button ${submitVariant}`} disabled={busy || !unitIdResult.ok}>{submitLabel}</button>
       {error ? <p className="status-text error" role="alert">{error}</p> : null}
     </form>
   );

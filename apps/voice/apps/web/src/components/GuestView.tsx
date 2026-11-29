@@ -1,7 +1,6 @@
 import type { SessionController } from '../lib/useSessionController';
 import { guestHumanPresenceCopy, translatedModeAvailable } from '../lib/routing';
 import { CaptionList } from './CaptionList';
-import { CaseReviewCard } from './CaseReviewCard';
 import { ConnectionStatus } from './ConnectionStatus';
 import { LanguagePair } from './LanguagePair';
 import { MediaControls } from './MediaControls';
@@ -78,15 +77,6 @@ export function GuestView({ controller }: { controller: SessionController }) {
       </section>
 
       <TypedInput disabled={ended || state.connection !== 'connected'} demo={snapshot.demo} onSend={actions.sendTypedText} />
-
-      <CaseReviewCard
-        draft={state.caseDraft}
-        guestTickets={state.guestTickets}
-        disabled={ended}
-        onUpdateDraft={actions.updateCaseDraft}
-        onUploadPhoto={actions.uploadCasePhoto}
-        onSubmitDraft={actions.submitCaseDraft}
-      />
 
       {ended ? <div className="ended-state" role="status">Session ended. Microphone, playback and original-audio connections are stopped.</div> : null}
     </div>

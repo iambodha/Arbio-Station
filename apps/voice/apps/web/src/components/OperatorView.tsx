@@ -13,18 +13,12 @@ import { InviteLinks } from './InviteLinks';
 import { ModeControl } from './ModeControl';
 import { NewSessionControl } from './NewSessionControl';
 import { OperatorDiagnostics } from './OperatorDiagnostics';
-import { TicketsPanel } from './TicketsPanel';
-import { WorkflowTraceCanvas } from './WorkflowTraceCanvas';
 
 export function OperatorView({ controller, createdLinks, onSessionCreated }: { controller: SessionController; createdLinks: Record<Role, string> | null; onSessionCreated: (access: AccessReady, links: Record<Role, string>) => void }) {
   const { state, actions } = controller;
   const snapshot = state.snapshot;
   if (!snapshot) return null;
   const ended = snapshot.status === 'ended';
-
-  const liveTicketSignal = state.traceSteps.filter(
-    (s) => (s.stage === 'ticket-intake' || s.stage === 'human-action') && s.status !== 'running'
-  ).length;
 
   return (
     <div className="operator-layout">
@@ -55,10 +49,6 @@ export function OperatorView({ controller, createdLinks, onSessionCreated }: { c
 
       <div className="operator-workspace">
         <ModeControl mode={snapshot.mode} disabled={ended} translatedAvailable={translatedModeAvailable(snapshot.language, snapshot.humanLanguage)} onChange={actions.changeMode} />
-
-        <WorkflowTraceCanvas steps={state.traceSteps} onRefresh={actions.refreshTrace} onClear={actions.clearTrace} />
-
-        <TicketsPanel sessionId={controller.sessionId} token={controller.token} canApproveKb={true} liveSignal={liveTicketSignal} />
 
         <section className="panel" aria-labelledby="operator-transcript-title">
           <div className="panel-heading">
