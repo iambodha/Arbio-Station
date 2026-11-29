@@ -150,7 +150,8 @@ const bodyHashOf = (body: CreateGuestRequestBody) =>
 /**
  * Stores a request (idempotent per reservation + Idempotency-Key: same body replays the stored
  * request, a different body is 422 idempotency_key_reused), then hands it to the central pipeline.
- * A failed hand-off does not lose the request: it stays `submitted` and is visible to the guest.
+ * A failed hand-off does not lose the request (it stays `submitted`, replay retries) and is surfaced
+ * to the guest as a 503 problem+json.
  */
 export const createRequest = async (
   deps: {
@@ -277,7 +278,13 @@ const forwardRequest = async (
     return updated ?? row;
   } catch (error) {
     deps.onForwardError?.(error);
-    return row;
+    // The request stays stored (replaying the same Idempotency-Key retries the hand-off), but the
+    // guest is told it did not reach the team yet instead of a silent 201.
+    throw new GuestError(
+      'service_unavailable',
+      503,
+      'Your request was saved but could not be passed to the team yet. Please retry in a moment.',
+    );
   }
 };
 

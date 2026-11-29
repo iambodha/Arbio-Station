@@ -55,6 +55,14 @@ const cipherFromEnv = (): AccessSecretCipher | null => {
   }
 };
 
+/** Newest active web_chat conversation (rows are newest first), else undefined → open a new one. */
+export const reusableConversation = <
+  R extends { status: string; conversation: { channel: string } },
+>(
+  rows: readonly R[],
+): R | undefined =>
+  rows.find((r) => r.status === 'active' && r.conversation.channel === 'web_chat');
+
 /**
  * The guest service of one app (memoised per AppDeps). The CaseService here is a reader over the
  * same tables the composition root writes; guest calls never write case state themselves.
@@ -76,9 +84,14 @@ export const guestServiceOf = (deps: AppDeps): GuestService => {
     const conversations: GuestConversationPort = {
       async submitGuestTurn(ctx, turn, key) {
         const actor = ctx.actor.kind === 'guest' ? ctx.actor : null;
-        const [existing] = actor
+        // Reuse only an active conversation on the same channel (never a voice/ended one).
+        const recent = actor
           ? await deps.db
-              .select({ id: conversationSessions.conversationId })
+              .select({
+                id: conversationSessions.conversationId,
+                status: conversationSessions.status,
+                conversation: conversationSessions.conversation,
+              })
               .from(conversationSessions)
               .where(
                 and(
@@ -87,8 +100,9 @@ export const guestServiceOf = (deps: AppDeps): GuestService => {
                 ),
               )
               .orderBy(desc(conversationSessions.createdAt))
-              .limit(1)
+              .limit(20)
           : [];
+        const existing = reusableConversation(recent);
         const conversationId =
           existing?.id ??
           (

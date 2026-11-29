@@ -9,7 +9,7 @@ import {
   GUEST_TOKEN_AUDIENCE,
   GUEST_TOKEN_ISSUER,
 } from '../../src/auth/guest-token.js';
-import { type Composition, composeCaseCore } from '../../src/composition.js';
+import { type Composition, composeCaseCore, workerContext } from '../../src/composition.js';
 import { ConversationService, guestLine } from '../../src/conversations/index.js';
 import { conversationEvents } from '../../src/conversations/schema.js';
 import { type FakeResponder, fakeError } from '../../src/llm/index.js';
@@ -78,6 +78,7 @@ describe('ConversationService', () => {
   let imported: ImportedDb;
   let core: Composition;
   let failIntake = false;
+  const errors: string[] = [];
   let svc: ConversationService;
   const guestTokens = createGuestTokens({
     secret: TOKEN_SECRET,
@@ -122,6 +123,7 @@ describe('ConversationService', () => {
       ids: randomIds,
       now: () => new Date().toISOString(),
       guestTokens,
+      onError: (msg) => errors.push(msg),
     });
   }, 120_000);
   afterAll(async () => {
@@ -146,6 +148,122 @@ describe('ConversationService', () => {
     // Now settled: a third replay is a pure duplicate (no second case).
     const third = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
     expect(third).toEqual({ ...retry, duplicate: true });
+    await svc.idle();
+  }, 120_000);
+
+  it('a failed turn is logged, shown as pending (handoff frame) and recorded on the conversation', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const body = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    failIntake = false;
+    expect(errors).toContain('conversation turn processing failed');
+    const frames = await svc.replay(guest, conversation.id, undefined);
+    const handoff = frames.find((f) => f.action === 'required' && f.resource === 'handoff');
+    expect(JSON.stringify(handoff)).toContain(guestLine('saved_not_passed', 'en').text);
+    const got = await svc.status(guest, conversation.id);
+    expect(got.handoff?.state).toBe('requested');
+    expect(got.conversation.status).toBe('active');
+    const retry = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    expect(retry.caseIds).toHaveLength(1);
+    expect((await svc.status(guest, conversation.id)).handoff?.state).toBe('cancelled');
+    await svc.idle();
+  }, 120_000);
+
+  it('heating report without an explicit unit opens a case for the reservation unit', async () => {
+    const bare = new ConversationService({
+      db: imported.database.db,
+      cases: core.cases,
+      intelligence: {
+        ...core.intelligence,
+        assembleContext: core.intelligence.assembleContext,
+        interpretTurn: async (snap, input) => {
+          const out = await core.intelligence.interpretTurn(snap, input);
+          return {
+            ...out,
+            problems: out.problems.map((p) => ({
+              ...p,
+              fingerprint: {
+                ...p.fingerprint,
+                location: { unitId: null, buildingId: null, room: null },
+              },
+            })),
+          };
+        },
+      } as typeof core.intelligence,
+      intake: core.intake,
+      ids: randomIds,
+      now: () => new Date().toISOString(),
+      guestTokens,
+    });
+    const { conversation } = await bare.create(guest, { channel: 'web_chat', language: 'en' });
+    const body = turn('the heating is not working');
+    const ack = await bare.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    expect(ack.caseIds).toHaveLength(1);
+    expect(ack.processing).not.toBe('failed');
+    await bare.idle();
+  }, 120_000);
+
+  it('a degraded handoff is upgraded, never returned as the real one, when a human is asked for', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const ok = turn('the heating is not working');
+    const first = await svc.submitTurn(guest, conversation.id, ok, `${ok.turnId}:1`);
+    const caseId = first.caseIds[0] as string;
+    const bad = turn('the heating is still not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    failIntake = false;
+    const degraded = (await svc.status(guest, conversation.id)).handoff;
+    expect(degraded).toMatchObject({ state: 'requested', reason: 'provider_outage' });
+    const real = await svc.requestHandoff(guest, conversation.id, { reason: 'guest_request' });
+    expect(real.id).not.toBe(degraded?.id);
+    expect(real).toMatchObject({ state: 'requested', reason: 'guest_request', caseId });
+    const status = await svc.status(guest, conversation.id);
+    expect(status.conversation.status).toBe('handed_off');
+    const snap = await core.cases.snapshot(workerContext(guest), caseId);
+    expect(snap.case.state).toBe('needs_human');
+    // A second ask is now idempotent on the real handoff.
+    expect((await svc.requestHandoff(guest, conversation.id, { reason: 'guest_request' })).id).toBe(
+      real.id,
+    );
+    await svc.idle();
+  }, 120_000);
+
+  it('a failed turn never overwrites an existing real handoff', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bad = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    const real = await svc.requestHandoff(guest, conversation.id, { reason: 'safety' });
+    // The failed turn is retried and fails again while the real handoff is open.
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    failIntake = false;
+    expect((await svc.status(guest, conversation.id)).handoff).toEqual(real);
+    await svc.idle();
+  }, 120_000);
+
+  it('a retry that opens a case cancels only the degraded handoff it created', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bad = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    failIntake = false;
+    const degraded = (await svc.status(guest, conversation.id)).handoff;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    expect((await svc.status(guest, conversation.id)).handoff).toEqual({
+      ...degraded,
+      state: 'cancelled',
+    });
+
+    // A real handoff opened in between survives a later successful retry.
+    const other = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bad2 = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, other.conversation.id, bad2, `${bad2.turnId}:1`);
+    const real = await svc.requestHandoff(guest, other.conversation.id, { reason: 'safety' });
+    failIntake = false;
+    await svc.submitTurn(guest, other.conversation.id, bad2, `${bad2.turnId}:1`);
+    expect((await svc.status(guest, other.conversation.id)).handoff).toEqual(real);
     await svc.idle();
   }, 120_000);
 

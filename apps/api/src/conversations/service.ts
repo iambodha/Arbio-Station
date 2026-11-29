@@ -69,6 +69,15 @@ import type {
 type TurnIntake = ReturnType<typeof createTurnIntake>;
 type SessionRow = typeof conversationSessions.$inferSelect;
 
+/**
+ * A requested handoff on a still-active conversation is a degraded pending-report marker
+ * (#recordDegraded); real handoffs move the conversation to `handed_off`.
+ */
+const isDegraded = (s: Pick<SessionRow, 'status' | 'handoff'>): boolean =>
+  s.handoff?.state === 'requested' &&
+  s.status === 'active' &&
+  (s.handoff.reason === 'provider_outage' || s.handoff.reason === 'low_confidence');
+
 export interface ConversationServiceDeps {
   readonly db: Db;
   readonly cases: CaseService;
@@ -757,7 +766,25 @@ export class ConversationService {
           detail: error instanceof Error ? error.message.slice(0, 200) : null,
         });
         outcome = { ...NOTHING, line: 'saved_not_passed', processing: 'failed' };
+        // Never a dead end: the stream shows it as pending, staff see a requested handoff, and
+        // resubmitting the same turn retries processing. The conversation stays open.
+        await this.#recordDegraded(
+          ctx,
+          session,
+          'provider_outage',
+          turn.id,
+          guestLine('saved_not_passed', language).text,
+        ).catch((e: unknown) =>
+          this.#deps.onError?.('conversation degraded handoff failed', {
+            conversationId: session.conversationId,
+            turnId: turn.id,
+            error: e instanceof Error ? e.name : 'unknown',
+          }),
+        );
       }
+      // A case now exists: settle a pending-report handoff recorded earlier (failure or clarify).
+      if (outcome.caseIds.length > 0 && isDegraded(session))
+        await this.#settleDegradedHandoff(ctx, session);
     }
     const acknowledgement = outcome.question
       ? { text: outcome.question, language: lineLanguage(language) }
@@ -866,7 +893,29 @@ export class ConversationService {
       });
       return { ...NOTHING, question: question.text };
     }
-    const outcomes = await intake.intake(worker, snapshot, interpretation);
+    // A verified guest always has a unit via the reservation: fill a missing location from the
+    // stay before correlation decides it must clarify.
+    const unitId = snapshot.stay?.unitId ?? scope.unitId ?? null;
+    const buildingId = snapshot.stay?.buildingId ?? null;
+    const located: TurnInterpretation = {
+      ...interpretation,
+      problems: interpretation.problems.map((p) => {
+        const loc = p.fingerprint.location;
+        if (loc.unitId || loc.buildingId || (!unitId && !buildingId)) return p;
+        return {
+          ...p,
+          fingerprint: {
+            ...p.fingerprint,
+            location: {
+              ...loc,
+              unitId: unitId as typeof loc.unitId,
+              buildingId: buildingId as typeof loc.buildingId,
+            },
+          },
+        };
+      }),
+    };
+    const outcomes = await intake.intake(worker, snapshot, located);
     const linked = new Map<string, string | null>();
     let clarify: string | null = null;
     for (const o of outcomes) {
@@ -885,6 +934,8 @@ export class ConversationService {
         options: [...(CONFIRM_OPTIONS[question.language] ?? CONFIRM_OPTIONS.en ?? [])],
         caseId: about ? (about as CaseId) : null,
       });
+      // Nothing was written: record the pending report on the conversation so staff can see it.
+      await this.#recordDegraded(ctx, session, 'low_confidence', turn.id, question.text);
       return { ...NOTHING, question: question.text };
     }
     return this.#linkAndPlan(ctx, session, source, interpretation, linked);
@@ -1213,7 +1264,8 @@ export class ConversationService {
     body: RequestHandoffRequest,
   ): Promise<Handoff> {
     const session = await this.#session(ctx, conversationId);
-    if (session.handoff && session.handoff.state === 'requested') return session.handoff;
+    // A degraded (pending-report) handoff is not a real one: upgrade it, never return it as such.
+    if (session.handoff?.state === 'requested' && !isDegraded(session)) return session.handoff;
     return this.#handoff(ctx, session, body, session.conversation.caseIds[0] ?? null);
   }
 
@@ -1223,6 +1275,7 @@ export class ConversationService {
     body: Pick<RequestHandoffRequest, 'reason'>,
     caseId: string | null,
     sourceTurnId?: ConversationTurn['id'],
+    opts: { keepActive?: boolean; message?: string } = {},
   ): Promise<Handoff> {
     const at = this.#deps.now();
     const handoff: Handoff = {
@@ -1236,21 +1289,55 @@ export class ConversationService {
     };
     await this.#deps.db
       .update(conversationSessions)
-      .set({
-        status: 'handed_off',
-        handoff,
-        conversation: { ...session.conversation, status: 'handed_off' },
-        updatedAt: at,
-      })
+      .set(
+        opts.keepActive
+          ? { handoff, updatedAt: at }
+          : {
+              status: 'handed_off',
+              handoff,
+              conversation: { ...session.conversation, status: 'handed_off' },
+              updatedAt: at,
+            },
+      )
       .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
     if (caseId) await this.#escalate(ctx, caseId, body.reason, at);
     const language = session.conversation.language ?? 'en';
     await this.#emit(ctx.tenantId, session.conversationId, 'handoff.required', {
       ...(sourceTurnId ? { sourceTurnId } : {}),
       handoff,
-      guestMessage: guestLine('handoff_requested', language).text,
+      guestMessage: opts.message ?? guestLine('handoff_requested', language).text,
     });
     return handoff;
+  }
+
+  async #settleDegradedHandoff(ctx: RequestContext, session: SessionRow): Promise<void> {
+    const [row] = await this.#deps.db
+      .select({ handoff: conversationSessions.handoff })
+      .from(conversationSessions)
+      .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
+    const h = row?.handoff;
+    // Only the degraded handoff recorded by #recordDegraded (matched by id): a real one is kept.
+    if (!h || h.id !== session.handoff?.id || !isDegraded({ ...session, ...row })) return;
+    await this.#deps.db
+      .update(conversationSessions)
+      .set({ handoff: { ...h, state: 'cancelled' } })
+      .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
+  }
+
+  /** Pending-report marker; never replaces a handoff that is already requested (real or not). */
+  async #recordDegraded(
+    ctx: RequestContext,
+    session: SessionRow,
+    reason: 'provider_outage' | 'low_confidence',
+    turnId: ConversationTurn['id'],
+    message: string,
+  ): Promise<void> {
+    const [row] = await this.#deps.db
+      .select({ handoff: conversationSessions.handoff })
+      .from(conversationSessions)
+      .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
+    if (row?.handoff?.state === 'requested') return;
+    await this.#handoff(ctx, session, { reason }, null, turnId, { keepActive: true, message });
   }
 
   /** The case goes to a human (escalation with the handoff reason), if its state allows it. */
