@@ -1,7 +1,7 @@
 import { type ArbioDataSource, loadArbioDataSource, SimulatedClock } from '@arbio-station/tickets';
-import { Hono } from 'hono';
+import express from 'express';
 import { SignJWT } from 'jose';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   checkOutLookupFrom,
   createGuestTokens,
@@ -12,10 +12,11 @@ import {
   ownReservationParam,
   requireGuest,
 } from '../src/auth/guest-token.js';
-import { type AppEnv, guestActorOf } from '../src/context.js';
+import { guestActorOf } from '../src/context.js';
 import { createErrorHandler } from '../src/errors.js';
 import { silentLogger } from '../src/logging/logger.js';
 import { DEFAULT_DATA_DIR } from '../src/paths.js';
+import { type RequestFn, type Served, serve } from './helpers/http.js';
 
 const SECRET = 'guest-token-test-secret-0123456789abcdef';
 
@@ -35,19 +36,28 @@ const stays = (data: ArbioDataSource): Stay[] => {
   return out;
 };
 
-const appWith = (tokens: GuestTokens) => {
-  const app = new Hono<AppEnv>();
-  app.onError(createErrorHandler(silentLogger));
-  app.use('/guest/*', requireGuest(tokens));
-  app.get('/guest/me', (c) => c.json(guestActorOf(c)));
-  app.get('/guest/reservations/:reservationId', ownReservationParam(), (c) => c.json({ ok: true }));
-  return app;
+const servers: Served[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((s) => s.close()));
+});
+
+const appWith = async (tokens: GuestTokens): Promise<RequestFn> => {
+  const app = express();
+  app.use('/guest', requireGuest(tokens));
+  app.get('/guest/me', (_req, res) => {
+    res.json(guestActorOf(res));
+  });
+  app.get('/guest/reservations/:reservationId', ownReservationParam(), (_req, res) => {
+    res.json({ ok: true });
+  });
+  app.use(createErrorHandler(silentLogger));
+  const served = await serve(app);
+  servers.push(served);
+  return served.request;
 };
 
-const get = (app: Hono<AppEnv>, path: string, token?: string) =>
-  Promise.resolve(
-    app.request(path, { headers: token ? { authorization: `Bearer ${token}` } : {} }),
-  );
+const get = (app: RequestFn, path: string, token?: string) =>
+  app(path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
 
 const codeOf = async (res: Response) =>
   ((await res.json()) as { error: { code: string } }).error.code;
@@ -82,7 +92,7 @@ describe('guest tokens (jose HS256, one reservation, until check-out + 24 h)', (
       jti: issued.jti,
     });
 
-    const res = await get(appWith(tokens), '/guest/me', issued.token);
+    const res = await get(await appWith(tokens), '/guest/me', issued.token);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       source: 'guest',
@@ -96,7 +106,7 @@ describe('guest tokens (jose HS256, one reservation, until check-out + 24 h)', (
     const tokens = tokensAt(clock);
     const issued = await tokens.issue(stay.reservationId);
     clock.set(new Date(issued.expiresAt.getTime() + 1000));
-    const res = await get(appWith(tokens), '/guest/me', issued.token);
+    const res = await get(await appWith(tokens), '/guest/me', issued.token);
     expect(res.status).toBe(401);
     expect(await codeOf(res)).toBe('GUEST_TOKEN_EXPIRED');
   });
@@ -109,7 +119,7 @@ describe('guest tokens (jose HS256, one reservation, until check-out + 24 h)', (
     const forged = Buffer.from(JSON.stringify({ ...claims, sub: other.reservationId })).toString(
       'base64url',
     );
-    const res = await get(appWith(tokens), '/guest/me', `${header}.${forged}.${signature}`);
+    const res = await get(await appWith(tokens), '/guest/me', `${header}.${forged}.${signature}`);
     expect(res.status).toBe(401);
     expect(await codeOf(res)).toBe('GUEST_TOKEN_INVALID');
   });
@@ -143,7 +153,7 @@ describe('guest tokens (jose HS256, one reservation, until check-out + 24 h)', (
   it('rejects any request for another reservation (403)', async () => {
     const tokens = tokensAt(new SimulatedClock(data.snapshotAt));
     const issued = await tokens.issue(stay.reservationId);
-    const app = appWith(tokens);
+    const app = await appWith(tokens);
     expect((await get(app, `/guest/reservations/${stay.reservationId}`, issued.token)).status).toBe(
       200,
     );
@@ -161,7 +171,7 @@ describe('guest tokens (jose HS256, one reservation, until check-out + 24 h)', (
       checkOutOf: checkOutLookupFrom(data),
       isRevoked: (jti) => revoked.has(jti),
     });
-    const app = appWith(tokens);
+    const app = await appWith(tokens);
     const missing = await get(app, '/guest/me');
     expect(missing.status).toBe(401);
     expect(await codeOf(missing)).toBe('GUEST_TOKEN_INVALID');

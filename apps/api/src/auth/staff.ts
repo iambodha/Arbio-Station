@@ -1,7 +1,8 @@
 import { type StaffActor, type StaffRole, TeamIdSchema } from '@arbio-station/tickets';
-import type { MiddlewareHandler } from 'hono';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request, RequestHandler, Response } from 'express';
 import { z } from 'zod';
-import type { AppContext, AppEnv, StaffIdentity } from '../context.js';
+import type { StaffIdentity } from '../context.js';
 import { ApiError } from '../errors.js';
 import type { Auth } from './better-auth.js';
 
@@ -72,15 +73,20 @@ export const resolveStaffIdentity = async (
 };
 
 /** Resolves the staff identity once per request (identify middleware or the first guard). */
-export const staffIdentityOf = async (c: AppContext, auth: Auth): Promise<StaffIdentity> => {
-  const known: StaffIdentity | undefined = c.get('staff');
+export const staffIdentityOf = async (
+  req: Request,
+  res: Response,
+  auth: Auth,
+): Promise<StaffIdentity> => {
+  const known = res.locals.staff;
   if (known) return known;
-  const identity = await resolveStaffIdentity(auth, c.req.raw.headers);
-  c.set('staff', identity);
+  const identity = await resolveStaffIdentity(auth, fromNodeHeaders(req.headers));
+  res.locals.staff = identity;
   return identity;
 };
 
-const denial = (identity: StaffIdentity): ApiError | null => {
+/** Why a staff identity is refused for a 2FA-verified staff route (null when it is fine). */
+export const staffDenial = (identity: StaffIdentity): ApiError | null => {
   switch (identity.status) {
     case 'none':
       return new ApiError(401, 'UNAUTHENTICATED', 'Staff sign-in required');
@@ -103,30 +109,40 @@ const denial = (identity: StaffIdentity): ApiError | null => {
   }
 };
 
+/** The 2FA-verified staff actor of the request (sets res.locals.staffActor), or throws. */
+export const authenticateStaff = async (
+  req: Request,
+  res: Response,
+  auth: Auth,
+): Promise<StaffActor> => {
+  const identity = await staffIdentityOf(req, res, auth);
+  const denied = staffDenial(identity);
+  if (denied || identity.status !== 'ok') {
+    throw denied ?? new ApiError(401, 'UNAUTHENTICATED', 'Staff sign-in required');
+  }
+  res.locals.staffActor = identity.actor;
+  return identity.actor;
+};
+
 /**
  * Guard for every staff route: a 2FA-verified Better Auth session of a provisioned staff
- * account. Sets c.var.staffActor = { source: 'staff', staffId, team, roles, sessionId,
+ * account. Sets res.locals.staffActor = { source: 'staff', staffId, team, roles, sessionId,
  * mfaVerified: true } for the core.
  */
 export const requireStaff =
-  (auth: Auth): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
-    const identity = await staffIdentityOf(c, auth);
-    const denied = denial(identity);
-    if (denied || identity.status !== 'ok') {
-      throw denied ?? new ApiError(401, 'UNAUTHENTICATED', 'Staff sign-in required');
-    }
-    c.set('staffActor', identity.actor);
-    await next();
+  (auth: Auth): RequestHandler =>
+  async (req, res, next) => {
+    await authenticateStaff(req, res, auth);
+    next();
   };
 
 /** Additional guard after requireStaff: the actor must hold one of the roles. */
 export const requireStaffRole =
-  (...roles: readonly StaffRole[]): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
-    const actor = c.get('staffActor');
+  (...roles: readonly StaffRole[]): RequestHandler =>
+  (_req, res, next) => {
+    const actor = res.locals.staffActor;
     if (!actor?.roles.some((r) => roles.includes(r))) {
       throw new ApiError(403, 'FORBIDDEN', `Requires role: ${roles.join(' or ')}`);
     }
-    await next();
+    next();
   };

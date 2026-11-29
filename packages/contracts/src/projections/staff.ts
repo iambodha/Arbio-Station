@@ -249,13 +249,15 @@ export const ApprovalCardSchema = component(
       confidence: z.number().min(0).max(1).nullable(),
       runId: RunIdSchema.nullable(),
     }),
-    impact: z.object({
-      summary: z.string().max(1000),
-      guestFacing: z.boolean(),
-      reversible: z.boolean(),
-      affectedReservations: z.number().int().min(0),
-      risk: z.enum(['low', 'medium', 'high']),
-    }),
+    impact: z
+      .object({
+        summary: z.string().max(1000),
+        guestFacing: z.boolean(),
+        reversible: z.boolean(),
+        affectedReservations: z.number().int().min(0),
+        risk: z.enum(['low', 'medium', 'high']),
+      })
+      .nullable(),
     cost: MoneySchema.nullable(),
     policy: PolicyDecisionSchema,
     evidence: z.array(EvidenceItemSchema).max(10),

@@ -41,7 +41,7 @@ describe('audit endpoints (staff only)', () => {
   afterAll(() => t.close());
 
   it('requires a 2FA-verified staff session', async () => {
-    expect((await t.app.request('/audit/chain')).status).toBe(401);
+    expect((await t.request('/audit/chain')).status).toBe(401);
   });
 
   it('verifies the hash chain, optionally against an anchor', async () => {

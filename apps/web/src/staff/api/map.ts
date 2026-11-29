@@ -56,7 +56,7 @@ export function mapTimelineItem(t: C.TimelineItem, ws: C.CaseWorkspace): U.Timel
 export function mapApprovalCard(a: C.ApprovalCard, ws: C.CaseWorkspace, mode: U.RuntimeMode): U.ApprovalCard {
   const action = ws.actions.find(v => v.action.id === a.action.actionId)?.action;
   return { canTakeOver: a.canTakeOver ?? false, id: a.approvalId, caseId: a.caseId, title: a.action.label, actionId: a.action.actionId, actionInput: a.action.input,
-    preview: a.action.preview, requiredApprover: a.requiredApprover.kind === 'staff' ? a.requiredApprover.staffId : a.requiredApprover.kind === 'role' ? a.requiredApprover.role : 'team' in a.requiredApprover ? `${a.requiredApprover.kind.replaceAll('_', ' ')}: ${a.requiredApprover.team}` : 'Finance and senior staff', policyReason: a.policy.reason, impact: a.impact.summary,
+    preview: a.action.preview, requiredApprover: a.requiredApprover.kind === 'staff' ? a.requiredApprover.staffId : a.requiredApprover.kind === 'role' ? a.requiredApprover.role : 'team' in a.requiredApprover ? `${a.requiredApprover.kind.replaceAll('_', ' ')}: ${a.requiredApprover.team}` : 'Finance and senior staff', policyReason: a.policy.reason, impact: a.impact?.summary ?? 'Impact not assessed',
     cost: a.cost ? new Intl.NumberFormat('en-GB', { style: 'currency', currency: a.cost.currency }).format(a.cost.amountMinor / 100) : null,
     eta: null, riskIfSkipped: a.consequenceIfIgnored ?? 'Not specified', evidenceIds: a.evidence.map(e => e.evidenceId),
     rationale: a.recommendation.text, alternatives: a.alternatives.map(v => `${v.label}: ${v.preview}`), expiresAt: a.expiresAt,

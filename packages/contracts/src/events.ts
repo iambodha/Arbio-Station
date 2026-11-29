@@ -563,6 +563,18 @@ export const ApprovalDecidedEventSchema = domainEvent(
   'An approver decided. Audited with the approver identity.',
 );
 
+export const ApprovalVoteRecordedEventSchema = domainEvent(
+  'approval.vote_recorded',
+  {
+    approvalId: ApprovalIdSchema,
+    actionId: ActionIdSchema,
+    caseId: CaseIdSchema,
+    staffId: StaffIdSchema,
+    coverage: z.enum(['finops', 'senior']),
+  },
+  'One four-eyes vote was recorded; approval remains pending.',
+);
+
 export const ApprovalExpiredEventSchema = domainEvent(
   'approval.expired',
   { approvalId: ApprovalIdSchema, actionId: ActionIdSchema, caseId: CaseIdSchema },
@@ -664,6 +676,7 @@ export const DOMAIN_EVENTS = [
   ActionCancelledEventSchema,
   ApprovalRequiredEventSchema,
   ApprovalDecidedEventSchema,
+  ApprovalVoteRecordedEventSchema,
   ApprovalExpiredEventSchema,
   HandoffRequiredEventSchema,
   VerificationCompletedEventSchema,

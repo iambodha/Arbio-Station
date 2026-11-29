@@ -179,6 +179,124 @@ Unattended "skip all permissions" flags are blocked by the manager's safety poli
   merge-tree vs rebuild AND rb/w0b-contracts: **no conflicts**. Dropped: Buildings views (design non-goal). Kept: login/TOTP,
   guest-link tool (More tools menu). Nits: overlapping command/decision disabling, etc. Full client→operationId wiring map +
   one-agent implementation plan for `createApiClient()` (needs small additive contract fields + some UI changes).
+- ✅ **W-express done (Devin Opus)** → `reports/W-express.md`. Committed itself through the hook: `2805fc3` (Express 5 shell,
+  62 files) + `e39c3c3` (README). API tests 158 → **167**, all assertions kept; 13-request Hono-vs-Express diff identical
+  except intended 501→401 for unauthenticated staff op; `/v1/auth/*` = Better Auth; authorize(op) default-deny per audience +
+  Idempotency-Key enforcement; Zen `express@5.3.0 is supported`. Demo-path describe given 120 s timeout (baseline Hono fails
+  it too). ▶ R-W-express (Codex review) + Q-W-express (Aikido) launched.
+  ❌ Q-W-express GATE FAIL: NEW score-85 `AIK_express-without-helmet` app.ts:188 (custom securityHeaders already set CSP/HSTS
+  etc. — heuristic) → fix: use `helmet` configured to the same header values + disable x-powered-by. Bundled with review.
+  ❌ R-W-express CHANGES REQUIRED (Codex): MAJOR SSE writer ignores `res.write()` backpressure → unbounded memory on slow
+  readers; minor dedupe Set grows forever. Middleware order, HMAC raw body, auth, Zen all confirmed preserved.
+  ▶ **W-express-fix1** (Devin opus-high): backpressure cap, bounded dedupe, helmet, page envelope via contracts `pageOf()`.
+  ✅ W-express-fix1 done: `4fb5aba` helmet, `2c0cbcb` SSE queue cap (1 MiB / 1,000 frames → destroy, client resumes via
+  Last-Event-ID) + bounded dedupe + page via contracts. verify green. ▶ Q-W-express-2 re-gate.
+  ✅ Q-W-express-2 GATE PASS; merge-tree vs main clean → merging into main with full verify on the merged tree
+  (`scripts/merge-verify-push.ps1`: pushes only if green, otherwise resets main).
+  ❌ Merged-tree verify FAILED (main auto-reset to 68cf509): `apps/api/src/http/idempotency.ts:11` reads
+  `OperationDef.idempotency`, removed by W0-fix1's allow-list → cross-branch seam. ▶ **W-integrate-express** (Devin) on
+  `rb/integrate1` = main + rb/w-express, adapt to final contracts, verify green.
+  ✅ **MERGED to main `43e012a`: Express 5 API shell** (W-integrate-express: idempotency via contract `idempotencyOf()`
+  allow-list, `{data,meta}` page tests, stream frames carry eventId/resource/action, + web Timeline test made hour-independent
+  `2183586`). Hook full suite green. Pushed (fast-forward).
+- ✅ **W2-intelligence done (Devin Opus)** → `reports/W2-intelligence.md`: `apps/api/src/llm/` gateway (Gemini
+  `@google/genai@3.6.1` + OpenAI `openai@7.61.0`, per-task policy, retries, cost accounting, FakeProvider), `apps/api/src/agent/`
+  ports (CaseRead/Context/History/ActionProposal), assembler, interpretTurn, plan() LLM + guardPlan + `rules@1` degraded
+  fallback, budgets, citations, contradictions, injection posture, runs/trace/stream, copilot. 66 new tests. No contract or
+  tickets changes. 1 commit (f8546be) + 29 files blocked by the load-flaky hook → manager committing.
+  Committed `44210e8`. ▶ R-W2-intelligence (Codex) + Q-W2-intelligence (Aikido) launched.
+  ✅ Q-W2-intelligence **GATE PASS** (no new findings).
+- ✅ Q-W0-chain **GATE PASS** → ✅ **MERGED to main `68cf509`: API contract v1 (W0 + W0b + 6 fixes)**; full-repo typecheck
+  green after merge; pushed.
+- ✅ **W5-wire done (Codex)** → `reports/W5-wire.md`: `apps/web/src/staff/api/{http,query,map,sse,client}.ts` real client
+  for every StaffWorkspaceClient method; additive contract fields (S7 class b); minimal UI adjustments (class c) to the
+  human's components; mock mode unchanged. Web typecheck/209 tests/build + contracts check green. Manager committing;
+  then R-W5-wire (Devin) + Aikido. 1st commit attempt blocked by load-flaky voice WebSocket byte-budget test
+  (`app.test.ts`, untouched by W5) → retrying. Flaky tests list for a stabilisation agent: api `review-fixes` demo path,
+  voice `app.test.ts` reconnect byte budget.
+  2nd attempt blocked by the api demo-path timeout. ▶ **W-stabilize** (Devin) on `rb/stabilize` from main: make both tests
+  deterministic (no timeout raises/skips/weakened asserts; 10× under load). W5-wire commit waits for it.
+  ✅ Q-W5-wire GATE PASS (0 findings in 35 changed files). R-W5-wire (Devin SWE) running.
+  ❌ R-W5-wire CHANGES REQUIRED: major — CorrectStation always records feedback as about the brief; SSE retries forever on
+  404/422; minors — no useWorkspace race tests, take-over inferred from reject, abort misreported, 2xx status unchecked.
+  ▶ **W5-fix1** (Codex).
+  ✅ W5-fix1 done → `reports/W5-fix1.md`: explicit correction targets (6 request-shape tests), SSE error classes (terminal
+  4xx, capped backoff for network/408/429/5xx, cursor_invalid recovery), mounted useWorkspace race tests (found + fixed a
+  stale A-callback bug), contract `ApprovalCard.canTakeOver` + `CaseWorkspace.planRunId` (additive), abort handling,
+  documented success-status check. Adds web devDeps @testing-library/react + jsdom. Commit waits for W-stabilize.
+- ✅ **W-stabilize (Devin)** root-caused both flakes (stopped before its 10× load loop to ask permission; no report file —
+  findings in `logs/W-stabilize.log`): (1) api demo path — `formatToParts` hot loop (⅓ CPU) → memo; station loaded 17 streams
+  one-by-one ~50×/tick (7,216/9,000 queries) → `EventStore.loadAll()` batch + equivalence test. Demo advance 32 s → 7.8 s,
+  tests 11 s → 2.8 s, assertions unchanged. (2) voice byte-budget test — wall-clock refill race → injectable pacing clock +
+  explicit `already_authenticated` barrier; mutation-checked. Its commit was blocked by the midnight web Timeline flake
+  (already fixed on main 2183586) → manager fast-forwarded rb/stabilize to main and is committing the 3 groups.
+  Committed `b917382` (memo) + `4430c6c` (loadAll) — hook green (api 186/186, voice 453/453). 3rd (voice clock) blocked by a
+  3rd intermittent test: voice `v2t-tickets/tickets.test.ts` "forceUnblock … store bounds" (legacy local ticket store that W4
+  removes) → retrying.
+- 23:56 ▶ **W5-wire** (Codex) — `.wt/w5-wire` (`rb/w5-wire` = main + contracts chain, merge a53ee0b): real
+  `createApiClient()` for the staff workspace per S7 wiring map; 501 → "not implemented yet" state until routes land.
+- ✅ **W0-fix1 done (Devin)** → `reports/W0-fix1.md`: 6 commits on rb/w0b-contracts (18333ca literal stream types,
+  4db6aa3 successful-receipt proof only, b44d5b2 TOTP challenge-cookie bootstrap, 3b00779 explicit idempotency allow-list,
+  53d258a Aikido prototype-pollution fix, a149e49 UTC Z pattern + parity tests); each with a test; verify green.
+  ▶ Q-W0-chain Aikido gate on the whole W0+W0b+fix chain vs main.
+- ❌ **R-W3a-cases: CHANGES REQUIRED (Devin)**: B-1 lockfile missing `contracts-core` alias + workspace cycle; B-2 redaction
+  turns numeric providerRef/tool input into `[code]` in immutable history; M-1 approvals strand after hard-coded 1 h expiry;
+  M-2 legacy voice path now duplicates cases per re-extraction; M-3 voice fixed/still-broken intents rejected (no ticketId);
+  + 9 minors. CAS, guest projection, S1 regressions confirmed correct. ▶ **W3a-fix1** (Codex).
+  ✅ W3a-fix1 done → `reports/W3a-fix1.md`: every row fixed with tests (B-1, B-2, M-1, M-2, m-1…m-9, n-2, n-3); M-3 left
+  as explicit W4 voice dependency (voice must send case/problem ids). Open follow-ups m-10, m-11, n-1. Migration
+  number/registration left to integration. Manager committing. → `8298ae2` (hook verify green). ▶ Q-W3a-cases-2 re-gate.
+  ✅ Q-W3a-cases-2 GATE PASS. ▶ **W-integrate-w3a** (Devin) on `rb/integrate-w3a` = main + rb/w3a-cases: adapt to final
+  contracts, fold migration 0031 → `0004_cases.sql` in the Drizzle chain (W1 renumbers after), verify green. Parallel to
+  W-integrate-express (disjoint files).
+- ❌ **R-W2-intelligence: CHANGES REQUIRED (Codex)**: 6 major — unsanitized labels reach prompts; API keys not masked in
+  sanitize/run errors; quarantined titles keep injected instructions; copilot bypasses ToolInputValidator; budgets not checked
+  after attempts; cancellation doesn't stop runs. + stream resume hang. ▶ **W2-fix1** (Devin).
+  ✅ W2-fix1 done: 4 commits (c519585 shared key redactor, 68141aa sanitize all model-bound fields + withhold quarantined
+  records, f99004e single guarded proposal path + post-call budgets + real cancellation, 903c57f finished-stream resume);
+  23 regression tests, each proven failing before the fix. ▶ Q-W2-intelligence-2 re-gate.
+  ✅ Q-W2-intelligence-2 GATE PASS (only a score-13 fake key in a test fixture). ▶ **W-integrate-w2** (Devin) on
+  `rb/integrate-w2` = main + W2, in parallel with W-integrate-w3a (disjoint folders).
+  ✅ **MERGED to main `64257ac`: intelligence layer** (merge 1f3f251 + envelope fix 64257ac; conflicts only package.json/lockfile;
+  hook green). Pushed (fast-forward). Note: 1f3f251 alone doesn't typecheck — take the tip.
+- ✅ **W-integrate-w3a done (Devin)**: `1673649` merge (event envelope via eventEnvelope() in decideCase — a runtime-only
+  break; page envelope; …) + `54fac1f` cases migration registered as **0004** in the Drizzle chain. Based on 68cf509 →
+  queued for merge-verify-push onto main after the stabilize merge (W1 must renumber its 0004/0005 → 0005/0006).
+- ✅ Q-stabilize GATE PASS → ✅ **MERGED to main `518337a`: deterministic tests (W-stabilize)**, full verify on merged tree, pushed.
+- ▶ merge-verify-push rb/integrate-w3a → main. ❌ CONFLICT `apps/api/src/station/station.ts` (stabilize's batched `#list()`
+  vs W3a's removed joins/auto-execute) — merge aborted, main untouched. ▶ **W-integrate-w3a-2** (Devin): merge main into
+  rb/integrate-w3a keeping both.
+- ✅ **W1-fix1 done (Devin)** → `reports/W1-fix1.md`: 8 commits (e7b7da8 no string-built SQL + path containment, 771d20a
+  composite tenant FKs, 7f7b249 history writes scrub+vault secrets via write-only SECURITY DEFINER fn, 85b41f3 one source
+  predicate for retrieval+history, 76d3851 guest getSource no unrelated case ids, 8e04e06 tenant-scoped case resolution fail
+  closed, f5a3a09 per-source cap window, 60e7b75 faster tests). New migrations 0006–0008 (renumber after W3a's 0004 at
+  integration). ▶ Q-W1-evidence-2 re-gate.
+
+## STATUS AT 01:20 (user's 2-hour mark)
+- On `main` (pushed): contracts v1 · staff UI · orchestration docs · Express 5 shell · intelligence layer · deterministic tests.
+- Ready, integrating: operations core W3a (conflict resolution running); evidence W1 (re-gate running, then integrate);
+  staff API client W5-wire (fixed, needs commit + merge).
+- Not started yet: wave 2 (route wiring, W3b execution/jobs/adapters, W4 voice, W6 guest), E2E persona testing, full Aikido.
+- ✅ **W1-evidence done (Devin Opus)** → `reports/W1-evidence.md`. Self-committed `50b4f65` (schema, vault, importer) +
+  `33b1755` (context/history, SQL ArbioDataSource); hook green, api 208/208. Tenant `ten_7f3c2a10…` from organisationId;
+  composite tenant keys; weighted FTS + GIN; vault (no password columns); importer idempotent; all-columns raw-secret scan
+  test; golden retrieval S01/S02/S04/S09 + guest-leak tests. Migrations `0004_evidence_layer`, `0005_grants_and_vault`.
+  ⚠️ Integration risk: W3a's `0031_cases.sql` lives in `apps/api/src/cases/migrations/` — check it is applied by the migrator.
+  ▶ R-W1-evidence (Codex) + Q-W1-evidence (Aikido) launched.
+  ❌ Q-W1-evidence GATE FAIL: 3× NEW score-85 SQL template-literal (context/service.ts:362, evidence-schema.ts:51-58, :105 —
+  fixed constants, likely FP) + 1× score-70 path traversal importer.ts:86 → fix with parameterized `sql`/identifier allow-lists
+  and path containment; bundled with R-W1 review findings.
+  ❌ R-W1-evidence CHANGES REQUIRED (Codex): 5 major — history record paths skip secret scrubbing; history search skips
+  visibility/ai_eligible; guest getSource leaks unrelated case ids; legacy case resolver not tenant-scoped; vault scope columns
+  lack composite tenant FKs. + minors. ▶ **W1-fix1** (Devin) incl. Aikido SQL/path hardening.
+- ✅ Docs sync succeeded on retry → **main `1af3dfa`** (docs/orchestration/ with log, plan, briefs, reports). Pushed.
+- ✅ **W3a-cases done (Codex)** → `reports/W3a-cases.md`: operations aggregate (problems within cases, contract state
+  machines, receipt-only confirmation, bot can only FixReported), CaseService (CAS, SQL ops rows/workspace/timeline,
+  guestCaseOf, per-case hash chain, outbox; **migration 0031**), CorrelationService (fingerprints, clarification),
+  VerificationService (REPAIR_VERIFIERS), policy authorize/scopesFor (52 scopes)/approval cards; legacy station hardened.
+  `pnpm verify` green in its worktree. Manager committing; then review (Devin) + Aikido gate.
+  Committed `227b604` (tickets) + `436b840` (api services). ▶ R-W3a-cases (Devin opus-high) + Q-W3a-cases (Aikido) launched.
+  ✅ Q-W3a-cases **GATE PASS** (no new findings; only the 3 pre-existing dependency advisories).
 - ✅ **MERGED to main: `c90c8ab` merge: staff operations workspace (UI_for_workers)** — pushed.
 - Docs sync to main blocked twice: (1) main worktree had no node_modules → installed; (2) hook full-test run flaked:
   2 timing-sensitive `review-fixes.test.ts` demo-path tests exceed 20 s while 7 agents load the machine. A proposal to

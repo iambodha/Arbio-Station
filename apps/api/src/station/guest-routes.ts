@@ -1,8 +1,9 @@
 import { HourMinuteSchema, IntentKindSchema, LocalDateSchema } from '@arbio-station/tickets';
-import { Hono } from 'hono';
+import { Router } from 'express';
 import { z } from 'zod';
-import { type AppEnv, guestActorOf } from '../context.js';
+import { guestActorOf } from '../context.js';
 import { ApiError } from '../errors.js';
+import { rawBodyOf } from '../http/body.js';
 import type { StationHolder } from './holder.js';
 import { unwrap } from './routes.js';
 
@@ -30,19 +31,19 @@ const GuestIntentBodySchema = z.strictObject({
  * - POST /guest/intents
  * - POST /guest/backup-code   (Phase 4: only after a person approved it, booking window only)
  */
-export const guestRoutes = (holder: StationHolder): Hono<AppEnv> => {
-  const routes = new Hono<AppEnv>();
+export const guestRoutes = (holder: StationHolder): Router => {
+  const routes = Router({ caseSensitive: true, strict: true });
 
-  routes.get('/status', async (c) => {
-    const guest = guestActorOf(c);
-    return c.json(await holder.current().guestStatus(guest.reservationId));
+  routes.get('/status', async (_req, res) => {
+    const guest = guestActorOf(res);
+    res.json(await holder.current().guestStatus(guest.reservationId));
   });
 
-  routes.post('/intents', async (c) => {
-    const guest = guestActorOf(c);
+  routes.post('/intents', async (req, res) => {
+    const guest = guestActorOf(res);
     let raw: unknown;
     try {
-      raw = await c.req.json();
+      raw = JSON.parse(rawBodyOf(req)) as unknown;
     } catch {
       throw new ApiError(400, 'BAD_REQUEST', 'Body is not valid JSON');
     }
@@ -62,20 +63,19 @@ export const guestRoutes = (holder: StationHolder): Hono<AppEnv> => {
         confidence: 1,
       }),
     );
-    return c.json(
-      { accepted: true, duplicate: result.duplicate, ticketId: result.ticketId },
-      result.duplicate ? 200 : 202,
-    );
+    res
+      .status(result.duplicate ? 200 : 202)
+      .json({ accepted: true, duplicate: result.duplicate, ticketId: result.ticketId });
   });
 
   // Phase 4: the backup code a person approved, for the verified guest of this reservation.
-  routes.post('/backup-code', async (c) => {
-    const guest = guestActorOf(c);
+  routes.post('/backup-code', async (_req, res) => {
+    const guest = guestActorOf(res);
     const result = unwrap(await holder.current().releaseBackupCode(guest));
     if (!result.released) {
       throw new ApiError(403, 'POLICY_DENIED', `${result.denied.rule}: ${result.denied.reason}`);
     }
-    return c.json({ codes: result.codes });
+    res.json({ codes: result.codes });
   });
 
   return routes;

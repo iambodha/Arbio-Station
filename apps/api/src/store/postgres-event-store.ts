@@ -218,6 +218,27 @@ export class PostgresEventStore<E extends DomainEvent = DomainEvent> implements 
     return rows.map((r) => r.streamId).filter((id) => this.#view.owns(id));
   }
 
+  /**
+   * Every stream of this view in one query: the same streams, order and events as
+   * `streamIds()` followed by `load(id)` for each, without one round trip per stream.
+   */
+  async loadAll(): Promise<ReadonlyMap<string, readonly E[]>> {
+    const rows = await this.#db
+      .select({ position: events.position, streamId: events.streamId, payload: events.payload })
+      .from(events)
+      .orderBy(asc(events.streamId), asc(events.seq));
+    const out = new Map<string, E[]>();
+    for (const r of rows) {
+      if (!this.#view.owns(r.streamId)) continue;
+      const parsed = this.#view.parse(r.payload);
+      if (!parsed) throw new EventStoreCorruptionError(r.streamId, r.position);
+      const stream = out.get(r.streamId);
+      if (stream) stream.push(parsed);
+      else out.set(r.streamId, [parsed]);
+    }
+    return out;
+  }
+
   /** Events of this view in global order after `afterPosition` (for projectors). */
   async readAll(
     options: { readonly afterPosition?: number; readonly limit?: number } = {},

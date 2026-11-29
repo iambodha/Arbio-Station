@@ -3,6 +3,7 @@ import { decodeBlockReason, encodeBlockReason } from '../src/core/blockers.js';
 import type { Case } from '../src/domain/case.js';
 import type { CaseEvent } from '../src/domain/events.js';
 import { closeBlockers } from '../src/domain/status.js';
+import { executionProof } from './execution-proof.js';
 import {
   bot,
   lastPolicy,
@@ -13,6 +14,7 @@ import {
   pmLeadBerlin,
   run,
   sophie,
+  system,
   type TestWorld,
 } from './fixtures.js';
 
@@ -380,8 +382,9 @@ describe('unblocking when the blocker resolves', () => {
     });
     const executed = await run(world, {
       type: 'ExecuteAction',
+      proof: executionProof(system),
       caseId: c.id,
-      actor: bot,
+      actor: system,
       actionId: tipId,
     });
     expect(sub(executed.case, repairId)?.status).toBe('open');

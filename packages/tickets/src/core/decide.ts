@@ -794,6 +794,8 @@ const guestReportsFixed = (
     by: { source: 'guest', actorId: cmd.reservationId },
     text: cmd.text ?? 'Guest says it works again',
   });
+  if (cmd.actor.source === 'bot')
+    return draft.moveTo('fix_reported', 'Bot reported a fix; verification required');
   draft.emit('FixConfirmed', { by: 'guest', reservationId: cmd.reservationId });
   return draft.moveTo('resolved_pending_guest_notice', 'The guest confirmed the fix');
 };
@@ -837,7 +839,11 @@ const guestAnswers = (cmd: CommandOf<'GuestAnswers'>, draft: Draft): DomainError
     answer: cmd.answer,
     text: cmd.text ?? null,
   });
-  if (cmd.answer === 'accepts' && needsGuestConfirmation(draft.state)) {
+  if (
+    cmd.actor.source !== 'bot' &&
+    cmd.answer === 'accepts' &&
+    needsGuestConfirmation(draft.state)
+  ) {
     draft.emit('FixConfirmed', { by: 'guest', reservationId: cmd.reservationId });
     return draft.moveTo('resolved_pending_guest_notice', 'The guest confirmed the move');
   }

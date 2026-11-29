@@ -10539,30 +10539,32 @@ components:
             - confidence
             - runId
         impact:
-          type: object
-          properties:
-            summary:
-              type: string
-              maxLength: 1000
-            guestFacing:
-              type: boolean
-            reversible:
-              type: boolean
-            affectedReservations:
-              type: integer
-              minimum: 0
-            risk:
-              type: string
-              enum:
-                - low
-                - medium
-                - high
-          required:
-            - summary
-            - guestFacing
-            - reversible
-            - affectedReservations
-            - risk
+          anyOf:
+            - type: object
+              properties:
+                summary:
+                  type: string
+                  maxLength: 1000
+                guestFacing:
+                  type: boolean
+                reversible:
+                  type: boolean
+                affectedReservations:
+                  type: integer
+                  minimum: 0
+                risk:
+                  type: string
+                  enum:
+                    - low
+                    - medium
+                    - high
+              required:
+                - summary
+                - guestFacing
+                - reversible
+                - affectedReservations
+                - risk
+            - type: "null"
         cost:
           anyOf:
             - $ref: "#/components/schemas/Money"
@@ -10919,6 +10921,85 @@ components:
         - expired
         - cancelled
       description: Approval status.
+    ApprovalVoteRecordedEvent:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
+        type:
+          type: string
+          const: approval.vote_recorded
+        resource:
+          type: string
+          const: approval
+        action:
+          type: string
+          const: vote_recorded
+        schemaVersion:
+          type: number
+          const: 1
+        occurredAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+        tenantId:
+          $ref: "#/components/schemas/TenantId"
+        streamId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Aggregate stream, e.g. a case or conversation id.
+        seq:
+          type: integer
+          minimum: 1
+          description: Position within the stream.
+        actor:
+          $ref: "#/components/schemas/ActorRef"
+        correlationId:
+          $ref: "#/components/schemas/CorrelationId"
+        causationId:
+          anyOf:
+            - $ref: "#/components/schemas/EventId"
+            - type: "null"
+          description: Event that caused this one, if any.
+        data:
+          type: object
+          properties:
+            approvalId:
+              $ref: "#/components/schemas/ApprovalId"
+            actionId:
+              $ref: "#/components/schemas/ActionId"
+            caseId:
+              $ref: "#/components/schemas/CaseId"
+            staffId:
+              $ref: "#/components/schemas/StaffId"
+            coverage:
+              type: string
+              enum:
+                - finops
+                - senior
+          required:
+            - approvalId
+            - actionId
+            - caseId
+            - staffId
+            - coverage
+      required:
+        - id
+        - eventId
+        - type
+        - resource
+        - action
+        - schemaVersion
+        - occurredAt
+        - tenantId
+        - streamId
+        - seq
+        - actor
+        - correlationId
+        - causationId
+        - data
+      description: One four-eyes vote was recorded; approval remains pending.
     ApproveRequest:
       type: object
       properties:
@@ -14610,6 +14691,7 @@ components:
         - $ref: "#/components/schemas/ActionCancelledEvent"
         - $ref: "#/components/schemas/ApprovalRequiredEvent"
         - $ref: "#/components/schemas/ApprovalDecidedEvent"
+        - $ref: "#/components/schemas/ApprovalVoteRecordedEvent"
         - $ref: "#/components/schemas/ApprovalExpiredEvent"
         - $ref: "#/components/schemas/HandoffRequiredEvent"
         - $ref: "#/components/schemas/VerificationCompletedEvent"
@@ -14708,6 +14790,7 @@ components:
         - action.cancelled
         - approval.required
         - approval.decided
+        - approval.vote_recorded
         - approval.expired
         - handoff.required
         - verification.completed

@@ -104,6 +104,21 @@ export const redactCommand = (
   const opt = (text: string | undefined, extra: readonly string[] = []) =>
     text === undefined ? undefined : clean(text, extra);
   switch (command.type) {
+    case 'ExecuteAction': {
+      const proof = command.proof;
+      if (!proof) return command;
+      if (proof.kind === 'human_assertion')
+        return {
+          ...command,
+          proof: {
+            ...proof,
+            assertion: { ...proof.assertion, statement: clean(proof.assertion.statement) },
+          },
+        };
+      // Retain only evidence identifiers in legacy receipts; raw provider responses belong
+      // in the restricted evidence store, not legacy searchable ticket snapshots.
+      return { ...command, proof: { ...proof, receipt: { ...proof.receipt, result: null } } };
+    }
     case 'OpenCaseFromGuestCase':
     case 'UpdateFacts': {
       const g = command.guestCase;

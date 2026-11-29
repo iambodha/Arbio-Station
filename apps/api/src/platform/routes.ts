@@ -1,25 +1,32 @@
-import { Hono } from 'hono';
+import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
-import { notImplemented, op, type V1Env } from '../v1/kit.js';
+import { type AuthRoutePath, betterAuthHandler } from '../auth/routes.js';
+import { createClientIpResolver } from '../security/client-ip.js';
+import { notImplemented, op, v1Router } from '../v1/kit.js';
 
 /**
  * v1 routes of the `platform` module (x-module: platform in docs/api/openapi.yaml).
  * Owner: Integration/platform agent (auth changes need a security review; audit reads delegate to W1). See docs/architecture/ownership.md.
  * Paths are relative to /v1. Keep op('<operationId>') first; replace notImplemented with the
  * handler. Adding/removing a route = changing packages/contracts/src/api/operations.ts first.
+ *
+ * /v1/auth/* is Better Auth (the same six allowlisted endpoints as legacy /auth/*, the same
+ * session cookies); errors are problem+json. Every other /v1/auth path is the /v1 404.
  */
-export const platformRoutes = (_deps: AppDeps): Hono<V1Env> => {
-  const r = new Hono<V1Env>();
+export const platformRoutes = (deps: AppDeps): Router => {
+  const r = v1Router();
+  const clientIp = deps.clientIp ?? createClientIpResolver(deps.env.trustProxy);
+  const auth = (path: AuthRoutePath) => betterAuthHandler(deps.auth, clientIp, path, 'v1');
   r.get('/system/health', op('getHealth'), notImplemented);
   r.get('/system/readiness', op('getReadiness'), notImplemented);
   r.get('/system/runtime', op('getRuntime'), notImplemented);
   r.get('/system/openapi', op('getOpenApiDocument'), notImplemented);
-  r.post('/auth/sign-in/email', op('signInEmail'), notImplemented);
-  r.post('/auth/two-factor/verify-totp', op('verifyTotp'), notImplemented);
-  r.post('/auth/two-factor/enable', op('enableTwoFactor'), notImplemented);
-  r.post('/auth/two-factor/get-totp-uri', op('getTotpUri'), notImplemented);
-  r.get('/auth/get-session', op('getAuthSession'), notImplemented);
-  r.post('/auth/sign-out', op('signOut'), notImplemented);
+  r.post('/auth/sign-in/email', op('signInEmail'), auth('/sign-in/email'));
+  r.post('/auth/two-factor/verify-totp', op('verifyTotp'), auth('/two-factor/verify-totp'));
+  r.post('/auth/two-factor/enable', op('enableTwoFactor'), auth('/two-factor/enable'));
+  r.post('/auth/two-factor/get-totp-uri', op('getTotpUri'), auth('/two-factor/get-totp-uri'));
+  r.get('/auth/get-session', op('getAuthSession'), auth('/get-session'));
+  r.post('/auth/sign-out', op('signOut'), auth('/sign-out'));
   r.post('/guest-links', op('issueGuestLink'), notImplemented);
   r.get('/me', op('getMe'), notImplemented);
   r.get('/audit/chain', op('verifyAuditChain'), notImplemented);

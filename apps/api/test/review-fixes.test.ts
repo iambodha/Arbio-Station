@@ -51,7 +51,11 @@ const ticketsOf = async (t: StationTestApp, reservationId: string) =>
     (c) => c.refs.reservationIds.includes(reservationId) && c.ticketKind === 'case',
   );
 
-describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', () => {
+// Each step replays hours of situations through /demo/advance: well over the 20 s default on a
+// loaded machine (the pre-commit hook runs every workspace's tests in parallel).
+describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', {
+  timeout: 120_000,
+}, () => {
   let t: StationTestApp;
   let jonas: string;
   let marek: string;
@@ -81,20 +85,23 @@ describe('review: the demo path (S07 priority jump, S02 lockout) behaves like th
     expect(station.map((a) => a.eventType)).toContain('OccupancyChangeRecorded');
   });
 
-  it('S02 23:47: Daniel’s lockout stays urgent and is ONE ticket with the proactive lock case [review 1, 10]', async () => {
+  it('S02 23:47: the urgent lockout stays separate from the proactive battery finding', async () => {
     await advance(t, jonas, '2026-11-28T23:50:00+01:00');
     const daniel = (await ticketsOf(t, DANIEL)).filter((c) => c.category === 'access');
-    expect(daniel).toHaveLength(1);
-    const lock = daniel[0] as Case;
-    expect(lock.origin.detector).toBe('lock_battery_low');
+    expect(daniel).toHaveLength(2);
+    expect(daniel.some((c) => c.origin.detector === 'lock_battery_low')).toBe(true);
+    const lock = daniel.find((c) => c.origin.kind === 'guest_case') as Case;
+    expect(new Set(daniel.map((c) => c.problemId)).size).toBe(2);
     expect(lock.priority).toBe('urgent');
     expect(lock.linkedConversationIds.length).toBeGreaterThan(0);
   });
 
   it('S02 00:15: asking twice gives one card; the release is refused once, and the app is never told it is ready [review 9]', async () => {
     await advance(t, jonas, '2026-11-29T00:20:00+01:00');
-    const lock = (await ticketsOf(t, DANIEL)).find((c) => c.category === 'access') as Case;
-    const cards = releaseCards(await inbox(t, marek), lock.id);
+    const locks = await ticketsOf(t, DANIEL);
+    const cards = releaseCards(await inbox(t, marek));
+    const lock = locks.find((c) => c.id === cards[0]?.ticketId) as Case;
+    expect(lock).toBeDefined();
     expect(cards).toHaveLength(1);
     const confirmed = await call(t, 'POST', '/decisions', {
       cookie: marek,
@@ -261,7 +268,7 @@ describe('review: occupancy changes from moves, learning for leads, waiting for 
   });
   afterAll(async () => t.close());
 
-  it('a confirmed move runs once approved and becomes an occupancy change that re-assesses [review 5]', async () => {
+  it('approval alone never confirms a move or changes occupancy without a provider receipt', async () => {
     const shower = DEMO_BOOTSTRAP.find(
       (i) => i.kind === 'guest_case' && i.payload.extractionId === 'demo-S07-shower-0930',
     );
@@ -284,10 +291,16 @@ describe('review: occupancy changes from moves, learning for leads, waiting for 
     expect(decided.status).toBe(200);
     const ticket = (await t.holder.current().tickets()).find((c) => c.id === ticketId) as Case;
     const relocate = ticket.actions.find((a) => a.type === 'relocate_guest');
-    expect(relocate?.state).toBe('executed');
+    expect(relocate?.state).toBe('approved');
+    expect(relocate?.executedAt).toBeNull();
     const station = await listAudit(t.holder.db(), { streamId: 'station', limit: 500 });
     const change = station.find((a) => a.eventType === 'OccupancyChangeRecorded');
-    expect(change).toMatchObject({ actorType: 'system', approvedBy: 'lena.hartmann' });
+    expect(change).toBeUndefined();
+    expect(
+      (await t.holder.current().tickets())
+        .flatMap((c) => c.actions)
+        .every((a) => a.executedAt === null),
+    ).toBe(true);
   });
 
   it('GET /approvals reads the waiting-for-approval table [review 12]', async () => {

@@ -1,3 +1,4 @@
+import { ExecutionProofSchema } from '@arbio-station/contracts-core';
 import { z } from 'zod';
 import { DecisionSchema, ProposalSchema } from './agent.js';
 import {
@@ -138,6 +139,7 @@ export const ActionSchema = z.object({
   rejectedReason: z.string().nullable(),
   executedAt: IsoSchema.nullable(),
   executedBy: ActorRefSchema.nullable(),
+  executionProof: ExecutionProofSchema.optional(),
 });
 export type Action = z.infer<typeof ActionSchema>;
 
@@ -283,6 +285,7 @@ export const CaseOriginSchema = z.object({
 /** Root ticket (incident or case). One event stream per root ticket. */
 export const CaseSchema = z.object({
   id: z.string(),
+  problemId: z.string(),
   /** incident = building/property scope; case = one guest problem (or one internal problem). */
   ticketKind: RootTicketKindSchema,
   title: z.string(),

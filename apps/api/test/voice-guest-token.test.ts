@@ -58,7 +58,7 @@ describe('POST /intake/guest-token (voice server, signed)', () => {
   });
 
   it('needs a valid signature', async () => {
-    const res = await t.app.request('/intake/guest-token', {
+    const res = await t.request('/intake/guest-token', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ reservationId: S04_RESERVATION, verification: 'web_guest_token' }),
@@ -75,7 +75,7 @@ describe('CORS for the web app (localhost:5174) with credentials', () => {
   afterAll(async () => t.close());
 
   it('answers the preflight and allows credentials', async () => {
-    const res = await t.app.request('/inbox', {
+    const res = await t.request('/inbox', {
       method: 'OPTIONS',
       headers: {
         origin: 'http://localhost:5174',

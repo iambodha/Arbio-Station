@@ -7,6 +7,7 @@ const ev = (id: string, at: string): TimelineEvent => ({ id, at, kind: 'note', t
 
 describe('Timeline', () => {
   it('prefixes a weekday for older events and shows time only for today', () => {
+    // Now is "today" in Berlin at any hour; noon UTC is yesterday there between 00:00 and 01:00/02:00.
     const today = new Date();
     const old = new Date(today.getTime() - 2 * 86_400_000);
     const html = renderToString(<Timeline known={new Set()} events={[ev('old', old.toISOString()), ev('new', today.toISOString())]} />);

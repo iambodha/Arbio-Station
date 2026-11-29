@@ -196,7 +196,7 @@ export class CaseService {
     let latest: Case | null = null;
     let reservationChanged = false;
     for (const e of events) {
-      if (e.type === 'ActionExecuted') {
+      if (e.type === 'ActionExecutionConfirmed') {
         const created = await this.#createJobFromAction(caseId, e.payload.actionId, e.approvedBy);
         if (!created.ok) return created;
         latest = created.value ?? latest;
@@ -589,12 +589,7 @@ export class CaseService {
         c.parentId === null &&
         c.refs.reservationIds.some((r) => reservationIds.has(r)),
     );
-    const ownCase = (c: Case) =>
-      c.affectedReservations.some(
-        (r) => r.relation === 'reporter' && reservationIds.has(r.reservationId),
-      );
-    const target =
-      open.find((c) => c.category === proposal.category) ?? open.find(ownCase) ?? open[0];
+    const target = open.find((c) => c.origin.dedupeKey === proposal.dedupeKey);
     if (!target) return this.openProactive(proposal, actor);
     this.#byDedupeKey.set(proposal.dedupeKey, target.id);
     let last: Result<CaseResult, DomainError> = ok({ case: target, events: [] });

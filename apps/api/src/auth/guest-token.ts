@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { type ArbioDataSource, type Clock, ReservationIdSchema } from '@arbio-station/tickets';
-import type { MiddlewareHandler } from 'hono';
+import type { Request, RequestHandler, Response } from 'express';
 import { errors, jwtVerify, SignJWT } from 'jose';
 import { z } from 'zod';
-import type { AppContext, AppEnv, GuestActor } from '../context.js';
+import type { GuestActor } from '../context.js';
 import { ApiError } from '../errors.js';
+import { headerOf, paramOf } from '../http/request.js';
 
 /** The core's reservation id schema (rsv- + 12 hex), re-exported for API callers. */
 export { ReservationIdSchema };
@@ -147,29 +148,42 @@ export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
   };
 };
 
+/** The bearer token of a request, if it is shaped like a guest token. */
+export const guestBearerOf = (req: Request): string | undefined =>
+  /^Bearer ([A-Za-z0-9._-]{20,4096})$/.exec(headerOf(req, 'authorization') ?? '')?.[1];
+
+/** The guest of the request's bearer token (sets res.locals.guestActor), or throws 401. */
+export const authenticateGuest = async (
+  req: Request,
+  res: Response,
+  tokens: GuestTokens,
+): Promise<GuestActor> => {
+  const token = guestBearerOf(req);
+  if (!token) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
+  const claims = await tokens.verify(token);
+  const actor: GuestActor = {
+    source: 'guest',
+    reservationId: claims.reservationId,
+    sessionId: claims.jti,
+  };
+  res.locals.guestActor = actor;
+  return actor;
+};
+
 /**
- * Guard for /guest/*: c.var.guestActor = { source: 'guest', reservationId, sessionId: jti }.
+ * Guard for /guest/*: res.locals.guestActor = { source: 'guest', reservationId, sessionId: jti }.
  * Every guest query must be filtered by that reservation (use assertOwnReservation).
  */
 export const requireGuest =
-  (tokens: GuestTokens): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
-    const header = c.req.header('authorization') ?? '';
-    const match = /^Bearer ([A-Za-z0-9._-]{20,4096})$/.exec(header);
-    if (!match?.[1]) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
-    const claims = await tokens.verify(match[1]);
-    const actor: GuestActor = {
-      source: 'guest',
-      reservationId: claims.reservationId,
-      sessionId: claims.jti,
-    };
-    c.set('guestActor', actor);
-    await next();
+  (tokens: GuestTokens): RequestHandler =>
+  async (req, res, next) => {
+    await authenticateGuest(req, res, tokens);
+    next();
   };
 
 /** Rejects any access to another reservation than the guest's own (403). */
-export const assertOwnReservation = (c: AppContext, reservationId: string): GuestActor => {
-  const actor = c.get('guestActor');
+export const assertOwnReservation = (res: Response, reservationId: string): GuestActor => {
+  const actor = res.locals.guestActor;
   if (!actor) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
   if (actor.reservationId !== reservationId) {
     throw new ApiError(403, 'FORBIDDEN_RESERVATION', 'Not your reservation');
@@ -179,8 +193,8 @@ export const assertOwnReservation = (c: AppContext, reservationId: string): Gues
 
 /** Route guard: the `:param` (default reservationId) must be the guest's own reservation. */
 export const ownReservationParam =
-  (param = 'reservationId'): MiddlewareHandler<AppEnv> =>
-  async (c, next) => {
-    assertOwnReservation(c, c.req.param(param) ?? '');
-    await next();
+  (param = 'reservationId'): RequestHandler =>
+  (req, res, next) => {
+    assertOwnReservation(res, paramOf(req, param));
+    next();
   };

@@ -16,12 +16,30 @@ import { can, isSafeId, LIMITS, SessionError, type OutboundAudio, type RuntimeSi
 import { clientKey, hostAllowed, originAllowed, RateLimiter, type OriginPolicy } from './guards';
 import { sanitizeDraftForGuest } from './v2t';
 
+/** Time source for snapshot pacing (the byte budget and its flush timers). */
+export interface PacingClock {
+  now(): number;
+  /** Runs `fn` after `ms`; returns a cancel function. Must not keep the process alive. */
+  schedule(fn: () => void, ms: number): () => void;
+}
+
+const systemPacingClock: PacingClock = {
+  now: () => Date.now(),
+  schedule: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  }
+};
+
 export interface SocketHubOptions {
   controller: SessionController;
   policy: OriginPolicy;
   authTimeoutMs?: number;
   heartbeatMs?: number;
   maxPayloadBytes?: number;
+  /** Default: wall clock and setTimeout. Tests inject a manual clock to pace deterministically. */
+  pacingClock?: PacingClock;
   onRuntimeTrace?: (sessionId: string, step: ExecutionTraceStep) => void;
   warn?: (message: string) => void;
 }
@@ -71,7 +89,7 @@ function reject(socket: Duplex, status: number, text: string): void {
 export class SocketHub implements RuntimeSink {
   private readonly wss: WebSocketServer;
   private readonly clients = new Set<Client>();
-  private readonly snapshotTimers = new Map<string, { timer: NodeJS.Timeout; dueAt: number }>();
+  private readonly snapshotTimers = new Map<string, { cancel: () => void; dueAt: number }>();
   private readonly snapshotPacing = new Map<string, { bytes: number; signature: string; budgetAt: number }>();
   /** Per-card-object version: the store only ever pushes new card objects, so identity is content. */
   private readonly cardVersions = new WeakMap<ScreenCard, number>();
@@ -84,9 +102,11 @@ export class SocketHub implements RuntimeSink {
   private readonly unsubscribe: () => void;
   private readonly authTimeoutMs: number;
   private readonly warn: (message: string) => void;
+  private readonly pacing: PacingClock;
 
   constructor(private readonly options: SocketHubOptions) {
     this.authTimeoutMs = options.authTimeoutMs ?? 5_000;
+    this.pacing = options.pacingClock ?? systemPacingClock;
     this.warn = options.warn ?? (() => undefined);
     this.wss = new WebSocketServer({ noServer: true, maxPayload: options.maxPayloadBytes ?? 160 * 1024, perMessageDeflate: false });
     this.unsubscribe = options.controller.subscribe(
@@ -385,7 +405,7 @@ export class SocketHub implements RuntimeSink {
    */
   snapshotChanged(sessionId: string): void {
     const pacing = this.snapshotPacing.get(sessionId);
-    const now = Date.now();
+    const now = this.pacing.now();
     let dueAt = now + SNAPSHOT_MIN_MS;
     // The final snapshot of an ended session is sent once and closes every socket: never paced.
     if (pacing && this.controller.isActive(sessionId)) {
@@ -397,11 +417,10 @@ export class SocketHub implements RuntimeSink {
     const scheduled = this.snapshotTimers.get(sessionId);
     if (scheduled) {
       if (scheduled.dueAt <= now + delay) return;
-      clearTimeout(scheduled.timer); // a lifecycle change must not wait behind a paced flush
+      scheduled.cancel(); // a lifecycle change must not wait behind a paced flush
     }
-    const timer = setTimeout(() => { this.snapshotTimers.delete(sessionId); this.flushSnapshot(sessionId); }, delay);
-    timer.unref();
-    this.snapshotTimers.set(sessionId, { timer, dueAt: now + delay });
+    const cancel = this.pacing.schedule(() => { this.snapshotTimers.delete(sessionId); this.flushSnapshot(sessionId); }, delay);
+    this.snapshotTimers.set(sessionId, { cancel, dueAt: now + delay });
   }
 
   private lifecycleSignature(sessionId: string): string {
@@ -430,7 +449,7 @@ export class SocketHub implements RuntimeSink {
    */
   private admitDirectSnapshot(sessionId: string, payload: string): boolean {
     const bytes = wireBytes(payload);
-    const now = Date.now();
+    const now = this.pacing.now();
     const pacing = this.snapshotPacing.get(sessionId);
     if (pacing && pacing.budgetAt - now > SNAPSHOT_URGENT_LEAD_MS + budgetMs(bytes)) return false;
     this.snapshotPacing.set(sessionId, {
@@ -445,7 +464,7 @@ export class SocketHub implements RuntimeSink {
 
   private flushSnapshot(sessionId: string): void {
     const scheduled = this.snapshotTimers.get(sessionId);
-    if (scheduled) { clearTimeout(scheduled.timer); this.snapshotTimers.delete(sessionId); }
+    if (scheduled) { scheduled.cancel(); this.snapshotTimers.delete(sessionId); }
     const record = this.controller.store.get(sessionId);
     const final = !record || record.status === 'ended';
     // Serialised once per role, not once per socket.
@@ -467,7 +486,7 @@ export class SocketHub implements RuntimeSink {
     }
     if (record && !final) {
       const previous = this.snapshotPacing.get(sessionId);
-      const now = Date.now();
+      const now = this.pacing.now();
       // Unused budget does not accumulate into a burst: the clock restarts from now when idle.
       const budgetAt = Math.max(previous?.budgetAt ?? now, now) + budgetMs(largest);
       this.snapshotPacing.set(sessionId, { bytes: largest, signature: this.lifecycleSignature(sessionId), budgetAt });
@@ -514,7 +533,7 @@ export class SocketHub implements RuntimeSink {
 
   private forgetSession(sessionId: string): void {
     const scheduled = this.snapshotTimers.get(sessionId);
-    if (scheduled) { clearTimeout(scheduled.timer); this.snapshotTimers.delete(sessionId); }
+    if (scheduled) { scheduled.cancel(); this.snapshotTimers.delete(sessionId); }
     this.snapshotPacing.delete(sessionId);
     this.dispatched.delete(`${sessionId}:guest`);
     this.dispatched.delete(`${sessionId}:human`);
@@ -582,7 +601,7 @@ export class SocketHub implements RuntimeSink {
 
   private ping(): void {
     // Budget entries recreated by connect-time snapshots of ended/purged sessions expire here.
-    const now = Date.now();
+    const now = this.pacing.now();
     for (const [sessionId, pacing] of [...this.snapshotPacing]) {
       if (pacing.budgetAt <= now && !this.snapshotTimers.has(sessionId) && !this.controller.isActive(sessionId)) this.snapshotPacing.delete(sessionId);
     }
@@ -598,7 +617,7 @@ export class SocketHub implements RuntimeSink {
   /** Deterministic shutdown of every socket and timer. */
   shutdown(): void {
     clearInterval(this.heartbeat);
-    for (const scheduled of this.snapshotTimers.values()) clearTimeout(scheduled.timer);
+    for (const scheduled of this.snapshotTimers.values()) scheduled.cancel();
     this.snapshotTimers.clear();
     this.snapshotPacing.clear();
     this.dispatched.clear();
