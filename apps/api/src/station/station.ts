@@ -49,6 +49,7 @@ import {
   type Result,
   reassessOnOccupancyChange,
   redactForEvent,
+  replay,
   rootTicketOf,
   runDecision,
   STATION_STREAM_ID,
@@ -312,14 +313,14 @@ export class Station {
     return this.#learning.policy();
   }
 
-  async tickets(): Promise<readonly Case[]> {
-    return (await this.#service()).svc.list();
+  tickets(): Promise<readonly Case[]> {
+    return this.#list();
   }
 
   /** Decision cards this person may decide, most urgent first. */
   async inbox(viewer: StaffActor): Promise<readonly DecisionCard[]> {
-    const { svc, config } = await this.#service();
-    return this.#cardsFor(viewer, await svc.list(), config);
+    const config = await this.#learning.policy();
+    return this.#cardsFor(viewer, await this.#list(), config);
   }
 
   /** What the guest of this reservation may see: guest views only (templates, no free text). */
@@ -372,7 +373,7 @@ export class Station {
       if (!ticketId.ok) return ticketId;
       await this.#assess(svc, config, ticketId.value);
       const proposals = await this.#planner.plan(
-        await this.#input(svc, config, {
+        await this.#input(config, {
           kind: 'guest_case',
           guestCase: g,
           ticketId: ticketId.value,
@@ -439,7 +440,7 @@ export class Station {
       source: 'bot',
       botId: intent.botId,
     });
-    const ticketId = await this.#ticketOfProposal(svc, mapped.value, proposalIds);
+    const ticketId = await this.#ticketOfProposal(mapped.value, proposalIds);
     await this.#afterWrite();
     await this.#receipt(key, 'intent', ticketId);
     await this.#project();
@@ -471,7 +472,7 @@ export class Station {
         return ok({ ticketId: null, duplicate: false, proposalIds: result });
       }
 
-      const tickets = await svc.list();
+      const tickets = await this.#list();
       const ticket = event.ticketId ? rootTicketOf(tickets, event.ticketId) : undefined;
       if (event.ticketId && !ticket) {
         return err(domainError('UNKNOWN_TICKET', `No ticket ${event.ticketId}`));
@@ -499,7 +500,7 @@ export class Station {
         if (!recorded.ok) return recorded;
       }
       const proposals = await this.#planner.plan(
-        await this.#input(svc, config, { kind: 'external_event', event }),
+        await this.#input(config, { kind: 'external_event', event }),
       );
       const proposalIds = await this.#record(svc, proposals);
       await this.#afterWrite();
@@ -544,7 +545,7 @@ export class Station {
     return this.#serial(async () => {
       const { svc, config } = await this.#service();
       const proposals = await this.#planner.plan(
-        await this.#input(svc, config, { kind: 'detector_sweep' }),
+        await this.#input(config, { kind: 'detector_sweep' }),
       );
       const proposalIds = await this.#record(svc, proposals);
       await this.#afterWrite();
@@ -574,7 +575,7 @@ export class Station {
     return this.#serial(async () => {
       const { svc } = await this.#service();
       const now = this.#deps.clock.now();
-      const pending = (await svc.list()).flatMap((c) =>
+      const pending = (await this.#list()).flatMap((c) =>
         c.actions
           .filter(
             (a) =>
@@ -672,7 +673,7 @@ export class Station {
       const outcomes: DecisionOutcome[] = [];
       for (const request of requests) {
         const { svc, config } = await this.#service();
-        const tickets = await svc.list();
+        const tickets = await this.#list();
         const card = this.#cardsFor(viewer, tickets, config).find((c) => c.id === request.cardId);
         if (!card) {
           outcomes.push({
@@ -749,7 +750,7 @@ export class Station {
   ): Promise<Result<readonly CaseEvent[], DomainError>> {
     return this.#serial(async () => {
       const { svc } = await this.#service();
-      const root = rootTicketOf(await svc.list(), ticketId);
+      const root = rootTicketOf(await this.#list(), ticketId);
       if (!root) return err(domainError('UNKNOWN_TICKET', `No ticket ${ticketId}`));
       const r = await svc.execute(build(root.id));
       if (!r.ok) return r;
@@ -842,6 +843,15 @@ export class Station {
     return { svc, config };
   }
 
+  /**
+   * Every ticket, as CaseService.list() returns them (same streams, order and replay), from
+   * one query instead of one per stream: ticks and projections list all tickets many times.
+   */
+  async #list(): Promise<readonly Case[]> {
+    const streams = await this.#cases.loadAll();
+    return [...streams.values()].map(replay).filter((c): c is Case => c !== null);
+  }
+
   #cardsFor(
     viewer: StaffActor,
     tickets: readonly Case[],
@@ -857,14 +867,10 @@ export class Station {
     });
   }
 
-  async #input(
-    svc: CaseService,
-    config: CoreConfig,
-    trigger: PlannerTrigger,
-  ): Promise<PlannerInput> {
+  async #input(config: CoreConfig, trigger: PlannerTrigger): Promise<PlannerInput> {
     return {
       trigger,
-      tickets: await svc.list(),
+      tickets: await this.#list(),
       data: this.#data,
       jobs: this.#jobPlan.snapshot(),
       config,
@@ -875,7 +881,7 @@ export class Station {
 
   /** A second extraction of the same open conversation updates the facts instead of opening. */
   async #openOrUpdate(svc: CaseService, g: GuestCaseInput): Promise<Result<string, DomainError>> {
-    const open = (await svc.list()).filter(
+    const open = (await this.#list()).filter(
       (c) => !isTerminal(c.status) && c.refs.reservationIds.includes(g.reservationId),
     );
     // Same conversation, or the same problem already open for this guest (e.g. a proactive
@@ -927,7 +933,7 @@ export class Station {
     intent: Intent,
     guest: GuestActor | null = null,
   ): Promise<Result<Proposal, DomainError>> {
-    const input = await this.#input(svc, config, { kind: 'intent', intent });
+    const input = await this.#input(config, { kind: 'intent', intent });
     const first = mapIntent(intent, input);
     if (!first.ok || !first.value.ticketId) return first;
     const ticket = rootTicketOf(input.tickets, first.value.ticketId);
@@ -940,15 +946,11 @@ export class Station {
       const r = await svc.execute(guest ? { ...command, actor: guest } : command);
       if (!r.ok) return r;
     }
-    return mapIntent(intent, await this.#input(svc, config, { kind: 'intent', intent }));
+    return mapIntent(intent, await this.#input(config, { kind: 'intent', intent }));
   }
 
-  async #ticketOfProposal(
-    svc: CaseService,
-    proposal: Proposal,
-    recorded: readonly string[],
-  ): Promise<string | null> {
-    const tickets = await svc.list();
+  async #ticketOfProposal(proposal: Proposal, recorded: readonly string[]): Promise<string | null> {
+    const tickets = await this.#list();
     if (proposal.ticketId) return rootTicketOf(tickets, proposal.ticketId)?.id ?? null;
     // A proposal that opened a new ticket: it was recorded on that ticket.
     const id = recorded[0];
@@ -982,7 +984,7 @@ export class Station {
         await this.#receipt(key, 'detector', target);
         if (toRecord.steps.length === 0 && toRecord.alternatives.length === 0) continue;
       } else if (proposal.ticketId) {
-        target = rootTicketOf(await svc.list(), proposal.ticketId)?.id ?? null;
+        target = rootTicketOf(await this.#list(), proposal.ticketId)?.id ?? null;
       }
       if (!target) continue;
       const ticket = await svc.get(target);
@@ -1005,7 +1007,7 @@ export class Station {
    * hands out a code (ReleaseBackupCode only), never human_only.
    */
   async #autoExecute(svc: CaseService): Promise<void> {
-    for (const c of await svc.list()) {
+    for (const c of await this.#list()) {
       if (isTerminal(c.status)) continue;
       for (const a of c.actions) {
         if (CODE_RELEASE_ACTIONS.includes(a.type)) continue;
@@ -1031,7 +1033,7 @@ export class Station {
     for (let round = 0; round < 3; round++) {
       const { svc, config } = await this.#service();
       await this.#autoExecute(svc);
-      const changes = await this.#executedOccupancyChanges(svc);
+      const changes = await this.#executedOccupancyChanges();
       if (changes.length === 0) return;
       for (const { change, ref, approvedBy } of changes) {
         await this.#applyOccupancy(config, change, ref, SYSTEM_ACTOR, approvedBy);
@@ -1040,9 +1042,9 @@ export class Station {
   }
 
   /** Executed relocate_guest / extend_stay actions not yet recorded as occupancy changes. */
-  async #executedOccupancyChanges(
-    svc: CaseService,
-  ): Promise<{ change: OccupancyChange; ref: string; approvedBy: string | null }[]> {
+  async #executedOccupancyChanges(): Promise<
+    { change: OccupancyChange; ref: string; approvedBy: string | null }[]
+  > {
     const out: { change: OccupancyChange; ref: string; approvedBy: string | null }[] = [];
     let byId: Map<string, Case> | null = null;
     for (;;) {
@@ -1064,7 +1066,7 @@ export class Station {
             newDepartureDate: event.payload.change.newDepartureDate,
           };
         } else if (event.type === 'ActionExecuted') {
-          byId ??= new Map((await svc.list()).map((c) => [c.id, c]));
+          byId ??= new Map((await this.#list()).map((c) => [c.id, c]));
           const action = byId
             .get(event.caseId)
             ?.actions.find((a) => a.id === event.payload.actionId);
@@ -1143,7 +1145,7 @@ export class Station {
     const fresh = (await this.#service()).svc;
     const commands = reassessOnOccupancyChange({
       change,
-      tickets: await fresh.list(),
+      tickets: await this.#list(),
       data: this.#data,
       jobs: this.#jobPlan.snapshot(),
       now: this.#deps.clock.now(),
@@ -1154,7 +1156,7 @@ export class Station {
       if (!r.ok) this.#deps.logger.warn('reassessment not applied', { errorCode: r.error.code });
     }
     const proposals = await this.#planner.plan(
-      await this.#input(fresh, config, { kind: 'occupancy_change', change }),
+      await this.#input(config, { kind: 'occupancy_change', change }),
     );
     return this.#record(fresh, proposals);
   }
@@ -1201,7 +1203,7 @@ export class Station {
     const result = await project({
       db: this.#deps.db,
       store: this.#all,
-      tickets: async () => (await this.#service()).svc.list(),
+      tickets: () => this.#list(),
       data: this.#data,
       jobs: this.#jobPlan.snapshot(),
       config,

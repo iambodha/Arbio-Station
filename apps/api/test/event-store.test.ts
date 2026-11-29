@@ -101,6 +101,21 @@ describe('PostgresEventStore (EventStore port)', () => {
     expect((await all.readAll({ afterPosition: 1 })).map((p) => p.event.seq)).toEqual([1]);
   });
 
+  it('loadAll returns what streamIds() + load() return, in one query, view-filtered', async () => {
+    const cases = createCaseEventStore(database.db);
+    await cases.append(CASE_B, 0, notes(CASE_B, 1, 2));
+    await cases.append(CASE_A, 0, notes(CASE_A, 1, 1));
+    await createLearningEventStore(database.db).append(POLICY_STREAM_ID, 0, [learningEvent(1)]);
+    await cases.append(CASE_B, 2, notes(CASE_B, 3, 1));
+    await cases.append(CASE_A, 1, notes(CASE_A, 2, 2));
+    const expected = new Map<string, unknown>();
+    for (const id of await cases.streamIds()) expected.set(id, await cases.load(id));
+    const all = await cases.loadAll();
+    expect([...all.keys()]).toEqual([...expected.keys()]);
+    expect(all).toEqual(expected);
+    expect(all.has(POLICY_STREAM_ID)).toBe(false);
+  });
+
   it('notifies subscribers after commit with ids only (no payload)', async () => {
     const seen: AppendedEvent[] = [];
     const store = createCaseEventStore(database.db, { onAppended: (es) => seen.push(...es) });
