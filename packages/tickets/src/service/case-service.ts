@@ -643,8 +643,12 @@ export class CaseService {
       c.affectedReservations.some(
         (r) => r.relation === 'reporter' && reservationIds.has(r.reservationId),
       );
-    const target =
-      open.find((c) => c.category === proposal.category) ?? open.find(ownCase) ?? open[0];
+    // A guest request (late check-out, baby cot, …) is its own ticket: it never lands on the
+    // guest's heating or repair ticket. It only joins an open request ticket of the same kind.
+    const isRequest = proposal.detector === 'guest_request';
+    const target = isRequest
+      ? open.find((c) => c.origin.detector === 'guest_request' && c.title === proposal.title)
+      : (open.find((c) => c.category === proposal.category) ?? open.find(ownCase) ?? open[0]);
     if (!target) return this.openProactive(proposal, actor);
     this.#byDedupeKey.set(proposal.dedupeKey, target.id);
     let last: Result<CaseResult, DomainError> = ok({ case: target, events: [] });
