@@ -45,6 +45,18 @@ function BackToList() {
   );
 }
 
+/** Close the side panel (wide screens, where the ticket sits next to the table). */
+function ClosePanel() {
+  const t = useT();
+  const nav = useNavigate();
+  const { search } = useLocation();
+  return (
+    <button type="button" onClick={() => nav(`/${search}`)} aria-label={t('common.close')} title={`${t('common.close')} (Esc)`} className="ark-focusable absolute right-0 top-0 grid h-8 w-8 place-items-center rounded-full text-[18px] leading-none text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)] max-lg:hidden">
+      ×
+    </button>
+  );
+}
+
 /** "Why this priority" as a small "i" next to the chip. */
 function PriorityInfo({ reasons, priority }: { reasons: readonly string[]; priority: string }) {
   const t = useT();
@@ -81,9 +93,10 @@ function Header({ detail, now }: { detail: TicketDetail; now: Date }) {
   const g = detail.guests[0];
   const line = [r.unitName ?? g?.unitName, g?.guestName ?? r.guestName, g ? stayRange(g.checkIn, g.checkOut, loc) : null].filter(Boolean).join(' · ');
   return (
-    <header className="flex flex-col gap-2">
+    <header className="relative flex flex-col gap-2">
       <BackToList />
-      <h1 className="ark-t-display-24 m-0 text-balance">{r.title}</h1>
+      <ClosePanel />
+      <h1 className="ark-t-display-24 m-0 text-balance lg:pr-10">{r.title}</h1>
       {line && <p className={`m-0 text-[14px] ${muted}`}>{line}</p>}
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
         <span className="inline-flex items-center gap-1">

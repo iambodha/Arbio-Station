@@ -11,7 +11,7 @@ const ORDER: readonly GuideEntry['category'][] = ['arrival', 'apartment', 'house
 export function buildSections(stay: GuestStay, guide: GuestGuide, t: T): GuideSection[] {
   const out: GuideSection[] = [];
   if (stay.unit.houseRules.length)
-    out.push({ id: 'rules', title: t('guide.section.rules'), items: stay.unit.houseRules.map((r, i) => ({ id: `rule-${i}`, title: null, body: r })) });
+    out.push({ id: 'rules', title: t('guide.section.rules'), items: stay.unit.houseRules.map((r, i) => ({ id: `rule-${i}`, ...splitLabel(r) })) });
   if (stay.unit.amenities.length)
     out.push({
       id: 'amenities',
@@ -43,4 +43,12 @@ export function paragraphs(text: string): { kind: 'p' | 'li'; text: string }[] {
     .map((l) => l.trim())
     .filter(Boolean)
     .map((l) => (/^[-*] /.test(l) ? { kind: 'li' as const, text: l.slice(2) } : { kind: 'p' as const, text: l }));
+}
+
+/** "Keys: Nothing to return…" → title "Keys", body "Nothing to return…"; text without a short label stays as is. */
+export function splitLabel(text: string): { title: string | null; body: string } {
+  const m = /^([^:.\n]{2,32}):\s+(.+)$/s.exec(text.trim());
+  // "Yellow: packaging. Blue: paper." is a list of labels, not one: keep it whole.
+  if (!m?.[1] || !m[2] || /[.;]\s*[^\s:.][^:.]{0,20}:\s/.test(m[2])) return { title: null, body: text };
+  return { title: m[1].trim(), body: m[2].trim() };
 }

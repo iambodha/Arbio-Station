@@ -18,8 +18,9 @@ import { useHotkeys } from '../shell/hotkeys';
 import { btn, Spinner } from '../ui/chips';
 import { errorMessage } from '../ui/errors';
 import { CreateTicketDialog } from './CreateTicket';
-import { DEFAULT_QUERY, type ListQuery, parseQuery, type Segment, SEGMENTS, serializeQuery } from './query';
-import { DueText, inSegment, needsYou, PriorityDot, stateLine, ticketLine } from './rows';
+import { DEFAULT_QUERY, defaultDir, type ListQuery, parseQuery, type Segment, SEGMENTS, serializeQuery, type SortKey } from './query';
+import { inSegment, needsYou } from './rows';
+import { TicketTable } from './TicketTable';
 import { Segments, SheetToolbar } from './SheetToolbar';
 import { useTicketList } from './useTicketList';
 
@@ -60,35 +61,6 @@ function useWide(): boolean {
     return () => m.removeEventListener('change', on);
   }, []);
   return wide;
-}
-
-function Row({ r, card, needs, selected, cursor, now, to }: { r: TicketRow; card: AgentCard | undefined; needs: boolean; selected: boolean; cursor: boolean; now: Date; to: string }) {
-  const t = useT();
-  const loc = useLocale();
-  const me = useSession();
-  const dir = useDirectory();
-  const line = ticketLine(r);
-  const state = stateLine(t, loc, r, card, me.staffId, dir.names);
-  return (
-    <li data-ticket={r.ticketId} className="relative before:absolute before:inset-x-5 before:top-0 before:border-t before:border-[var(--ark-divider)] before:content-[''] first:before:hidden">
-      {needs && <i aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[var(--ark-brand)]" />}
-      <Link
-        to={to}
-        aria-current={selected ? 'true' : undefined}
-        className={`ark-focusable mx-2 flex flex-col gap-1 rounded-[12px] px-3 py-2.5 transition-colors ${selected ? 'bg-[var(--ark-background-tint)]' : cursor ? 'bg-[color-mix(in_srgb,var(--ark-background-tint)_60%,transparent)]' : 'hover:bg-[var(--ark-background-tint)]'}`}
-      >
-        <span className="flex min-w-0 items-center gap-2.5">
-          <PriorityDot p={r.priority} />
-          <span className={`min-w-0 flex-1 truncate text-[14px] ${needs ? 'font-medium' : ''}`}>{r.title}</span>
-          <DueText dueAt={r.dueAt} now={now} className="text-[13px]" />
-        </span>
-        <span className="block truncate pl-[18px] text-[13px] text-[var(--ark-text-subtle)]">
-          {line && <span>{line} · </span>}
-          <span className={state.needs ? 'text-[var(--ark-text-default)]' : ''}>{state.text}</span>
-        </span>
-      </Link>
-    </li>
-  );
 }
 
 /** "Confirm all safe (n)" in the Needs you header: a short check, then one batch request. */
@@ -175,6 +147,7 @@ export default function TicketsHome() {
   const location = useLocation();
   const selectedId = useMatch('/t/:ticketId')?.params.ticketId ?? null;
   const wide = useWide();
+  const dir = useDirectory();
   const [creating, setCreating] = useState(false);
   const [rejectTick, setRejectTick] = useState(0);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
@@ -228,7 +201,7 @@ export default function TicketsHome() {
   useEffect(() => {
     if (!cursorId) return;
     const sel = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(cursorId) : cursorId;
-    document.querySelector(`li[data-ticket="${sel}"]`)?.scrollIntoView?.({ block: 'nearest' });
+    document.querySelector(`tr[data-ticket="${sel}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [cursorId]);
 
   const hrefOf = useCallback((id: string) => `/t/${encodeURIComponent(id)}${location.search}`, [location.search]);
@@ -285,13 +258,14 @@ export default function TicketsHome() {
     },
   });
 
+  const onSort = (k: SortKey) => setQuery({ sort: k, dir: k === query.sort ? (query.dir === 'asc' ? 'desc' : 'asc') : defaultDir(k) });
   const filtered = !!(query.q || query.status.length || query.priority.length || query.team.length || query.assignee.length || query.buildingId);
   const ctx: HomeContext = { rejectTick, now };
   const emptyKey: MessageKey = segment ? (`home.empty.${segment}` as MessageKey) : 'sheet.empty.all';
 
   return (
     <div className="flex min-h-0 flex-1">
-      <section aria-label={t('sheet.label')} className={`flex min-h-0 w-full flex-col lg:w-[460px] lg:shrink-0 lg:border-r lg:border-[var(--ark-divider)] ${selectedId ? 'max-lg:hidden' : ''}`}>
+      <section aria-label={t('sheet.label')} className={`flex min-h-0 w-full flex-col ${selectedId ? 'max-lg:hidden lg:w-[46%] lg:min-w-[440px] lg:shrink-0 lg:border-r lg:border-[var(--ark-divider)]' : ''}`}>
         <div className="flex flex-col gap-2.5 px-4 pb-2 pt-4">
           <Segments value={segment} counts={{ needs_you: needsN }} onChange={(view) => setQuery({ view })} />
           <SheetToolbar query={query} onChange={setQuery} searchRef={searchRef} onCreate={() => setCreating(true)} />
@@ -322,20 +296,22 @@ export default function TicketsHome() {
           ) : (
             <>
               {list.error ? <p role="alert" className="m-0 px-5 py-2 text-[13px] text-[var(--ark-red)]">{t('sheet.refreshFailed', { reason: errorMessage(t, list.error) })}</p> : null}
-              <ul aria-label={t('sheet.tableLabel')} className="m-0 flex list-none flex-col p-0">
-                {rows.map((r) => (
-                    <Row
-                      key={r.ticketId}
-                      r={r}
-                      card={cardsByTicket.get(r.ticketId)}
-                      needs={needsYou(r, me.staffId, inbox.ticketIds)}
-                      selected={r.ticketId === selectedId}
-                      cursor={r.ticketId === cursorId}
-                      now={now}
-                      to={hrefOf(r.ticketId)}
-                    />
-                ))}
-              </ul>
+              <TicketTable
+                rows={rows}
+                cards={cardsByTicket}
+                needsOf={(r) => needsYou(r, me.staffId, inbox.ticketIds)}
+                selectedId={selectedId}
+                cursorId={cursorId}
+                compact={!!selectedId && wide}
+                sort={query.sort}
+                dir={query.dir}
+                now={now}
+                me={me.staffId}
+                names={dir.names}
+                hrefOf={hrefOf}
+                onOpen={open}
+                onSort={onSort}
+              />
               {(list.nextCursor || list.moreError) && (
                 <div className="flex items-center gap-3 px-5 py-3 text-[13px] text-[var(--ark-text-subtle)]">
                   {list.nextCursor && (
@@ -350,9 +326,11 @@ export default function TicketsHome() {
           )}
         </div>
       </section>
-      <div className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${selectedId ? '' : 'max-lg:hidden'}`}>
-        <Outlet context={ctx} />
-      </div>
+      {selectedId && (
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <Outlet context={ctx} />
+        </div>
+      )}
       {creating && (
         <CreateTicketDialog
           onClose={() => setCreating(false)}
