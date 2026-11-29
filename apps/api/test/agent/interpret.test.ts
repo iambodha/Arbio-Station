@@ -120,6 +120,96 @@ describe('interpretTurn rules@1: multi-intent and negation (V-009)', () => {
       'dishwasher|equipment|reported|not working',
     ]);
   });
+
+  it('classifies lock/intercom/STT blinking or linking red faults as high-urgency access problems', () => {
+    const lock = rules("The door lock is blinking red and won't open.");
+    expect(lock.problems[0]).toMatchObject({
+      category: 'access',
+      status: 'reported',
+    });
+    expect(lock.urgency).toBe('high');
+    expect(lock.intents.map((i) => i.kind)).toContain('report_problem');
+
+    const stt = rules("The door is linking red and won't unlock.");
+    expect(stt.problems[0]).toMatchObject({
+      category: 'access',
+      status: 'reported',
+    });
+    expect(stt.urgency).toBe('high');
+
+    for (const text of [
+      'The Nuki smart lock is jammed.',
+      'The intercom buzzer is stuck and will not open.',
+    ]) {
+      const r = rules(text);
+      expect(r.problems[0]?.category).toBe('access');
+      expect(r.urgency).toBe('high');
+    }
+  });
+
+  it('recognizes German/multilingual heating, hot water, plumbing, lock, power and Wi-Fi repairs', () => {
+    expect(rules('Das Warmwasser geht nicht, es ist eiskalt.').problems[0]).toMatchObject({
+      category: 'heating_hot_water',
+      status: 'reported',
+    });
+    expect(rules('Das Wasserrohr hat ein Leck im Bad.').problems[0]).toMatchObject({
+      category: 'water',
+      status: 'reported',
+      symptom: 'leaking',
+    });
+    const flood = rules('Hilfe, Überschwemmung in der Küche!');
+    expect(flood.problems[0]).toMatchObject({ category: 'safety', safetyRisk: true });
+    expect(flood.urgency).toBe('emergency');
+
+    const deLock = rules('Das Schloss an der Tür klemmt, der Schlüssel geht nicht auf.');
+    expect(deLock.problems[0]?.category).toBe('access');
+    expect(deLock.urgency).toBe('high');
+
+    expect(rules('Wir haben einen Stromausfall in der Wohnung.').problems[0]).toMatchObject({
+      category: 'power',
+      status: 'reported',
+    });
+    expect(rules('Kein WLAN, Router ist kaputt.').problems[0]).toMatchObject({
+      category: 'internet',
+      status: 'reported',
+    });
+  });
+
+  it('classifies pure informational questions without faults as ask_question only, while preserving mixed turns', () => {
+    for (const q of [
+      'What is the Wi-Fi name?',
+      "What's the Wi-Fi?",
+      'When is check-out?',
+      'Where is parking?',
+    ]) {
+      const r = rules(q);
+      expect(r.problems, q).toEqual([]);
+      expect(
+        r.intents.map((i) => i.kind),
+        q,
+      ).toEqual(['ask_question']);
+      expect(r.urgency, q).toBe('low');
+    }
+
+    const mixed = rules("What's the Wi-Fi name, and the heating is broken?");
+    expect(mixed.intents.map((i) => i.kind)).toEqual(['ask_question', 'report_problem']);
+    expect(mixed.problems).toHaveLength(1);
+    expect(mixed.problems[0]).toMatchObject({
+      category: 'heating_hot_water',
+      status: 'reported',
+    });
+
+    for (const fault of [
+      'The Wi-Fi is not working.',
+      'Why is the Wi-Fi down?',
+      'The Wi-Fi is very slow.',
+      "I can't connect to the Wi-Fi.",
+      'Kein WLAN.',
+    ]) {
+      const r = rules(fault);
+      expect(r.problems[0]?.category, fault).toBe('internet');
+    }
+  });
 });
 
 describe('interpretTurn service (LLM primary, rules fallback, safety floor)', () => {

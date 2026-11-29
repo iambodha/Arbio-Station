@@ -52,7 +52,9 @@ const overrides: Record<string, z.ZodType> = {
   'maintenance.cancel_work_order': z.strictObject({ ...reservation, providerRef: ref }),
   'cleaning.get_work_order': z.strictObject({ ...reservation, providerRef: ref }),
   'cleaning.cancel_work_order': z.strictObject({ ...reservation, providerRef: ref }),
-  'locks.get_lock_status': z.strictObject({ lockId: ref }),
+  'locks.get_lock_status': z
+    .strictObject({ lockId: ref.optional(), unitId: ref.optional() })
+    .refine((v) => Boolean(v.lockId ?? v.unitId), 'lockId or unitId required'),
   'pms.extend_stay': z.strictObject({ ...reservation, ...dates, unitId: ref }),
   'pms.relocate_guest': z.strictObject({ ...reservation, ...dates, unitId: ref }),
   'pms.block_calendar': z.strictObject({ ...reservation, ...dates, unitId: ref }),

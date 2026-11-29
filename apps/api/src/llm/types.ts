@@ -5,7 +5,13 @@ import type { z } from 'zod';
  * SDK, so a model or provider can change without touching the planner (A-005 acceptance).
  */
 
-export const LLM_TASKS = ['plan', 'interpret_turn', 'copilot_answer'] as const;
+export const LLM_TASKS = [
+  'plan',
+  'interpret_turn',
+  'copilot_answer',
+  'guest_answer',
+  'answer_guest',
+] as const;
 export type LlmTask = (typeof LLM_TASKS)[number];
 
 export type LlmProviderId = 'gemini' | 'openai' | 'fake';

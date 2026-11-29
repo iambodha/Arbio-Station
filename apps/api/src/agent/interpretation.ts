@@ -78,6 +78,7 @@ export const TurnInterpretationOutputSchema = z.object({
   language: LanguageTagSchema,
   urgency: UrgencySchema,
 });
+export const TurnInterpretationSchema = TurnInterpretationOutputSchema;
 export type TurnInterpretationOutput = z.infer<typeof TurnInterpretationOutputSchema>;
 
 /** Read-only view accepted by planners (model output, rules output or a full interpretation). */
@@ -131,13 +132,13 @@ const OBJECTS: readonly ObjectDef[] = [
     label: 'hot water',
     kind: 'building_system',
     category: 'heating_hot_water',
-    re: /\b(hot water|warm ?wasser|acqua calda|eau chaude|agua caliente|showers?|dusche|doccia|douche)\b/i,
+    re: /\b(hot water|warm ?wasser|hei(?:ß|ss)es wasser|acqua calda|eau chaude|agua caliente|showers?|dusche|doccia|douche)\b/i,
   },
   {
     label: 'heating',
     kind: 'building_system',
     category: 'heating_hot_water',
-    re: /\b(heating|heaters?|radiators?|boiler|thermostat|heizung|heizk.rper|therme|heizl.fter|riscaldamento|termosifon[ei]|caldaia|chauffage|radiateur|chaudi.re|calefacci.n)\b/i,
+    re: /\b(heating|heaters?|radiators?|boiler|thermostat|heizung\w*|heizk(?:ö|oe|.)rper|therme|heizl(?:ü|ue|.)fter|riscaldamento|termosifon[ei]|caldaia|chauffage|radiateur|chaudi.re|calefacci.n)\b/i,
   },
   {
     label: 'wifi',
@@ -191,7 +192,7 @@ const OBJECTS: readonly ObjectDef[] = [
     label: 'door lock',
     kind: 'device',
     category: 'access',
-    re: /\b(locks?|keypad|smart ?lock|door ?code|access ?code|key ?box|keys?|schl.ssel|schloss|t.rcode|chiavi?|serratura|cl[ée]s?|serrure)\b/i,
+    re: /\b(door ?locks?|locks?|smart ?lock|nuki|keypad|intercom|buzzer|gegensprechanlage|door ?code|access ?code|key ?box|keys?|schl(?:ü|ue|.)sseln?|t(?:ü|ue|.)rschloss|schloss|t(?:ü|ue|.)rcode|haust(?:ü|ue|.)r(?:en)?|wohnungst(?:ü|ue|.)r(?:en)?|t(?:ü|ue)r(?:en)?|door|chiavi?|serratura|cl[ée]s?|serrure)\b/i,
   },
   {
     label: 'toilet',
@@ -200,10 +201,16 @@ const OBJECTS: readonly ObjectDef[] = [
     re: /\b(toilet|wc|toilette|klo|gabinetto|drain|abfluss|scarico)\b/i,
   },
   {
+    label: 'plumbing',
+    kind: 'building_system',
+    category: 'water',
+    re: /\b(water ?pipes?|pipes?|plumbing|sink|tap|faucet|wasserrohr\w*|rohrbruch|wasserleitung\w*|wasserhahn|waschbecken|tubo|rubinetto|tuyau)\b/i,
+  },
+  {
     label: 'power',
     kind: 'building_system',
     category: 'power',
-    re: /\b(power|electricity|fuse|breaker|strom|sicherung|corrente|elettricit.|.lectricit.|courant)\b/i,
+    re: /\b(power|electricity|fuse|breaker|blackout|strom(?:ausfall)?|sicherung\w*|corrente|elettricit.|.lectricit.|courant)\b/i,
   },
   {
     label: 'mould',
@@ -311,7 +318,7 @@ const CHANGE_REQUESTS: ReadonlySet<ProblemCategory> = new Set([
 ]);
 
 const SAFETY =
-  /\b(gas|gasgeruch|fire|flames?|burning|carbon monoxide|kohlenmonoxid|feuer|brand(?:geruch)?|fumo|fuoco|incendio|fum.e|feu|sparks?|funken|flood(?:ing)?|electric shock|stromschlag)\b|\bsmoke\b(?! (?:alarm|detector))/i;
+  /\b(gas|gasgeruch|fire|flames?|burning|carbon monoxide|kohlenmonoxid|feuer|brand(?:geruch)?|fumo|fuoco|incendio|fum.e|feu|sparks?|funken|flood(?:ing)?|wasserrohrbruch|rohrbruch|allagament\w*|inondation|electric shock|stromschlag)\b|(?<![A-Za-zÄÖÜäöüß])(?:ü|ue)berschwemm[A-Za-zÄÖÜäöüß]*|\bsmoke\b(?! (?:alarm|detector))/i;
 
 const SYMPTOMS: readonly (readonly [RegExp, string])[] = [
   [/\bgas\b|gasgeruch|odore di gas|odeur de gaz/i, 'gas smell'],
@@ -320,20 +327,27 @@ const SYMPTOMS: readonly (readonly [RegExp, string])[] = [
     'fire or smoke',
   ],
   [
-    /\b(no|kein(?:e|en)?|niente|senza|pas d')\s+(hot water|warm ?wasser|acqua calda|eau chaude)|\bcold shower|kalte dusche|doccia fredda|douche froide|shower is cold/i,
+    /\b(no|kein(?:e|en)?|niente|senza|pas d')\s+(hot water|warm ?wasser|hei(?:ß|ss)es wasser|acqua calda|eau chaude)|\bcold shower|kalte dusche|doccia fredda|douche froide|shower is cold/i,
     'no hot water',
   ],
   [
-    /\b(no heat(?:ing)?|cold|colder|freezing|kalt|k.lter|eiskalt|freddo|froid|only warms|not (?:warm )?enough|nicht genug|non basta)\b/i,
+    /\b(no heat(?:ing)?|cold|colder|freezing|kalt|k(?:ä|ae|.)lter|eiskalt|freddo|froid|only warms|not (?:warm )?enough|nicht genug|non basta)\b/i,
     'insufficient heat',
   ],
   [/\b(beep(?:s|ing)?|chirp(?:s|ing)?|piep(?:t|en|st)?|bip(?:e|pe)?)\b/i, 'beeping'],
-  [/\b(leak(?:s|ing)?|drip(?:s|ping)?|tropft|undicht|perde|fuit|flood(?:ing)?)\b/i, 'leaking'],
+  [
+    /\b(leak(?:s|ing)?|drip(?:s|ping)?|leck(?:s|t|age)?|wasserrohrbruch|rohrbruch|tropft|undicht|perde|allagament\w*|fuit|fuite|inondation|flood(?:ing)?)\b|(?<![A-Za-zÄÖÜäöüß])(?:ü|ue)berschwemm[A-Za-zÄÖÜäöüß]*/i,
+    'leaking',
+  ],
   [/\b(blocked|clogged|verstopft|intasat[oa]|bouch.)\b/i, 'blocked'],
   [/\b(slow|langsam|lento|lent)\b/i, 'slow'],
   [
     /\b(locked out|can'?t get in|cannot get in|ausgesperrt|komme nicht rein|chiuso fuori|enferm. dehors)\b/i,
     'locked out',
+  ],
+  [
+    /\b(won'?t (?:open|unlock)|cannot (?:open|unlock)|can'?t (?:open|unlock)|does(?:n'?t| not) (?:open|unlock)|jammed|stuck|(?:blinking|flashing|linking)(?:\s+red)?|geht nicht auf|l(?:ä|ae)sst sich nicht (?:ö|oe)ffnen|klemmt|steckt fest|blinkt(?:\s+rot)?|non si apre|ne s'ouvre pas)\b/i,
+    'jammed or unresponsive',
   ],
   [/\b(bites?|stiche|punture|piq.res)\b/i, 'bites'],
   [/\b(bugs|insects?|wanzen|cimici|punaises)\b/i, 'insects seen'],
@@ -341,7 +355,7 @@ const SYMPTOMS: readonly (readonly [RegExp, string])[] = [
   [/\b(noise|loud|police|lärm|polizei|rumore|polizia|bruit)\b/i, 'noise complaint'],
   [/\b(dirty|not clean|schmutzig|dreckig|sporco|sale)\b/i, 'not clean'],
   [
-    /\b(not working|doesn'?t work|does not work|don'?t work|isn'?t working|won'?t (?:work|start|turn on)|stopped working|broken|dead|is down|went out|no signal|no connection|not connecting|nothing works|kaputt|defekt|funktioniert nicht|geht nicht|ausgefallen|non funziona|rott[oa]|guast[oa]|ne marche pas|ne fonctionne pas|en panne|cass.e?)\b/i,
+    /\b(not working|doesn'?t work|does not work|don'?t work|isn'?t working|won'?t (?:work|start|turn on)|stopped working|broken|dead|is down|still down|went down|went out|no signal|no connection|not connecting|can'?t connect|cannot connect|unable to connect|nothing works|stromausfall|blackout|power (?:outage|cut)|kaputt|defekt|funktioniert nicht|geht nicht|ausgefallen|non funziona|rott[oa]|guast[oa]|ne marche pas|ne fonctionne pas|en panne|cass.e?)\b|\b(?:kein(?:e|en|er)?|no)\s+(?:wi-?fi|wlan|internet|strom|power|electricity|wasser|water|heizung|heat(?:ing)?|empfang)\b|\bis\s+(?:the\s+|our\s+|my\s+)?(?:wi-?fi|wlan|internet|heating|power)\s+down\b/i,
     'not working',
   ],
   [/\bstill nothing\b|\bnoch (?:immer )?nichts\b|\bancora niente\b/i, 'not working'],
@@ -415,7 +429,7 @@ export const splitClauses = (text: string): { text: string; question: boolean }[
     const question = sentence.trim().endsWith('?');
     const parts = sentence
       .split(
-        /,?\s+\b(?:but|however|although|while|whereas|aber|jedoch|doch|ma|per[oò]|invece|mais|pero)\b\s+|,\s*\b(?:and|und|e|et|y)\b\s+|\s+\b(?:and|und|et|e)\b\s+(?=(?:the|my|our|there|it|also|now|der|die|das|es|auch|il|la|le|lo|anche|c'|unser[e]?)\b)/i,
+        /,?\s+\b(?:but|however|although|while|whereas|aber|jedoch|doch|ma|per[oò]|invece|mais|pero)\b\s+|,\s*\b(?:and|und|e|et|y)\b\s+|\s+\b(?:and|und|et|e)\b\s+(?=(?:the|my|our|there|it|also|now|what|when|where|how|which|who|der|die|das|es|auch|wann|wo|wie|was|il|la|le|lo|anche|c'|unser[e]?)\b)/i,
       )
       .map((p) => p.trim())
       .filter((p) => p.length > 0);
@@ -467,6 +481,15 @@ export const interpretTurnRules = (
     if (objects.some((o) => o.category === 'access' && o.label !== 'arrival')) {
       objects = objects.filter((o) => o.label !== 'arrival');
     }
+    if (
+      objects.some((o) => o.category === 'equipment') &&
+      !/\b(locks?|nuki|keypad|intercom|buzzer|code|keys?|schloss|schl(?:ü|ue|.)ssel)\b/i.test(t)
+    ) {
+      objects = objects.filter((o) => o.label !== 'door lock');
+    }
+    if (objects.some((o) => o.label === 'toilet') && objects.some((o) => o.label === 'plumbing')) {
+      objects = objects.filter((o) => o.label !== 'plumbing');
+    }
     if (objects.some((o) => o.label === 'smoke detector')) {
       objects = objects.filter((o) => o.label !== 'smoke detector' || !SAFETY.test(t));
     }
@@ -477,27 +500,96 @@ export const interpretTurnRules = (
     const negative = symptom !== null || safety;
     const positiveOnly = POSITIVE.test(t) && !negative && !resolved && !NEGATED_RESOLVED.test(t);
 
-    if (
-      objects.length === 0 &&
-      (safety || (negative && rctx.fallbackObject) || (still && rctx.fallbackObject))
-    ) {
+    if (objects.length === 0) {
       const fb = rctx.fallbackObject;
-      objects = [
-        fb && !safety
-          ? {
-              label: fb.label ?? fb.category,
-              kind: fb.kind,
-              category: fb.category,
-              re: /$^/,
-              inherited: true,
-            }
-          : {
-              label: symptom === 'gas smell' ? 'gas' : 'unit',
-              kind: 'unit' as const,
-              category: 'safety' as const,
-              re: /$^/,
-            },
-      ];
+      if (safety) {
+        objects = [
+          {
+            label: symptom === 'gas smell' ? 'gas' : 'unit',
+            kind: 'unit' as const,
+            category: 'safety' as const,
+            re: /$^/,
+          },
+        ];
+      } else if ((negative || still) && fb) {
+        objects = [
+          {
+            label: fb.label ?? fb.category,
+            kind: fb.kind,
+            category: fb.category,
+            re: /$^/,
+            inherited: true,
+          },
+        ];
+      } else if (symptom === 'insufficient heat') {
+        objects = [
+          {
+            label: 'heating',
+            kind: 'building_system' as const,
+            category: 'heating_hot_water' as const,
+            re: /$^/,
+            inherited: true,
+          },
+        ];
+      } else if (symptom === 'no hot water') {
+        objects = [
+          {
+            label: 'hot water',
+            kind: 'building_system' as const,
+            category: 'heating_hot_water' as const,
+            re: /$^/,
+            inherited: true,
+          },
+        ];
+      } else if (symptom === 'leaking') {
+        objects = [
+          {
+            label: 'plumbing',
+            kind: 'building_system' as const,
+            category: 'water' as const,
+            re: /$^/,
+            inherited: true,
+          },
+        ];
+      } else if (symptom === 'locked out' || symptom === 'jammed or unresponsive') {
+        objects = [
+          {
+            label: 'door lock',
+            kind: 'device' as const,
+            category: 'access' as const,
+            re: /$^/,
+            inherited: true,
+          },
+        ];
+      }
+    }
+
+    const withoutGreeting = t.replace(
+      /^\s*(?:hi|hello|hey|hallo|guten (?:tag|morgen|abend)|buongiorno|buonasera|ciao|bonjour|salve|hola)\b[,!.\s]*/i,
+      '',
+    );
+    const isParkingInfoQuestion =
+      (clause.question ||
+        /^\s*(where|what|how|wo|was|wie|dove|come|o[uù])\b/i.test(withoutGreeting)) &&
+      !/\b(book|reserve|add|rent|need a|want a|buchen|reservieren|prenotare|r[ée]server)\b/i.test(
+        t,
+      );
+    const hasOperationalRequest = objects.some((o) =>
+      o.category === 'parking'
+        ? !isParkingInfoQuestion
+        : Boolean(o.request) || CHANGE_REQUESTS.has(o.category),
+    );
+    if (
+      !negative &&
+      !resolved &&
+      !still &&
+      !ASK_STATUS.test(t) &&
+      !REQUEST_HUMAN.test(t) &&
+      QUESTION_START.test(withoutGreeting) &&
+      !hasOperationalRequest
+    ) {
+      add('ask_question', null, t);
+      return;
     }
 
     for (const o of objects) {
@@ -556,7 +648,13 @@ export const interpretTurnRules = (
                   : 'request_change';
       add(kind, ref, t);
     }
-    if (clause.question && objects.length === 0 && !ASK_STATUS.test(t) && QUESTION_START.test(t)) {
+    if (
+      (clause.question || /^\s*(where|how|what|when|why|which|wo|wie|was|wann)\b/i.test(t)) &&
+      objects.length === 0 &&
+      !ASK_STATUS.test(t) &&
+      !REQUEST_HUMAN.test(t) &&
+      QUESTION_START.test(withoutGreeting)
+    ) {
       add('ask_question', null, t);
     }
   });
@@ -569,6 +667,7 @@ export const interpretTurnRules = (
             p.status !== 'resolved' &&
             p.status !== 'requested' &&
             (p.symptom === 'locked out' ||
+              p.symptom === 'jammed or unresponsive' ||
               p.category === 'pests' ||
               (p.vulnerableGuests &&
                 ['heating_hot_water', 'mould_damp', 'power', 'water'].includes(p.category))),

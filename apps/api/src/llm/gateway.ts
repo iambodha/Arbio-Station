@@ -29,6 +29,7 @@ export interface LlmAttempt {
   readonly model: string;
   readonly ok: boolean;
   readonly errorCode: LlmErrorCode | null;
+  readonly errorDetail?: string | null;
   readonly latencyMs: number;
   readonly usage: LlmUsage;
   readonly costMicros: number | null;
@@ -64,6 +65,7 @@ export class LlmGatewayError extends Error {
     message: string,
     readonly attempts: readonly LlmAttempt[],
     readonly lastErrorCode: LlmErrorCode | null,
+    readonly lastErrorDetail: string | null = null,
   ) {
     super(message);
   }
@@ -123,11 +125,18 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
         throw new LlmGatewayError('unconfigured', status.reason ?? 'unconfigured', attempts, null);
       }
       let lastCode: LlmErrorCode | null = null;
+      let lastDetail: string | null = null;
       for (const [index, entry] of chain.entries()) {
         const model = entry.models[p.tier];
         for (let attempt = 0; attempt <= p.retries; attempt++) {
           if (call.signal?.aborted) {
-            throw new LlmGatewayError('aborted', 'aborted by caller', attempts, lastCode);
+            throw new LlmGatewayError(
+              'aborted',
+              'aborted by caller',
+              attempts,
+              lastCode,
+              lastDetail,
+            );
           }
           call.beforeAttempt?.({ provider: entry.provider.id, model });
           const remaining = call.remainingMs?.();
@@ -151,6 +160,7 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
               model,
               ok: true,
               errorCode: null,
+              errorDetail: null,
               latencyMs: result.latencyMs,
               usage: result.usage,
               costMicros: costMicrosOf(model, result.usage),
@@ -171,12 +181,14 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
           } catch (e) {
             if (!(e instanceof LlmError)) throw e;
             lastCode = e.code;
+            lastDetail = e.detail;
             const usage = e.usage ?? ZERO;
             const failed: LlmAttempt = {
               provider: entry.provider.id,
               model,
               ok: false,
               errorCode: e.code,
+              errorDetail: e.detail,
               latencyMs: Math.max(0, Date.now() - started),
               usage,
               costMicros: costMicrosOf(model, usage),
@@ -185,7 +197,13 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
             attempts.push(failed);
             call.afterAttempt?.(failed);
             if (e.code === 'aborted') {
-              throw new LlmGatewayError('aborted', 'aborted by caller', attempts, lastCode);
+              throw new LlmGatewayError(
+                'aborted',
+                'aborted by caller',
+                attempts,
+                lastCode,
+                lastDetail,
+              );
             }
             if (e.code === 'timeout' && clamped) {
               throw new LlmGatewayError(
@@ -193,6 +211,7 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
                 "the caller's deadline expired during the call",
                 attempts,
                 lastCode,
+                lastDetail,
               );
             }
             if (!RETRYABLE.has(e.code)) break;
@@ -202,9 +221,10 @@ export const createLlmGateway = (opts: GatewayOptions): LlmGateway => {
       }
       throw new LlmGatewayError(
         'exhausted',
-        `all LLM providers failed (last: ${lastCode ?? 'unknown'})`,
+        `all LLM providers failed (last: ${lastCode ?? 'unknown'}${lastDetail ? ` — ${lastDetail}` : ''})`,
         attempts,
         lastCode,
+        lastDetail,
       );
     },
   };

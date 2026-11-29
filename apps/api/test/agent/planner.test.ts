@@ -6,9 +6,11 @@ import {
   createContextAssembler,
   DEFAULT_BUDGET,
   guardPlan,
+  renderTools,
   validatePlanOutput,
 } from '../../src/agent/index.js';
 import { fakeError, fakeRaw } from '../../src/llm/index.js';
+import { toolInputValidator, toolOf } from '../../src/tools/index.js';
 import { idOf, scenario, staffCtx, worldOf } from './fixtures.js';
 import { dataOf, fakeGateway, noLlm, planJson } from './plans.js';
 
@@ -100,6 +102,36 @@ describe('central planner: LLM primary, rules@1 fallback (A-002/A-003)', () => {
     );
     expect(r2.degradedReason).toMatch(/^llm_unavailable/);
     expect(r2.plan.proposedActions.map((a) => a.toolId)).toContain('maintenance.create_work_order');
+  });
+
+  it('rules@1 work orders survive the registered input validation used in production', async () => {
+    const snap = await snapshotOf();
+    const r = await createCentralPlanner({ gateway: noLlm(), validator: toolInputValidator }).plan(
+      snap,
+      trigger('The heating is not working at all.'),
+      budget(),
+    );
+    expect(r.plannerId).toBe('rules@1');
+    expect(r.report.dropped).toEqual([]);
+    expect(r.plan.proposedActions.map((a) => a.toolId)).toContain('maintenance.create_work_order');
+    for (const action of r.plan.proposedActions) {
+      expect(toolOf(action.toolId)?.inputSchema.safeParse(action.input).success).toBe(true);
+    }
+  });
+
+  it('renderTools documents exact strict input parameter keys for every registered tool', () => {
+    const rendered = renderTools();
+    for (const entry of TOOL_CATALOGUE) {
+      if (entry.defaultTier === 'forbidden') continue;
+      expect(rendered).toContain(`- ${entry.toolId} `);
+      expect(rendered).toContain('input: {');
+    }
+    expect(rendered).toContain(
+      'maintenance.create_work_order (idempotent; default tier auto_notify) — input: { reservationId: string, unitId: string, description: string }',
+    );
+    expect(rendered).toContain(
+      'locks.get_lock_status (none; default tier safe_auto) — input: { lockId?: string, unitId?: string }',
+    );
   });
 });
 

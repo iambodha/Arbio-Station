@@ -27,6 +27,16 @@ export {
   createRecordingActionPort,
   type FakeWorld,
 } from './fakes.js';
+export {
+  type AnswerGuestInput,
+  answerGuest,
+  answerGuestRules,
+  type GuestAnswer,
+  type GuestAnswerOutput,
+  GuestAnswerOutputSchema,
+  GuestAnswerSchema,
+  hasSecretLeak,
+} from './guest-answer.js';
 export { type IdGen, randomIds, sequentialIds } from './ids.js';
 export {
   createTurnInterpreter,
@@ -45,8 +55,12 @@ export {
   type TurnInterpretation,
   type TurnInterpretationOutput,
   TurnInterpretationOutputSchema,
+  TurnInterpretationSchema,
 } from './interpretation.js';
 export {
+  type CopilotCitation,
+  type CopilotTurn,
+  type CopilotTurnMeta,
   type CopilotTurnStore,
   createPostgresCopilotTurns,
   createPostgresRunStore,
@@ -73,7 +87,7 @@ export {
   type PlanTrigger,
 } from './planner.js';
 export type * from './ports.js';
-export { PROMPT_TEMPLATES } from './prompts.js';
+export { PROMPT_TEMPLATES, renderTools } from './prompts.js';
 export { planWithRules, RULES_PLANNER_ID } from './rules-planner.js';
 export { createInMemoryEventSink, createInMemoryRunStore, type RunStore } from './run-store.js';
 export {

@@ -9,14 +9,57 @@ import type {
   StructuredResult,
 } from './types.js';
 
-/** JSON Schema of a zod schema, as sent to providers that support structured output. */
+/**
+ * Strips DFA state-exploding constraints (`pattern`, `minLength`/`maxLength`, `minItems`/`maxItems`,
+ * `format`, numeric bounds, `propertyNames`, `additionalProperties`) before sending a JSON Schema
+ * to constrained provider decoders (e.g. Gemini `responseJsonSchema`), while keeping full structural
+ * typing (`type`, `properties`, `required`, `enum`, `items`, `anyOf`/`nullable`). Returned JSON is
+ * still strictly validated with `schema.safeParse()` below.
+ */
+export const sanitizeProviderSchema = (node: unknown): Record<string, unknown> => {
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) return {};
+  const raw = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof raw.type === 'string' || Array.isArray(raw.type)) out.type = raw.type;
+  if (typeof raw.nullable === 'boolean') out.nullable = raw.nullable;
+  if (typeof raw.description === 'string') out.description = raw.description;
+  if (Array.isArray(raw.enum)) out.enum = raw.enum;
+  else if ('const' in raw && raw.const !== undefined) out.enum = [raw.const];
+  if (
+    typeof raw.properties === 'object' &&
+    raw.properties !== null &&
+    !Array.isArray(raw.properties)
+  ) {
+    const props: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw.properties as Record<string, unknown>)) {
+      props[k] = sanitizeProviderSchema(v);
+    }
+    out.properties = props;
+    if (Array.isArray(raw.required)) {
+      out.required = raw.required.filter((k): k is string => typeof k === 'string' && k in props);
+    }
+  }
+  if (raw.items !== undefined) {
+    out.items = Array.isArray(raw.items)
+      ? raw.items.map((item) => sanitizeProviderSchema(item))
+      : sanitizeProviderSchema(raw.items);
+  }
+  for (const unionKey of ['anyOf', 'oneOf'] as const) {
+    if (Array.isArray(raw[unionKey])) {
+      out[unionKey] = (raw[unionKey] as unknown[]).map((branch) => sanitizeProviderSchema(branch));
+    }
+  }
+  return out;
+};
+
+/** JSON Schema of a zod schema, sanitized for provider constrained decoding. */
 export const jsonSchemaOf = (schema: z.ZodType): Record<string, unknown> => {
-  const out = z.toJSONSchema(schema, { target: 'draft-2020-12', unrepresentable: 'any' }) as Record<
-    string,
-    unknown
-  >;
-  const { $schema: _drop, ...rest } = out;
-  return rest;
+  const out = z.toJSONSchema(schema, {
+    target: 'draft-2020-12',
+    unrepresentable: 'any',
+    reused: 'inline',
+  });
+  return sanitizeProviderSchema(out);
 };
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/i;

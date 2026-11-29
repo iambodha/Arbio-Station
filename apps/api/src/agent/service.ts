@@ -14,6 +14,7 @@ import {
   type RunBudget,
 } from './budget.js';
 import { AgentError } from './errors.js';
+import { type AnswerGuestInput, answerGuest, type GuestAnswer } from './guest-answer.js';
 import type { IdGen } from './ids.js';
 import {
   createTurnInterpreter,
@@ -86,6 +87,7 @@ export interface IntelligenceService extends AgentRunService {
     budget?: Partial<RunBudget> | BudgetTracker,
   ): Promise<PlanResult>;
   interpretTurn(snapshot: ContextSnapshot, turn: InterpretTurnInput): Promise<InterpretResult>;
+  answerGuest(ctx: RequestContext, input: AnswerGuestInput): Promise<GuestAnswer>;
   postCopilotMessage(
     ctx: RequestContext,
     caseId: CaseId,
@@ -147,6 +149,18 @@ export const createIntelligenceService = (deps: IntelligenceDeps): IntelligenceS
           : createBudgetTracker({ ...DEFAULT_BUDGET, ...(budget as Partial<RunBudget>) }),
       ),
     interpretTurn: (snapshot, turn) => interpreter.interpretTurn(snapshot, turn),
+    async answerGuest(ctx, input) {
+      if (ctx.actor.kind === 'guest' && ctx.actor.reservationId !== input.reservationId) {
+        throw new AgentError('FORBIDDEN', 'Reservation outside guest scope');
+      }
+      const snapshot = await assembler.assembleContext(ctx, {
+        subject: { reservationId: input.reservationId },
+        role: 'guest',
+        purpose: 'answer_question',
+        query: input.question,
+      });
+      return answerGuest(gateway, snapshot, input.question, { language: input.language });
+    },
     async postCopilotMessage(ctx, caseId, req) {
       if (ctx.actor.kind !== 'staff') {
         throw new AgentError('FORBIDDEN', 'the case copilot is for staff');

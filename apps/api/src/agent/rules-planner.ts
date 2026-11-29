@@ -104,10 +104,6 @@ export const planWithRules = (input: RulesPlanInput): PlannerOutput => {
     humanReasonDetail = detail;
   };
 
-  const caseScope = {
-    ...(snapshot.case ? { caseId: snapshot.case.id } : {}),
-    ...(snapshot.subject.problemId ? { problemId: snapshot.subject.problemId } : {}),
-  };
   const priority = PRIORITY_OF[interpretation?.urgency ?? 'low'];
   const active = problems.filter((p) => p.status === 'reported' || p.status === 'still_broken');
   const safety = problems.some((p) => p.safetyRisk) || snapshot.problems.some((p) => p.safetyRisk);
@@ -117,23 +113,25 @@ export const planWithRules = (input: RulesPlanInput): PlannerOutput => {
   }
   const repairs = active.filter((p) => REPAIR.has(p.category));
   if (repairs.length > 0) {
-    actions.push({
-      toolId: 'maintenance.create_work_order',
-      input: {
-        ...caseScope,
-        ...(snapshot.stay?.unitId ? { unitId: snapshot.stay.unitId } : {}),
-        priority: priority ?? 'medium',
-        problems: repairs.map((p) => ({
-          category: p.category,
-          objectLabel: p.object.label,
-          symptom: p.symptom,
-          room: p.room,
-        })),
-      },
-      rationale: `Guest reports ${repairs.map(describe).join('; ')}.`,
-      evidenceIds: evidence,
-      expectedOutcome: 'A maintenance work order exists for the reported fault.',
-    });
+    const description = `Guest reports ${repairs.map(describe).join('; ')}.`;
+    if (snapshot.stay?.reservationId && snapshot.stay.unitId) {
+      actions.push({
+        toolId: 'maintenance.create_work_order',
+        input: {
+          reservationId: snapshot.stay.reservationId,
+          unitId: snapshot.stay.unitId,
+          description: description.slice(0, 2000),
+        },
+        rationale: description,
+        evidenceIds: evidence,
+        expectedOutcome: 'A maintenance work order exists for the reported fault.',
+      });
+    } else {
+      handOff(
+        'low_confidence',
+        'A repair needs a work order, but the reservation/unit scope is missing from the snapshot.',
+      );
+    }
     followups.push({
       kind: 'sla_check',
       dueInMinutes: safety ? 15 : 30,

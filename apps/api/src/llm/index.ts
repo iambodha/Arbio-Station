@@ -27,6 +27,7 @@ export { createOpenAiProvider, type OpenAiClientLike } from './openai.js';
 export {
   costMicrosOf,
   DEFAULT_MODELS,
+  GEMINI_DEFAULT_MODEL,
   type ModelTier,
   moneyOfMicros,
   PRICE_USD_PER_MTOK,
@@ -34,5 +35,10 @@ export {
   TASK_POLICY,
   type TaskPolicy,
 } from './policy.js';
-export { createStructuredProvider, jsonSchemaOf, parseJsonText } from './structured.js';
+export {
+  createStructuredProvider,
+  jsonSchemaOf,
+  parseJsonText,
+  sanitizeProviderSchema,
+} from './structured.js';
 export * from './types.js';

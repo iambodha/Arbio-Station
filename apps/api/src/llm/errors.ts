@@ -27,27 +27,72 @@ export const RETRYABLE: ReadonlySet<LlmErrorCode> = new Set([
  */
 export class LlmError extends Error {
   override readonly name = 'LlmError';
+  readonly detail: string;
   constructor(
     readonly code: LlmErrorCode,
     message: string,
     readonly provider: LlmProviderId | null = null,
     readonly usage: LlmUsage | null = null,
+    readonly status: number | null = null,
   ) {
-    super(redactString(message).slice(0, 500));
+    const clean = redactString(message).slice(0, 500);
+    super(clean);
+    this.detail = clean;
   }
 }
 
+const httpStatus = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 100 && v <= 599 ? v : null;
+
 const statusOf = (e: unknown): number | null => {
   if (typeof e !== 'object' || e === null) return null;
-  const s = (e as { status?: unknown; code?: unknown }).status;
-  return typeof s === 'number' ? s : null;
+  const r = e as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    error?: { code?: unknown; status?: unknown };
+  };
+  return (
+    httpStatus(r.status) ??
+    httpStatus(r.statusCode) ??
+    httpStatus(r.code) ??
+    httpStatus(r.error?.code)
+  );
 };
 
-/** Maps an SDK / network error onto an LlmError (provider-neutral). */
+const upstreamDetailOf = (e: unknown): string => {
+  if (typeof e === 'string') return e;
+  if (typeof e !== 'object' || e === null) return String(e);
+  const r = e as {
+    message?: unknown;
+    body?: unknown;
+    details?: unknown;
+    error?: { message?: unknown; status?: unknown; details?: unknown };
+    cause?: unknown;
+  };
+  const parts: string[] = [];
+  if (typeof r.message === 'string' && r.message.trim()) parts.push(r.message.trim());
+  const nestedMsg = typeof r.error?.message === 'string' ? r.error.message.trim() : '';
+  if (nestedMsg && !parts.some((p) => p.includes(nestedMsg))) parts.push(nestedMsg);
+  const nestedStatus = typeof r.error?.status === 'string' ? r.error.status.trim() : '';
+  if (nestedStatus && !parts.some((p) => p.includes(nestedStatus))) parts.push(nestedStatus);
+  if (parts.length === 0 && typeof r.body === 'string' && r.body.trim()) parts.push(r.body.trim());
+  if (parts.length === 0 && r.cause instanceof Error && r.cause.message.trim()) {
+    parts.push(r.cause.message.trim());
+  }
+  if (parts.length > 0) return parts.join(' — ');
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+};
+
+/** Maps an SDK / network error onto an LlmError (provider-neutral, preserving upstream detail). */
 export const classifyError = (e: unknown, provider: LlmProviderId): LlmError => {
   if (e instanceof LlmError) return e;
   const status = statusOf(e);
-  const message = e instanceof Error ? e.message : String(e);
+  const message = upstreamDetailOf(e);
   const code: LlmErrorCode =
     status === 401 || status === 403
       ? 'auth'
@@ -64,5 +109,6 @@ export const classifyError = (e: unknown, provider: LlmProviderId): LlmError => 
                 : /ECONNRESET|ECONNREFUSED|ENOTFOUND|fetch failed|network/i.test(message)
                   ? 'unavailable'
                   : 'provider_error';
-  return new LlmError(code, `${provider}: ${message}`, provider);
+  const prefix = status !== null ? `${provider} (HTTP ${status})` : provider;
+  return new LlmError(code, `${prefix}: ${message}`, provider, null, status);
 };

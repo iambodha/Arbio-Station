@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  classifyError,
+  costMicrosOf,
   createFakeProvider,
   createGeminiProvider,
   createLlmGateway,
   createLlmGatewayFromEnv,
   createOpenAiProvider,
   createScriptedProvider,
+  DEFAULT_MODELS,
   fakeError,
   fakeHang,
   fakeRaw,
@@ -120,7 +123,24 @@ describe('LLM config from env', () => {
     );
     expect(gw.status).toMatchObject({ available: true });
     expect(gw.modelFor('plan')).toEqual({ provider: 'fake', model: 'gemini-x' });
-    expect(gw.modelFor('interpret_turn')?.model).toBe('gemini-2.5-flash');
+    expect(gw.modelFor('interpret_turn')?.model).toBe('gemini-3.8-flash');
+    expect(gw.modelFor('guest_answer')?.model).toBe('gemini-3.8-flash');
+    expect(gw.modelFor('answer_guest')?.model).toBe('gemini-3.8-flash');
+    expect(DEFAULT_MODELS.gemini).toEqual({
+      reasoning: 'gemini-3.8-flash',
+      fast: 'gemini-3.8-flash',
+    });
+  });
+
+  it('prices gemini-3.8-flash and gemini-2.5-flash-lite so BudgetTracker enforces spend', () => {
+    const flashCost = costMicrosOf('gemini-3.8-flash', {
+      inputTokens: 100_000,
+      outputTokens: 200_000,
+    });
+    expect(flashCost).toBeGreaterThan(0);
+    expect(
+      costMicrosOf('gemini-2.5-flash-lite', { inputTokens: 10_000, outputTokens: 10_000 }),
+    ).toBeGreaterThan(0);
   });
 
   it('accepts GOOGLE_API_KEY, LLM_PROVIDER=openai and LLM_PROVIDER=none', () => {
@@ -256,5 +276,23 @@ describe('provider adapters (injected SDK clients, no network)', () => {
       .catch((x: unknown) => x)) as Error & { code: string };
     expect(e.code).toBe('auth');
     expect(e.message).not.toMatch(/abcdefghijkl|sk-test-123/);
+
+    const err400 = classifyError(
+      Object.assign(
+        new Error(
+          'The specified schema produces a constraint that has too many states for serving.',
+        ),
+        {
+          status: 400,
+          error: { status: 'INVALID_ARGUMENT' },
+        },
+      ),
+      'gemini',
+    );
+    expect(err400.code).toBe('bad_request');
+    expect(err400.status).toBe(400);
+    expect(err400.message).toContain('HTTP 400');
+    expect(err400.message).toContain('too many states for serving');
+    expect(err400.detail).toContain('INVALID_ARGUMENT');
   });
 });

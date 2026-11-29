@@ -2,6 +2,7 @@ import {
   type ActorRef,
   type AgentRun,
   AgentRunSchema,
+  type AgentRunStep,
   AgentRunStepSchema,
   type AgentStreamEvent,
   AgentStreamEventSchema,
@@ -12,6 +13,7 @@ import {
   type TenantId,
 } from '@arbio-station/contracts';
 import { and, asc, desc, eq, gt, inArray, type SQL, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import type { RunStore } from './run-store.js';
 import { agentCopilotTurns, agentRunFrames, agentRunSteps, agentRuns } from './schema.js';
@@ -246,9 +248,49 @@ export const createPostgresRunStore = (db: Db): DurableRunStore => {
   };
 };
 
+export interface CopilotCitation {
+  readonly evidenceId: string;
+  readonly sourceId: string;
+  readonly title: string;
+}
+
+export interface CopilotTurnMeta {
+  readonly runId?: string | null | undefined;
+  readonly citations?: readonly CopilotCitation[] | undefined;
+  readonly steps?: readonly AgentRunStep[] | undefined;
+  readonly unsupportedClaims?: readonly string[] | undefined;
+  readonly proposedActionIds?: readonly string[] | undefined;
+}
+
+export type CopilotTurn = ConversationTurn & CopilotTurnMeta;
+
+const CopilotCitationSchema = z.object({
+  evidenceId: z.string(),
+  sourceId: z.string(),
+  title: z.string(),
+});
+
+const parseStoredCitations = (raw: unknown): CopilotCitation[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const parsed = z.array(CopilotCitationSchema).safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+};
+
+const parseStoredSteps = (raw: unknown): AgentRunStep[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const parsed = z.array(AgentRunStepSchema).safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+};
+
+const parseStringArray = (raw: unknown): string[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const parsed = z.array(z.string()).safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+};
+
 /** The case copilot transcript store (agent_copilot_turns). */
 export interface CopilotTurnStore {
-  turns(tenantId: TenantId, conversationId: string): Promise<ConversationTurn[]>;
+  turns(tenantId: TenantId, conversationId: string): Promise<CopilotTurn[]>;
   /**
    * Inserts a staff turn unless its (conversation, turn id) exists: atomic acceptance of a
    * clientMessageId. When it exists, returns its run id (null = its run is still being started).
@@ -267,8 +309,13 @@ export interface CopilotTurnStore {
   ): Promise<void>;
   /** Drops an accepted turn whose run could not be started (the client may retry). */
   release(tenantId: TenantId, conversationId: string, turnId: string): Promise<void>;
-  /** Adds a turn (the assistant's answer) unless it is already there. */
-  add(tenantId: TenantId, turn: ConversationTurn, runId: string | null): Promise<void>;
+  /** Adds a turn (the assistant's answer, with citations, steps and runId) unless already present. */
+  add(
+    tenantId: TenantId,
+    turn: ConversationTurn & Partial<CopilotTurnMeta>,
+    runId: string | null,
+    meta?: CopilotTurnMeta,
+  ): Promise<void>;
 }
 
 export const createPostgresCopilotTurns = (db: Db): CopilotTurnStore => {
@@ -284,10 +331,66 @@ export const createPostgresCopilotTurns = (db: Db): CopilotTurnStore => {
       .values({ tenantId, conversationId: turn.conversationId, turnId: turn.id, runId, turn })
       .onConflictDoNothing()
       .returning({ position: agentCopilotTurns.position });
+
+  const loadRunExtras = async (
+    runIds: readonly string[],
+  ): Promise<{
+    frames: Map<
+      string,
+      {
+        citations: CopilotCitation[];
+        unsupportedClaims: string[];
+        proposedActionIds: string[];
+      }
+    >;
+    steps: Map<string, AgentRunStep[]>;
+  }> => {
+    const frames = new Map<
+      string,
+      {
+        citations: CopilotCitation[];
+        unsupportedClaims: string[];
+        proposedActionIds: string[];
+      }
+    >();
+    const steps = new Map<string, AgentRunStep[]>();
+    if (runIds.length === 0) return { frames, steps };
+    const [frameRows, stepRows] = await Promise.all([
+      db
+        .select({ runId: agentRunFrames.runId, frame: agentRunFrames.frame })
+        .from(agentRunFrames)
+        .where(inArray(agentRunFrames.runId, [...runIds]))
+        .orderBy(asc(agentRunFrames.position)),
+      db
+        .select({ runId: agentRunSteps.runId, step: agentRunSteps.step })
+        .from(agentRunSteps)
+        .where(inArray(agentRunSteps.runId, [...runIds]))
+        .orderBy(asc(agentRunSteps.seq)),
+    ]);
+    for (const row of frameRows) {
+      const parsed = AgentStreamEventSchema.safeParse(row.frame);
+      if (parsed.success && parsed.data.type === 'copilot.message') {
+        frames.set(row.runId, {
+          citations: parsed.data.data.citations,
+          unsupportedClaims: parsed.data.data.unsupportedClaims,
+          proposedActionIds: parsed.data.data.proposedActionIds,
+        });
+      }
+    }
+    for (const row of stepRows) {
+      const parsed = AgentRunStepSchema.safeParse(row.step);
+      if (!parsed.success) continue;
+      const list = steps.get(row.runId) ?? [];
+      list.push(parsed.data);
+      steps.set(row.runId, list);
+    }
+    return { frames, steps };
+  };
+
   return {
     async turns(tenantId, conversationId) {
       const rows = await db
-        .select({ turn: agentCopilotTurns.turn })
+        .select({ turn: agentCopilotTurns.turn, runId: agentCopilotTurns.runId })
         .from(agentCopilotTurns)
         .where(
           and(
@@ -296,14 +399,67 @@ export const createPostgresCopilotTurns = (db: Db): CopilotTurnStore => {
           ),
         )
         .orderBy(asc(agentCopilotTurns.position));
-      return rows.map((r) => ConversationTurnSchema.parse(r.turn));
+      const decoded = rows.map((r) => {
+        const base = ConversationTurnSchema.parse(r.turn);
+        const raw = (typeof r.turn === 'object' && r.turn !== null ? r.turn : {}) as Record<
+          string,
+          unknown
+        >;
+        const effectiveRunId =
+          r.runId ??
+          (typeof raw.runId === 'string' ? raw.runId : null) ??
+          (base.speaker === 'assistant' && base.speakerRef.kind === 'agent'
+            ? base.speakerRef.id
+            : null);
+        return {
+          base,
+          effectiveRunId,
+          citations: parseStoredCitations(raw.citations),
+          steps: parseStoredSteps(raw.steps),
+          unsupportedClaims: parseStringArray(raw.unsupportedClaims),
+          proposedActionIds: parseStringArray(raw.proposedActionIds),
+        };
+      });
+      const hydrateIds = [
+        ...new Set(
+          decoded
+            .filter(
+              (d) =>
+                d.base.speaker === 'assistant' &&
+                d.effectiveRunId !== null &&
+                (d.citations === undefined || d.steps === undefined),
+            )
+            .map((d) => d.effectiveRunId as string),
+        ),
+      ];
+      const hydrated = await loadRunExtras(hydrateIds);
+      return decoded.map((d): CopilotTurn => {
+        if (d.base.speaker !== 'assistant') {
+          return d.effectiveRunId ? { ...d.base, runId: d.effectiveRunId } : d.base;
+        }
+        const fromFrame = d.effectiveRunId ? hydrated.frames.get(d.effectiveRunId) : undefined;
+        const fromSteps = d.effectiveRunId ? hydrated.steps.get(d.effectiveRunId) : undefined;
+        const citations = d.citations ?? fromFrame?.citations ?? [];
+        const steps = d.steps ?? fromSteps ?? [];
+        const unsupportedClaims = d.unsupportedClaims ?? fromFrame?.unsupportedClaims;
+        const proposedActionIds = d.proposedActionIds ?? fromFrame?.proposedActionIds;
+        return {
+          ...d.base,
+          runId: d.effectiveRunId,
+          citations,
+          steps,
+          ...(unsupportedClaims !== undefined ? { unsupportedClaims } : {}),
+          ...(proposedActionIds !== undefined ? { proposedActionIds } : {}),
+        };
+      });
     },
     async accept(tenantId, turn) {
-      if ((await insert(tenantId, turn, null)).length > 0) return { created: true };
+      const base = ConversationTurnSchema.parse(turn);
+      if ((await insert(tenantId, base, null)).length > 0) return { created: true };
       const [row] = await db
         .select({ runId: agentCopilotTurns.runId })
         .from(agentCopilotTurns)
-        .where(key(tenantId, turn.conversationId, turn.id))
+        .where(key(tenantId, base.conversationId, base.id))
         .limit(1);
       return { created: false, runId: row?.runId ?? null };
     },
@@ -316,8 +472,51 @@ export const createPostgresCopilotTurns = (db: Db): CopilotTurnStore => {
     async release(tenantId, conversationId, turnId) {
       await db.delete(agentCopilotTurns).where(key(tenantId, conversationId, turnId));
     },
-    async add(tenantId, turn, runId) {
-      await insert(tenantId, turn, runId);
+    async add(tenantId, turn, runId, meta) {
+      const base = ConversationTurnSchema.parse(turn);
+      const effectiveRunId =
+        runId ??
+        meta?.runId ??
+        turn.runId ??
+        (base.speaker === 'assistant' && base.speakerRef.kind === 'agent'
+          ? base.speakerRef.id
+          : null);
+      let citations = meta?.citations ?? turn.citations;
+      let steps = meta?.steps ?? turn.steps;
+      let unsupportedClaims = meta?.unsupportedClaims ?? turn.unsupportedClaims;
+      let proposedActionIds = meta?.proposedActionIds ?? turn.proposedActionIds;
+      if (
+        base.speaker === 'assistant' &&
+        effectiveRunId &&
+        (citations === undefined || steps === undefined)
+      ) {
+        const hydrated = await loadRunExtras([effectiveRunId]);
+        const fromFrame = hydrated.frames.get(effectiveRunId);
+        citations ??= fromFrame?.citations ?? [];
+        unsupportedClaims ??= fromFrame?.unsupportedClaims;
+        proposedActionIds ??= fromFrame?.proposedActionIds;
+        steps ??= hydrated.steps.get(effectiveRunId) ?? [];
+      }
+      const stored = (
+        base.speaker === 'assistant' ||
+        effectiveRunId !== null ||
+        citations !== undefined ||
+        steps !== undefined
+          ? {
+              ...base,
+              ...(effectiveRunId ? { runId: effectiveRunId } : {}),
+              ...(citations !== undefined ? { citations: [...citations] } : {}),
+              ...(steps !== undefined ? { steps: [...steps] } : {}),
+              ...(unsupportedClaims !== undefined
+                ? { unsupportedClaims: [...unsupportedClaims] }
+                : {}),
+              ...(proposedActionIds !== undefined
+                ? { proposedActionIds: [...proposedActionIds] }
+                : {}),
+            }
+          : base
+      ) as ConversationTurn;
+      await insert(tenantId, stored, effectiveRunId);
     },
   };
 };

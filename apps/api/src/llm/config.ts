@@ -1,7 +1,7 @@
 import { createLlmGateway, type GatewayProvider, type LlmGateway } from './gateway.js';
 import { createGeminiProvider } from './gemini.js';
 import { createOpenAiProvider } from './openai.js';
-import { DEFAULT_MODELS } from './policy.js';
+import { DEFAULT_MODELS, GEMINI_DEFAULT_MODEL } from './policy.js';
 import type { LlmProvider } from './types.js';
 
 /**
@@ -49,8 +49,8 @@ export const createLlmGatewayFromEnv = (
   };
   const models = {
     gemini: {
-      reasoning: nonEmpty(env.GEMINI_MODEL) ?? DEFAULT_MODELS.gemini.reasoning,
-      fast: nonEmpty(env.GEMINI_FAST_MODEL) ?? DEFAULT_MODELS.gemini.fast,
+      reasoning: nonEmpty(env.GEMINI_MODEL) ?? GEMINI_DEFAULT_MODEL,
+      fast: nonEmpty(env.GEMINI_FAST_MODEL) ?? GEMINI_DEFAULT_MODEL,
     },
     openai: {
       reasoning: nonEmpty(env.OPENAI_MODEL) ?? DEFAULT_MODELS.openai.reasoning,

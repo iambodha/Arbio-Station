@@ -77,6 +77,7 @@ export const attemptStep = (
         promptTemplateId: template,
         ok: a.ok,
         errorCode: a.errorCode,
+        ...(a.errorDetail ? { errorDetail: a.errorDetail } : {}),
         fallback: a.fallback,
         inputTokens: a.usage.inputTokens,
         outputTokens: a.usage.outputTokens,

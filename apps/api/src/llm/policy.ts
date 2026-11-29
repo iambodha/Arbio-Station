@@ -34,6 +34,22 @@ export const TASK_POLICY: Readonly<Record<LlmTask, TaskPolicy>> = {
     maxOutputTokens: 2048,
     promptTemplateId: 'interpret_turn@1',
   },
+  guest_answer: {
+    tier: 'fast',
+    timeoutMs: 12_000,
+    retries: 1,
+    temperature: 0,
+    maxOutputTokens: 2048,
+    promptTemplateId: 'guest_answer@1',
+  },
+  answer_guest: {
+    tier: 'fast',
+    timeoutMs: 12_000,
+    retries: 1,
+    temperature: 0,
+    maxOutputTokens: 2048,
+    promptTemplateId: 'guest_answer@1',
+  },
   copilot_answer: {
     tier: 'reasoning',
     timeoutMs: 30_000,
@@ -46,9 +62,12 @@ export const TASK_POLICY: Readonly<Record<LlmTask, TaskPolicy>> = {
 
 export type ProviderModels = Readonly<Record<ModelTier, string>>;
 
+/** Gemini 2.5 Pro/Flash are retired for new users; default all Gemini tiers to gemini-3.8-flash. */
+export const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash';
+
 /** Defaults when GEMINI_MODEL / OPENAI_MODEL (+ *_FAST_MODEL) are not set. */
 export const DEFAULT_MODELS: Readonly<Record<Exclude<LlmProviderId, 'fake'>, ProviderModels>> = {
-  gemini: { reasoning: 'gemini-2.5-pro', fast: 'gemini-2.5-flash' },
+  gemini: { reasoning: GEMINI_DEFAULT_MODEL, fast: GEMINI_DEFAULT_MODEL },
   openai: { reasoning: 'gpt-4.1', fast: 'gpt-4.1-mini' },
 };
 
@@ -58,8 +77,11 @@ export const DEFAULT_MODELS: Readonly<Record<Exclude<LlmProviderId, 'fake'>, Pro
  * pricing pages when models change.
  */
 export const PRICE_USD_PER_MTOK: Readonly<Record<string, readonly [number, number]>> = {
+  'gemini-3.8-flash': [0.3, 2.5],
+  'gemini-3.8-pro': [1.25, 10],
   'gemini-2.5-pro': [1.25, 10],
   'gemini-2.5-flash': [0.3, 2.5],
+  'gemini-2.5-flash-lite': [0.1, 0.4],
   'gpt-4.1': [2, 8],
   'gpt-4.1-mini': [0.4, 1.6],
   'fake-model': [1, 1],

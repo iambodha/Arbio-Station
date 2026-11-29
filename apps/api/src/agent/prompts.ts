@@ -33,15 +33,61 @@ const CITATION_RULES = [
 const AUTHORITY_RULES = [
   'You PROPOSE; you never execute and you never decide authority. A separate policy engine',
   'decides whether a proposed tool call runs automatically, needs approval or is forbidden.',
-  'Only propose tools from the catalogue below, with structured inputs (ids, enums, short',
-  'values; no URLs, commands or free-form instructions). Use only ids from the data for',
-  'caseId / problemId / reservationId / unitId / propertyId.',
+  'Only propose tools from the catalogue below, passing ONLY the exact input parameter keys',
+  'shown for that tool (strict object validation: never add extra keys such as caseId, problemId',
+  'or priority). Copy reservationId and unitId verbatim from stay in <station_data>; no URLs',
+  '(except web_search.inspect_public_page), commands or free-form instructions.',
 ].join(' ');
 
-const toolList = () =>
-  TOOL_CATALOGUE.map((t) => `- ${t.toolId} (${t.sideEffect}; default tier ${t.defaultTier})`).join(
-    '\n',
-  );
+const TOOL_INPUT_SIGNATURES: Readonly<Record<string, string>> = {
+  'comms.send_guest_message':
+    '{ reservationId: string, channel: "sms"|"whatsapp"|"email"|"ota_message", text: string, conversationId?: string }',
+  'comms.share_self_help_tip':
+    '{ reservationId: string, channel: "sms"|"whatsapp"|"email"|"ota_message", text: string, conversationId?: string }',
+  'comms.contact_owner':
+    '{ reservationId: string, channel: "sms"|"whatsapp"|"email"|"ota_message", text: string, conversationId?: string }',
+  'maintenance.create_work_order': '{ reservationId: string, unitId: string, description: string }',
+  'maintenance.dispatch_field_ops':
+    '{ reservationId: string, unitId: string, description: string }',
+  'maintenance.replace_equipment': '{ reservationId: string, unitId: string, description: string }',
+  'maintenance.change_to_flat': '{ reservationId: string, unitId: string, description: string }',
+  'maintenance.get_work_order': '{ reservationId: string, providerRef: string }',
+  'vendor.book_technician':
+    '{ reservationId: string, unitId: string, description: string, amountEur: number }',
+  'vendor.book_hotel':
+    '{ reservationId: string, unitId: string, description: string, amountEur: number }',
+  'locks.resend_access_code': '{ reservationId: string, lockId: string }',
+  'locks.send_backup_key_code': '{ reservationId: string, lockId: string }',
+  'locks.release_backup_code': '{ reservationId: string, lockId: string }',
+  'locks.remote_unlock': '{ reservationId: string, lockId: string }',
+  'locks.get_lock_status': '{ lockId?: string, unitId?: string }',
+  'pms.approve_late_checkout': '{ reservationId: string, until: string (ISO-8601 UTC) }',
+  'pms.approve_early_checkin': '{ reservationId: string, from: string (ISO-8601 UTC) }',
+  'pms.extend_stay':
+    '{ reservationId: string, unitId: string, from: string (ISO-8601 UTC), to: string (ISO-8601 UTC) }',
+  'pms.relocate_guest':
+    '{ reservationId: string, unitId: string, from: string (ISO-8601 UTC), to: string (ISO-8601 UTC) }',
+  'pms.block_calendar':
+    '{ reservationId: string, unitId: string, from: string (ISO-8601 UTC), to: string (ISO-8601 UTC) }',
+  'pms.cancel_reservation': '{ reservationId: string }',
+  'pms.get_reservation': '{ reservationId: string }',
+  'payments.offer_compensation':
+    '{ reservationId: string, amountEur: number (0 < amountEur <= 500), reason: string }',
+  'payments.refund':
+    '{ reservationId: string, amountEur: number (0 < amountEur <= 500), reason: string }',
+  'web_search.search_public_web': '{ query: string }',
+  'web_search.inspect_public_page': '{ url: string (https://...) }',
+};
+
+export const renderTools = (): string =>
+  TOOL_CATALOGUE.filter((t) => t.defaultTier !== 'forbidden')
+    .map(
+      (t) =>
+        `- ${t.toolId} (${t.sideEffect}; default tier ${t.defaultTier}) — input: ${TOOL_INPUT_SIGNATURES[t.toolId] ?? '{ reservationId: string }'}`,
+    )
+    .join('\n');
+
+const toolList = renderTools;
 
 /**
  * Compact, deterministic JSON view of the snapshot for the model. Every string in it gets a

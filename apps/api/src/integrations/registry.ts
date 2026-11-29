@@ -119,6 +119,14 @@ export class Simulator implements Adapter {
               .map((r) => r.resourceId)
           : [];
       if (input.reservationId) relevantReservations.push(String(input.reservationId));
+      const inputLockId =
+        this.capability === 'locks'
+          ? String(
+              input.lockId ??
+                this.data.resolveUnit(String(input.unitId ?? ''))?.smartLockIds[0] ??
+                '',
+            )
+          : '';
       const ledger = await tx
         .select()
         .from(adapterEffects)
@@ -129,9 +137,7 @@ export class Simulator implements Adapter {
               relevantReservations.length
                 ? inArray(sql`${adapterEffects.input}->>'reservationId'`, relevantReservations)
                 : undefined,
-              input.lockId
-                ? sql`${adapterEffects.input}->>'lockId' = ${String(input.lockId)}`
-                : undefined,
+              inputLockId ? sql`${adapterEffects.input}->>'lockId' = ${inputLockId}` : undefined,
               targetUnit
                 ? sql`${adapterEffects.receipt}->'result'->>'unitId' = ${targetUnit}`
                 : undefined,
@@ -164,7 +170,7 @@ export class Simulator implements Adapter {
       };
       if (this.capability === 'web_search') reject('simulator_has_no_public_web_evidence');
       if (this.capability === 'locks') {
-        const lock = this.data.smartLock(String(input.lockId));
+        const lock = inputLockId ? this.data.smartLock(inputLockId) : undefined;
         if (!lock) reject('lock_not_found');
         else {
           if (tool.sideEffect === 'none')
@@ -174,7 +180,7 @@ export class Simulator implements Adapter {
             ledger.some(
               (e) =>
                 e.toolId === 'locks.remote_unlock' &&
-                e.input.lockId === input.lockId &&
+                e.input.lockId === inputLockId &&
                 e.receipt.status === 'completed',
             )
           )
@@ -183,7 +189,7 @@ export class Simulator implements Adapter {
           if (
             tool.sideEffect !== 'none' &&
             !this.data
-              .unitIdsForLock(String(input.lockId))
+              .unitIdsForLock(inputLockId)
               .some((u) => this.data.reservation(String(input.reservationId))?.unitResourceId === u)
           )
             reject('lock_reservation_mismatch');

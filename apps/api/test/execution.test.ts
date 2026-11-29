@@ -37,7 +37,10 @@ const data = {
   unitIdsForLock: () => ['unt-000000000001'],
   buildingIdOf: () => 'bld-000000000001',
   propertyIdOf: () => 'prp-000000000001',
-  resolveUnit: () => ({ region: { propertyManagementTeam: 'property_management_de' } }),
+  resolveUnit: () => ({
+    region: { propertyManagementTeam: 'property_management_de' },
+    smartLockIds: ['slk-000000000001'],
+  }),
 } as unknown as ArbioDataSource;
 
 describe('durable execution', () => {
@@ -180,6 +183,17 @@ describe('durable execution', () => {
         .from(adapterEffects)
         .where(eq(adapterEffects.tenantId, 'ten_00000002')),
     ).toHaveLength(3);
+  });
+  it('resolves a unit-scoped lock status read to the unit smart lock', async () => {
+    const tool = toolOf('locks.get_lock_status');
+    if (!tool) throw new Error('Missing lock status tool');
+    const receipt = await new Simulator(database.db, 'ten_00000002', 'locks', data, now).invoke(
+      tool,
+      { unitId: 'unt-000000000001' },
+      'lock-unit-read',
+    );
+    expect(receipt.status).toBe('completed');
+    expect(receipt.result).toMatchObject({ batteryLevel: 55 });
   });
   it('reclaims an expired lease and fences completion from its previous owner', async () => {
     await enqueue(database.db, 'ten_lease0001', 'test', 'lease', {}, now());

@@ -217,7 +217,10 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
         unitId: stay.unit?.id ?? unitId,
         propertyId: stay.property?.id ?? c?.scope.propertyId ?? null,
         text: queryText,
-        sourceTypes: null,
+        sourceTypes:
+          role === 'guest' && req.purpose === 'answer_question'
+            ? ['reservation', 'property', 'unit', 'knowledge_article', 'policy']
+            : null,
         limit: limits.evidence,
       };
       const ranked = await timed(
