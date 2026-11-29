@@ -42,9 +42,14 @@ const sameActor = (ctx: RequestContext, run: AgentRun): boolean => {
   return run.requestedBy.kind === me.kind && run.requestedBy.id === me.id;
 };
 
-/** Copilot runs are a staff member's own conversation; plan runs are visible tenant-wide. */
-const visible = (ctx: RequestContext, run: AgentRun): boolean =>
-  run.trigger.kind !== 'copilot_message' || sameActor(ctx, run);
+/**
+ * Who may see a run, given the cases the caller may read: a run on a case follows the case's
+ * tenant/team access (CaseService.snapshot rule); a copilot run is additionally its requester's
+ * own conversation; a run without a case only its requester's.
+ */
+const visible = (ctx: RequestContext, run: AgentRun, readableCases: ReadonlySet<string>) =>
+  (run.trigger.kind !== 'copilot_message' || sameActor(ctx, run)) &&
+  (run.caseId ? readableCases.has(run.caseId) : sameActor(ctx, run));
 
 /**
  * v1 routes of the `agent` module (x-module: agent in docs/api/openapi.yaml).
@@ -58,9 +63,20 @@ export const agentRoutes = (deps: AppDeps): Router => {
   const { cases, intelligence, runs, copilot } = ops;
   const keepAlive = deps.heartbeatMs ? { keepAliveMs: deps.heartbeatMs } : {};
 
+  /** The runs of `list` the caller may see (filtered before any pagination). */
+  const visibleRuns = async (ctx: RequestContext, list: readonly AgentRun[]) => {
+    const readable = await cases.visibleCaseIds(
+      ctx,
+      list.flatMap((run) => (run.caseId ? [run.caseId] : [])),
+    );
+    return list.filter((run) => visible(ctx, run, readable));
+  };
+
+  /** One run, or 404 when it is not visible (another team's or tenant's case: no existence leak). */
   const visibleRun = async (ctx: RequestContext, runId: string) => {
     const view = await intelligence.getRun(ctx, runId);
-    if (!visible(ctx, view.run)) throw new AgentError('NOT_FOUND', 'run not found');
+    if ((await visibleRuns(ctx, [view.run])).length === 0)
+      throw new AgentError('NOT_FOUND', 'run not found');
     return view;
   };
 
@@ -124,10 +140,11 @@ export const agentRoutes = (deps: AppDeps): Router => {
         conversationId?: string;
         status?: z.infer<typeof AgentRunStatusSchema>;
       }>(req, 'listAgentRuns');
-      const list = (await intelligence.listRuns(ctx, { caseId: q.caseId ?? null }))
+      const list = (
+        await visibleRuns(ctx, await intelligence.listRuns(ctx, { caseId: q.caseId ?? null }))
+      )
         .filter(
           (run) =>
-            visible(ctx, run) &&
             (!q.conversationId || run.conversationId === q.conversationId) &&
             (!q.status || run.status === q.status),
         )

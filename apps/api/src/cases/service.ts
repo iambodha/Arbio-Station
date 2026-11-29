@@ -749,6 +749,30 @@ export class CaseService {
     return ProblemSchema.parse(row.problem);
   }
 
+  /**
+   * The subset of `caseIds` the caller may read (same tenant/team rule as snapshot()), in one
+   * indexed query. Lists of records hanging off cases (agent runs) filter with this.
+   */
+  async visibleCaseIds(ctx: RequestContext, caseIds: readonly string[]): Promise<Set<string>> {
+    ensureScope(ctx, 'cases:read');
+    if (ctx.actor.kind === 'guest' || caseIds.length === 0) return new Set();
+    const rows = await this.options.db
+      .select({ snapshot: caseSnapshots.snapshot })
+      .from(caseSnapshots)
+      .where(
+        and(
+          eq(caseSnapshots.tenantId, ctx.tenantId),
+          inArray(caseSnapshots.caseId, [...new Set(caseIds)]),
+        ),
+      );
+    return new Set(
+      rows
+        .map((r) => OperationsSnapshotSchema.parse(r.snapshot).case)
+        .filter((c) => canAccess(ctx, c))
+        .map((c) => c.id),
+    );
+  }
+
   /** Domain events of a case after `afterSeq`, oldest first (case stream replay). */
   async events(
     ctx: RequestContext,

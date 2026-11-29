@@ -128,6 +128,45 @@ describe('/v1 agent routes', () => {
     );
   });
 
+  it("another team's staff cannot list, read, stream or cancel a case's runs (404, nothing leaks)", async () => {
+    const res = await s.call('POST', `/v1/cases/${caseId}/agent-runs`, s.member, {
+      purpose: 'investigate',
+      instruction: 'Secret instruction for the case team only',
+    });
+    expect(res.status).toBe(202);
+    const { runId } = AgentRunAcceptedSchema.parse(await res.json()).run;
+    // The case itself is refused to the outsider (case read rule)…
+    expect((await s.call('GET', `/v1/cases/${caseId}`, s.outsider)).status).toBe(403);
+    // …and so is every run on it: absent from lists, 404 on get / stream / cancel.
+    for (const path of ['/v1/agent-runs', `/v1/agent-runs?caseId=${caseId}`]) {
+      const page = AgentRunSummaryPageSchema.parse(
+        await (await s.call('GET', path, s.outsider)).json(),
+      );
+      expect(page.data.map((r) => r.runId)).not.toContain(runId);
+    }
+    const got = await s.call('GET', `/v1/agent-runs/${runId}`, s.outsider);
+    expect(got.status).toBe(404);
+    expect(await got.text()).not.toContain('Secret instruction');
+    await expectProblem(
+      await s.call('GET', `/v1/agent-runs/${runId}/events`, s.outsider),
+      404,
+      'not_found',
+      'streamAgentRunEvents',
+    );
+    await expectProblem(
+      await s.call('POST', `/v1/agent-runs/${runId}/cancel`, s.outsider, {}),
+      404,
+      'not_found',
+      'cancelAgentRun',
+    );
+    // The case team still sees it.
+    expect((await s.call('GET', `/v1/agent-runs/${runId}`, s.member)).status).toBe(200);
+    const list = AgentRunSummaryPageSchema.parse(
+      await (await s.call('GET', '/v1/agent-runs', s.lead)).json(),
+    );
+    expect(list.data.map((r) => r.runId)).toContain(runId);
+  });
+
   it('postCopilotMessage → 202; copilot frames stream; the transcript lists both turns; replay is idempotent', async () => {
     const abort = new AbortController();
     const events = await stream(`/v1/cases/${caseId}/copilot/events`, s.member, abort.signal);
