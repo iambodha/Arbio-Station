@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { LiveServerMessage, type LiveCallbacks, type LiveConnectConfig, type LiveSendToolResponseParameters } from '@google/genai';
 import type { SourceReference } from '@arbio-station/voice-protocol';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
-import { createFakeContext, createFakeProviders, DEMO_UNIT } from '../../packages/core/src/testing/fakes';
+import { createFakeContext, createFakeProviders, SYNTHETIC_UNIT } from '../../packages/core/src/testing/fakes';
 import { connectVoice } from '../../packages/providers/src/voice';
 
-const publicFact: SourceReference = { id: 'approved-blankets', title: 'Synthetic house guide', unitId: DEMO_UNIT, version: '1', excerpt: 'Spare blankets are in the bedroom wardrobe.', kind: 'house', maySpeak: true, mayDisplay: true };
+const publicFact: SourceReference = { id: 'approved-blankets', title: 'Synthetic house guide', unitId: SYNTHETIC_UNIT, version: '1', excerpt: 'Spare blankets are in the bedroom wardrobe.', kind: 'house', maySpeak: true, mayDisplay: true };
 
 function harness(search: (query: string, unitId: string) => Promise<SourceReference[]>) {
   const providers = createFakeProviders();
@@ -22,7 +22,7 @@ function harness(search: (query: string, unitId: string) => Promise<SourceRefere
       return { sendRealtimeInput: () => undefined, sendClientContent: () => undefined, sendToolResponse: response => responses.push(response), close: () => undefined };
     }
   });
-  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: 'http://localhost:5173' });
+  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: SYNTHETIC_UNIT, webOrigin: 'http://localhost:5173' });
   return {
     controller, providers, responses, providerTranscripts,
     config: () => liveConfig,
@@ -60,7 +60,7 @@ describe('production voice adapter ↔ core context lookup', () => {
       h.controller.store.join(session.id, 'guest'); await h.controller.runtime(session.id).participantJoined();
       h.call('real-call-1');
       await vi.waitFor(() => expect(h.responses).toHaveLength(1));
-      expect(search).toHaveBeenCalledWith('Where are the spare blankets?', DEMO_UNIT);
+      expect(search).toHaveBeenCalledWith('Where are the spare blankets?', SYNTHETIC_UNIT, session.id);
       expect(h.providers.supervisorCalls).toHaveLength(0);
       const response = h.responses[0]!.functionResponses;
       expect(JSON.stringify(response)).toContain('real-call-1');

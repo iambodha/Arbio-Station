@@ -2,9 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearTavilyCache,
   extractPublicPageWithFetch,
-  getQontextIntegrationStatus,
-  searchPublicWebWithFetch,
-  searchQontext
+  searchPublicWebWithFetch
 } from './index.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -211,22 +209,5 @@ describe('optional Tavily adapter', () => {
     expect(extracted).toHaveLength(1);
     expect(extracted[0]?.url).toBe('https://cafe-kornfeld.example.com/menu');
     expect(extracted[0]?.excerpt).toContain('Open Sundays until 13:00');
-  });
-});
-
-describe('Qontext adapter boundary', () => {
-  it('reports unconfigured and configured-but-unverified states honestly without probing the network', () => {
-    expect(getQontextIntegrationStatus()).toMatchObject({ configured: false, state: 'unconfigured' });
-    expect(getQontextIntegrationStatus({ apiKey: 'dummy-qontext-key', apiUrl: 'https://qontext.example.invalid' }))
-      .toMatchObject({ configured: false, state: 'unsupported-unverified-contract' });
-    expect(getQontextIntegrationStatus({ apiKey: 'dummy-qontext-key', apiUrl: 'https://user:password@example.com' }))
-      .toMatchObject({ configured: false, state: 'invalid-url' });
-  });
-
-  it('fails closed instead of inventing a Qontext search endpoint', async () => {
-    await expect(searchQontext({ apiKey: 'dummy-qontext-key', apiUrl: 'https://qontext.example.invalid' }, 'blankets', 'demo-unit-01'))
-      .rejects.toMatchObject({ code: 'QONTEXT_UNSUPPORTED' });
-    await expect(searchQontext({}, 'blankets', 'demo-unit-01'))
-      .rejects.toMatchObject({ code: 'QONTEXT_UNCONFIGURED' });
   });
 });

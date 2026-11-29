@@ -2,7 +2,7 @@
  * Test doubles for provider/context ports. Dummy data only; no network, no credentials.
  */
 import type {
-  AudioInput, ContextRepository, DocumentDisclosure, Guidance, KnowledgeDocument, Language, ProviderCallbacks, ProviderHealth, Role,
+  AudioInput, ContextRepository, Guidance, Language, ProviderCallbacks, ProviderHealth, Role,
   SourceReference, SupervisorInput, SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection
 } from '@arbio-station/voice-protocol';
 import type { ContextPort, ProviderPort } from '../ports';
@@ -86,57 +86,32 @@ export function createFakeProviders(caps: Partial<ProviderPort['capabilities']> 
   return fake;
 }
 
-export const DEMO_UNIT = 'demo-unit-01';
+export const SYNTHETIC_UNIT = 'synthetic-unit-01';
 
 export const wifiSource: SourceReference = {
-  id: 'src-wifi', title: 'Synthetic house guide', page: 2, unitId: DEMO_UNIT, version: 'v1',
+  id: 'src-wifi', title: 'Synthetic house guide', page: 2, unitId: SYNTHETIC_UNIT, version: 'v1',
   excerpt: 'Wi-Fi network DUMMY-NET.', kind: 'house', maySpeak: true, mayDisplay: true
 };
 export const privateHistory: SourceReference = {
-  id: 'src-history', title: 'Synthetic history', unitId: DEMO_UNIT, version: 'v1',
+  id: 'src-history', title: 'Synthetic history', unitId: SYNTHETIC_UNIT, version: 'v1',
   excerpt: 'Earlier synthetic case.', kind: 'history', maySpeak: false, mayDisplay: false
 };
 export const otherUnitSource: SourceReference = { ...wifiSource, id: 'src-other', unitId: 'other-unit' };
 
 export interface FakeContext extends ContextPort {
   sources: SourceReference[];
-  documents: KnowledgeDocument[];
-  searches: { query: string; unitId: string }[];
-  approvals: { id: string; unitId: string; disclosure?: DocumentDisclosure }[];
-  /** Thrown by the next ingest/approve call (e.g. a coded repository error). */
-  failNextIngest?: unknown;
-  failNextApprove?: unknown;
+  searches: { query: string; unitId: string; sessionId?: string }[];
 }
 
 export function createFakeContext(sources: SourceReference[] = [wifiSource, privateHistory, otherUnitSource]): FakeContext {
-  const documents: KnowledgeDocument[] = [];
   const ctx: FakeContext = {
-    sources, documents, searches: [], approvals: [],
+    sources, searches: [],
     repository: {
-      async search(query: string, unitId: string) { ctx.searches.push({ query, unitId }); return ctx.sources; },
-      async list(unitId: string) { return documents.filter(d => d.unitId === unitId); },
-      async ingestPdf(bytes: Uint8Array, input: { title: string; unitId: string }) {
-        if (ctx.failNextIngest !== undefined) { const error = ctx.failNextIngest; delete ctx.failNextIngest; throw error; }
-        const doc: KnowledgeDocument = { id: `doc-${documents.length + 1}`, title: input.title, unitId: input.unitId, version: 'v1', kind: 'house', pages: [{ page: 1, text: `bytes:${bytes.byteLength}` }], approved: false, createdAt: new Date(0).toISOString(), disclosure: { maySpeak: false, mayDisplay: false } };
-        documents.push(doc);
-        return doc;
-      },
-      async approve(id: string, unitId: string, disclosure?: DocumentDisclosure) {
-        if (ctx.failNextApprove !== undefined) { const error = ctx.failNextApprove; delete ctx.failNextApprove; throw error; }
-        ctx.approvals.push(disclosure ? { id, unitId, disclosure: { ...disclosure } } : { id, unitId });
-        const doc = documents.find(d => d.id === id && d.unitId === unitId);
-        if (!doc) throw Object.assign(new Error('not found'), { code: 'DOCUMENT_NOT_FOUND' });
-        doc.approved = true;
-        if (disclosure) doc.disclosure = { ...disclosure };
-        return doc;
+      async search(query: string, unitId: string, sessionId?: string) {
+        ctx.searches.push({ query, unitId, ...(sessionId ? { sessionId } : {}) });
+        return ctx.sources;
       }
-    } satisfies ContextRepository,
-    buildLocalGuidance: (input: SupervisorInput): SupervisorResult => {
-      const source = input.sources.find(s => s.unitId === input.session.unitId && s.maySpeak);
-      return source
-        ? { action: 'answer', text: `Demo: ${source.excerpt}`, sourceIds: [source.id], uncertainties: [], screenCard: { id: 'c', kind: 'source', title: source.title, body: source.excerpt, sourceIds: [source.id] } }
-        : { action: 'wait', text: '', sourceIds: [], uncertainties: ['no source'] };
-    }
+    } satisfies ContextRepository
   };
   return ctx;
 }

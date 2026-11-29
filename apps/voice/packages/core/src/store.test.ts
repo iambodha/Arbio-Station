@@ -9,7 +9,7 @@ import { SessionError, SessionStore } from './store';
 import { createFakeContext, createFakeProviders } from './testing/fakes';
 import { buildSnapshot } from './views';
 
-const UNIT = 'demo-unit-01';
+const UNIT = 'synthetic-unit-01';
 const create = (store: SessionStore) => store.create({ language: 'en', humanLanguage: 'de', transport: 'local' });
 const original = (participantId: string, text: string, final = true) => ({
   participantId, role: 'guest' as const, kind: 'original' as const, language: 'en' as const, text, sourceIds: [],

@@ -1,4 +1,4 @@
-import type { CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, Role, RoomCredentials, SessionCreated, SessionSnapshot } from '@arbio-station/voice-protocol';
+import type { ConversationMode, ExecutionTraceStep, Guidance, Language, Role, RoomCredentials, SessionCreated, SessionSnapshot } from '@arbio-station/voice-protocol';
 import { buildExport, type SessionExport } from './export';
 import type { SessionPersistence } from './persistence';
 import type { ContextPort, ProviderPort } from './ports';
@@ -54,8 +54,6 @@ export class SessionController {
     guidance: (id, guidance: Guidance) => { for (const sink of this.sinks) sink.guidance(id, guidance); },
     audio: (id, audio: OutboundAudio) => { for (const sink of this.sinks) sink.audio(id, audio); },
     stopped: (id, epoch, recipients) => { for (const sink of this.sinks) sink.stopped(id, epoch, recipients); },
-    caseDraft: (id, draft: CaseDraftSnapshot) => { for (const sink of this.sinks) sink.caseDraft?.(id, draft); },
-    ticketStatus: (id, tickets: GuestTicketStatusView[]) => { for (const sink of this.sinks) sink.ticketStatus?.(id, tickets); },
     trace: (id, step: ExecutionTraceStep) => {
       for (const sink of this.sinks) {
         try { sink.trace?.(id, step); } catch { /* trace observers must never disrupt runtime */ }
@@ -63,7 +61,7 @@ export class SessionController {
     }
   };
 
-  async createSession(input: { language: Language; humanLanguage: Language; transport: 'local' | 'vonage'; unitId?: string; reservationId?: string }): Promise<SessionCreated> {
+  async createSession(input: { language: Language; humanLanguage: Language; transport: 'local' | 'vonage'; unitId?: string; reservationId?: string; verification?: 'guest_token'; timeZone?: string }): Promise<SessionCreated> {
     let transport: 'local' | 'vonage' = 'local';
     let vonageSessionId: string | undefined;
     let fallback: string | undefined;
@@ -85,7 +83,9 @@ export class SessionController {
       requestedTransport: input.transport,
       ...(vonageSessionId ? { vonageSessionId } : {}),
       ...(input.unitId !== undefined ? { unitId: input.unitId } : {}),
-      ...(input.reservationId !== undefined ? { reservationId: input.reservationId } : {})
+      ...(input.reservationId !== undefined ? { reservationId: input.reservationId } : {}),
+      ...(input.verification ? { verification: input.verification } : {}),
+      ...(input.timeZone ? { timeZone: input.timeZone } : {})
     });
     const { record, tokens } = created;
     if (fallback) {
@@ -104,6 +104,7 @@ export class SessionController {
   }
 
   authenticate(id: string, token: unknown): Role | null { return this.store.authenticate(id, token); }
+  authenticateDetailed(id: string, token: unknown): ReturnType<SessionStore['authenticateDetailed']> { return this.store.authenticateDetailed(id, token); }
 
   runtime(id: string): SessionRuntime {
     const record = this.store.get(id);
@@ -119,7 +120,7 @@ export class SessionController {
 
   private healthFor(id: string): { health: ReturnType<SessionRuntime['providerHealth']>; demo: boolean } {
     const runtime = this.runtimes.get(id);
-    if (runtime) return { health: runtime.providerHealth(), demo: runtime.isDemo() };
+    if (runtime) return { health: runtime.providerHealth(), demo: runtime.providersIncomplete() };
     const caps = this.providers.capabilities;
     return { health: this.providers.health(), demo: !(caps.voice && caps.supervisor && caps.transcription) };
   }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { languageSchema, modeSchema, roleSchema } from '@arbio-station/voice-protocol';
-import type { CoverageGap, Guidance, Participant, ScreenCard, TranscriptItem } from '@arbio-station/voice-protocol';
+import type { CoverageGap, Guidance, Language, Participant, ScreenCard, TranscriptItem } from '@arbio-station/voice-protocol';
 
 /** Internal persisted records. Raw capability tokens are never part of these. */
 export interface ParticipantRecord extends Participant { connected: boolean; leftAt?: string; }
@@ -10,10 +10,20 @@ export interface SessionEvent {
   id: string; at: string; type: string; actor: EventActor; modeEpoch: number;
   detail?: Record<string, string | number | boolean>;
 }
+/**
+ * A token minted from a verified staff join grant (CONTRACTS.md §3): valid for this one session until
+ * `expiresAt`. Only its SHA-256 hash is stored.
+ */
+export interface GrantedToken { role: 'human' | 'operator'; hash: string; expiresAt: string; staffId: string; name: string; }
 export interface SessionRecord {
-  id: string; unitId: string; reservationId?: string; createdAt: string; endedAt?: string; status: 'active' | 'ended';
+  id: string; unitId: string; reservationId?: string;
+  /** Set when the guest token was verified against the API (`GET /guest/stay`). */
+  verification?: 'guest_token';
+  /** The unit's IANA time zone from `/guest/stay` (e.g. Europe/Berlin). */
+  timeZone?: string;
+  grantedTokens?: GrantedToken[]; createdAt: string; endedAt?: string; status: 'active' | 'ended';
   mode: 'ai' | 'direct' | 'translated'; modeEpoch: number; version: number;
-  language: 'en' | 'de' | 'fr'; humanLanguage: 'en' | 'de' | 'fr';
+  language: Language; humanLanguage: Language;
   transport: 'local' | 'vonage'; requestedTransport: 'local' | 'vonage'; vonageSessionId?: string;
   tokenHashes: { guest: string; human: string; operator: string };
   participants: ParticipantRecord[]; transcript: TranscriptRecord[]; guidance: Guidance[];
@@ -65,8 +75,14 @@ const eventSchema = z.object({
   detail: z.record(z.string().max(60), z.union([z.string().max(500), z.number(), z.boolean()])).optional()
 }).strict();
 
+const grantedTokenSchema = z.object({
+  role: z.enum(['human', 'operator']), hash: hex, expiresAt: iso, staffId: z.string().min(1).max(120), name: z.string().max(120)
+}).strict();
+
 export const sessionRecordSchema = z.object({
-  id, unitId: id, reservationId: z.string().min(1).max(120).optional(), createdAt: iso, endedAt: iso.optional(), status: z.enum(['active', 'ended']), mode: modeSchema,
+  id, unitId: id, reservationId: z.string().min(1).max(120).optional(),
+  verification: z.literal('guest_token').optional(), timeZone: z.string().min(1).max(64).optional(),
+  grantedTokens: z.array(grantedTokenSchema).max(50).optional(), createdAt: iso, endedAt: iso.optional(), status: z.enum(['active', 'ended']), mode: modeSchema,
   modeEpoch: z.number().int().nonnegative(), version: z.number().int().nonnegative(), language: languageSchema,
   humanLanguage: languageSchema, transport: z.enum(['local', 'vonage']), requestedTransport: z.enum(['local', 'vonage']),
   vonageSessionId: z.string().max(200).optional(), tokenHashes: z.object({ guest: hex, human: hex, operator: hex }).strict(),

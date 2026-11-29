@@ -9,10 +9,10 @@ import { SessionController } from './controller';
 import { LIMITS } from './limits';
 import { MemoryPersistence } from './persistence';
 import { CONTEXT_LOOKUP, CONTEXT_MESSAGES } from './runtime';
-import { createFakeContext, createFakeProviders, DEMO_UNIT, type FakeConnection } from './testing/fakes';
+import { createFakeContext, createFakeProviders, SYNTHETIC_UNIT, type FakeConnection } from './testing/fakes';
 
 const blankets: SourceReference = {
-  id: 'src-blankets', title: 'Synthetic house guide', page: 3, unitId: DEMO_UNIT, version: 'v1',
+  id: 'src-blankets', title: 'Synthetic house guide', page: 3, unitId: SYNTHETIC_UNIT, version: 'v1',
   excerpt: 'Spare blankets are in the bedroom wardrobe.', kind: 'house', maySpeak: true, mayDisplay: true
 };
 const privateNote: SourceReference = { ...blankets, id: 'src-private', excerpt: 'PRIVATE SENTINEL staff-only note.', maySpeak: false, mayDisplay: false };
@@ -50,7 +50,7 @@ function setup(options: { search?: Search; provideContext?: boolean; throwOnProv
       }
     };
   };
-  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: 'http://localhost:5173', now: () => clock });
+  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: SYNTHETIC_UNIT, webOrigin: 'http://localhost:5173', now: () => clock });
   return {
     providers, context, controller, responses,
     advance: (ms: number) => { clock += ms; }
@@ -106,7 +106,7 @@ describe('voice context lookup wiring', () => {
       ask(voiceOf(h.providers), 'call-1', '  Where are\n\tthe spare blankets?  ');
       await runtime.settled();
       expect(search).toHaveBeenCalledTimes(1);
-      expect(search).toHaveBeenCalledWith('Where are the spare blankets?', DEMO_UNIT);
+      expect(search).toHaveBeenCalledWith('Where are the spare blankets?', SYNTHETIC_UNIT, record.id);
       expect(h.providers.supervisorCalls).toHaveLength(0);
       expect(h.responses).toHaveLength(1);
       const { id, result } = h.responses[0]!;
@@ -117,7 +117,7 @@ describe('voice context lookup wiring', () => {
       expect(result.sources.map(s => s.id)).toEqual(['src-blankets', 'src-2', 'src-3']);
       expect(result.sources.length).toBeLessThanOrEqual(CONTEXT_LOOKUP.maxSources);
       for (const source of result.sources) {
-        expect(source.unitId).toBe(DEMO_UNIT);
+        expect(source.unitId).toBe(SYNTHETIC_UNIT);
         expect(source.maySpeak).toBe(true);
         expect(source.excerpt.length).toBeLessThanOrEqual(CONTEXT_LOOKUP.maxExcerptChars);
         expect(source.title.length).toBeLessThanOrEqual(CONTEXT_LOOKUP.maxTitleChars);

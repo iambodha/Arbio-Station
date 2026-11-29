@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { MAX_EXCERPT_CHARS } from './model.js';
+/** Longest excerpt a source may carry into a tool result. */
+export const MAX_EXCERPT_CHARS = 360;
 
 export function sha256Hex(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');

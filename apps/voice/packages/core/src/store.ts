@@ -1,8 +1,8 @@
 import type { ConversationMode, CoverageGap, Guidance, Language, Role, ScreenCard, SessionAccess, TranscriptItem } from '@arbio-station/voice-protocol';
-import { createCapabilityToken, hashToken, randomId, roleForToken } from './capabilities';
+import { constantTimeEqualHex, createCapabilityToken, hashToken, isWellFormedToken, randomId, roleForToken } from './capabilities';
 import { LIMITS } from './limits';
 import type { SessionPersistence } from './persistence';
-import type { EventActor, ParticipantRecord, SessionEvent, SessionRecord, TranscriptRecord } from './records';
+import type { EventActor, GrantedToken, ParticipantRecord, SessionEvent, SessionRecord, TranscriptRecord } from './records';
 
 export type NewTranscriptItem = Omit<TranscriptItem, 'id' | 'sessionId' | 'revision' | 'timestamp'>;
 
@@ -10,7 +10,13 @@ export interface CreateSessionInput {
   language: Language; humanLanguage: Language; transport: 'local' | 'vonage';
   requestedTransport?: 'local' | 'vonage'; vonageSessionId?: string;
   unitId?: string; reservationId?: string;
+  /** The reservation and unit came from the API for a verified guest token. */
+  verification?: 'guest_token';
+  timeZone?: string;
 }
+
+/** Most granted tokens kept per session (expired ones are pruned first). */
+const MAX_GRANTED_TOKENS = 50;
 
 const UNIT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
@@ -116,6 +122,8 @@ export class SessionStore {
       participants: [], transcript: [], guidance: [], cards: [], gaps: [], events: [], lastActivityAt: now, storageLimited: false
     };
     if (input.reservationId !== undefined) record.reservationId = input.reservationId;
+    if (input.verification) record.verification = input.verification;
+    if (input.timeZone) record.timeZone = input.timeZone;
     if (input.vonageSessionId) record.vonageSessionId = input.vonageSessionId;
     this.sessions.set(record.id, record);
     this.logEvent(record.id, 'session_started', 'system', {
@@ -127,11 +135,42 @@ export class SessionStore {
     return { record, tokens };
   }
 
-  /** Role is derived only from the presented token. */
+  /** Role is derived only from the presented token (the session's own, or one granted to staff). */
   authenticate(id: string, token: unknown): Role | null {
+    return this.authenticateDetailed(id, token)?.role ?? null;
+  }
+
+  /** Like `authenticate`, plus the staff identity when the token came from a join grant. */
+  authenticateDetailed(id: string, token: unknown): { role: Role; staff?: { staffId: string; name: string } } | null {
     const record = this.sessions.get(id);
     if (!record) return null;
-    return roleForToken(record.tokenHashes, token);
+    const role = roleForToken(record.tokenHashes, token);
+    if (role) return { role };
+    if (!isWellFormedToken(token) || !record.grantedTokens?.length) return null;
+    const digest = hashToken(token);
+    const now = this.now();
+    let found: GrantedToken | undefined;
+    for (const granted of record.grantedTokens) {
+      if (constantTimeEqualHex(granted.hash, digest) && Date.parse(granted.expiresAt) > now) found = granted;
+    }
+    return found ? { role: found.role, staff: { staffId: found.staffId, name: found.name } } : null;
+  }
+
+  /**
+   * Mints a token for one staff member in this one session (from a verified join grant). The raw
+   * token is returned once; only its hash is kept.
+   */
+  grantToken(id: string, role: 'human' | 'operator', staff: { staffId: string; name: string }, expiresAt: Date): string {
+    const record = this.requireActive(id);
+    const nowMs = this.now();
+    const kept = (record.grantedTokens ?? []).filter(t => Date.parse(t.expiresAt) > nowMs);
+    while (kept.length >= MAX_GRANTED_TOKENS) kept.shift();
+    const token = createCapabilityToken();
+    kept.push({ role, hash: hashToken(token), expiresAt: expiresAt.toISOString(), staffId: clip(staff.staffId, 120), name: clip(staff.name, 120) });
+    record.grantedTokens = kept;
+    this.logEvent(id, 'staff_token_granted', 'system', { role, staffId: clip(staff.staffId, 120) });
+    this.changed(record, false);
+    return token;
   }
 
   touch(id: string): void {
