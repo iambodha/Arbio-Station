@@ -311,7 +311,11 @@ describe('intentFactCommands: what the guest said is a fact', () => {
     const applied = must(
       await world.service.execute(fixed[0] as Parameters<typeof world.service.execute>[0]),
     );
-    expect(applied.case.fix.confirmedBy).toBe('guest');
+    // Bug #5: a bot relaying "it's fixed" never confirms the fix; the guest is asked instead.
+    expect(applied.case.fix.confirmedBy).toBeNull();
+    expect(applied.case.fix.reportedAt).not.toBeNull();
+    expect(applied.case.status).toBe('fix_reported');
+    expect(applied.events.map((e) => e.type)).not.toContain('FixConfirmed');
     expect(must(intentFactCommands(intent('guest_asks_question', ANNA), anna))).toEqual([]);
     const other = intentFactCommands(intent('guest_reports_fixed', ARJUN), anna);
     expect(other.ok ? 'ok' : other.error.code).toBe('RESERVATION_NOT_IN_CASE');

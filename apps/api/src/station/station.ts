@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { Notifier, OutboundMessage } from '@arbio-station/notify';
 import {
   type Actor,
   type ArbioDataSource,
@@ -34,11 +36,14 @@ import {
   intentFactCommands,
   isConsentSatisfied,
   isTerminal,
+  type JobPlanEvent,
+  JobPlanEventSchema,
   type LearningCommandInput,
   type LearningEvent,
   LearningService,
   type LearningState,
   mapIntent,
+  type NotificationAttempt,
   newTicketOf,
   type OccupancyChange,
   ok,
@@ -98,6 +103,36 @@ export interface StationDeps {
   readonly planner?: Planner;
   /** Base config; approved policy versions (learning) are applied on top. */
   readonly baseConfig?: CoreConfig;
+  /** Outbound notifications (guest status changes, urgent tickets, handovers). */
+  readonly notifications?: NotificationOptions;
+  /** Ties uploaded attachments to a ticket (only ones not tied yet); returns what it tied. */
+  readonly attachments?: {
+    claim(
+      ids: readonly string[],
+      ticketId: string,
+    ): Promise<
+      readonly {
+        readonly attachmentId: string;
+        readonly kind: 'photo' | 'file';
+        readonly contentType: string;
+        readonly sizeBytes: number;
+      }[]
+    >;
+  };
+}
+
+export interface NotificationOptions {
+  readonly notifier: Notifier;
+  readonly staffAlertEmails: readonly string[];
+  /** Origin for links in messages (no tokens in links). */
+  readonly publicBaseUrl: string;
+}
+
+/** A guest status change seen by the reactor, waiting for delivery. */
+interface Outgoing {
+  readonly caseId: string;
+  readonly message: OutboundMessage | null;
+  readonly attempt: Omit<NotificationAttempt, 'delivered' | 'reason' | 'channel'>;
 }
 
 export interface IntakeResult {
@@ -250,6 +285,15 @@ export class Station {
   #changes: OccupancyChange[] = [];
   #data: ArbioDataSource;
   #queue: Promise<unknown> = Promise.resolve();
+  /** Job plan history entries already persisted on the station stream (JobPlanChanged). */
+  #jobEventsRecorded = 0;
+  /** Reactor: events up to here were looked at for notifications. */
+  #reactPosition = 0;
+  /** Reactor: the guest-facing status each guest last saw, per `${caseId}|${reservationId}`. */
+  readonly #guestSeen = new Map<string, string>();
+  /** Deliveries in flight (tests await them with idle()). */
+  #deliveries: Promise<unknown> = Promise.resolve();
+  #conversationSeq = 0;
 
   private constructor(deps: StationDeps) {
     this.#deps = deps;
@@ -285,9 +329,15 @@ export class Station {
           { scheduledDate: e.payload.scheduledDate, scheduledTime: e.payload.scheduledTime },
           e.payload.reason,
         );
+      } else if (e.type === 'JobPlanChanged') {
+        station.#jobPlan.restore(e.payload.change as JobPlanEvent);
       }
     }
+    station.#jobEventsRecorded = station.#jobPlan.historySnapshot().length;
     station.#overlay();
+    // Notifications are about what happens from now on: nothing is re-sent after a restart.
+    station.#reactPosition = await station.#all.lastPosition();
+    for (const c of await (await station.#service()).svc.list()) station.#seeGuests(c);
     await station.#serial(async () => {
       await station.#afterWrite();
       await station.#project(true);
@@ -362,28 +412,31 @@ export class Station {
     return this.#serial(async () => {
       const parsed = GuestCaseInputSchema.safeParse(raw);
       if (!parsed.success) return err(validation(parsed.error.issues));
-      const g = parsed.data;
-      const key = `guest_case:${g.extractionId}`;
-      const seen = await findIntake(this.#deps.db, key);
-      if (seen) return ok({ ticketId: seen.ticketId, duplicate: true, proposalIds: [] });
-
-      const { svc, config } = await this.#service();
-      const ticketId = await this.#openOrUpdate(svc, g);
-      if (!ticketId.ok) return ticketId;
-      await this.#assess(svc, config, ticketId.value);
-      const proposals = await this.#planner.plan(
-        await this.#input(svc, config, {
-          kind: 'guest_case',
-          guestCase: g,
-          ticketId: ticketId.value,
-        }),
-      );
-      const proposalIds = await this.#record(svc, proposals);
-      await this.#afterWrite();
-      await this.#receipt(key, 'guest_case', ticketId.value);
-      await this.#project();
-      return ok({ ticketId: ticketId.value, duplicate: false, proposalIds });
+      return this.#guestCase(parsed.data, EXTRACTION_BOT);
     });
+  }
+
+  async #guestCase(g: GuestCaseInput, actor: Actor): Promise<Result<IntakeResult, DomainError>> {
+    const key = `guest_case:${g.extractionId}`;
+    const seen = await findIntake(this.#deps.db, key);
+    if (seen) return ok({ ticketId: seen.ticketId, duplicate: true, proposalIds: [] });
+
+    const { svc, config } = await this.#service();
+    const ticketId = await this.#openOrUpdate(svc, g, actor);
+    if (!ticketId.ok) return ticketId;
+    await this.#assess(svc, config, ticketId.value);
+    const proposals = await this.#planner.plan(
+      await this.#input(svc, config, {
+        kind: 'guest_case',
+        guestCase: g,
+        ticketId: ticketId.value,
+      }),
+    );
+    const proposalIds = await this.#record(svc, proposals);
+    await this.#afterWrite();
+    await this.#receipt(key, 'guest_case', ticketId.value);
+    await this.#project();
+    return ok({ ticketId: ticketId.value, duplicate: false, proposalIds });
   }
 
   /** What the voice/chat bot understood. Bots send intents, never actions. */
@@ -412,6 +465,7 @@ export class Station {
             reservationId: guest.reservationId,
             kind: parsed.data.kind,
             ticketId: result.value.ticketId,
+            details: requestDetailsOf(parsed.data.details),
           },
           guest,
         );
@@ -522,17 +576,7 @@ export class Station {
         change.reason,
       );
       if (!moved.ok) return moved;
-      // On the station stream (hash-chained) and replayed into the job plan after a restart.
-      await this.#recordStation(
-        'CleaningPlanChanged',
-        {
-          jobId: change.jobId,
-          scheduledDate: change.scheduledDate,
-          scheduledTime: change.scheduledTime,
-          reason: redactForEvent(change.reason, this.#data, []),
-        },
-        SYSTEM_ACTOR,
-      );
+      // The move is persisted with every other plan change (JobPlanChanged, see #project).
       await this.#afterWrite();
       await this.#project();
       return ok({ ticketId: null, duplicate: false, proposalIds: [] });
@@ -812,9 +856,168 @@ export class Station {
     });
   }
 
+  /** Audits a revoked guest link (who revoked which link). */
+  recordGuestLinkRevoked(
+    staff: StaffActor,
+    link: { readonly reservationId: string; readonly linkId: string },
+  ): Promise<void> {
+    return this.#serial(async () => {
+      await this.#recordStation('GuestLinkRevoked', link, staff);
+      await this.#project();
+    });
+  }
+
+  /** POST /tickets: a staff member opens a ticket by hand (idempotent per requestId). */
+  openStaffTicket(
+    staff: StaffActor,
+    raw: unknown,
+    attachmentIds: readonly string[] = [],
+  ): Promise<Result<{ readonly ticketId: string; readonly duplicate: boolean }, DomainError>> {
+    return this.#serial(async () => {
+      const { svc, config } = await this.#service();
+      const opened = await svc.openStaffCase(raw, staff);
+      if (!opened.ok) return opened;
+      const ticketId = opened.value.case.id;
+      if (!opened.value.duplicate) {
+        await this.#attach(svc, ticketId, staff, attachmentIds);
+        await this.#assess(svc, config, ticketId);
+        await this.#afterWrite();
+        await this.#project();
+      }
+      return ok({ ticketId, duplicate: opened.value.duplicate });
+    });
+  }
+
+  /**
+   * POST /guest/reports: the verified guest reports a problem in the app. It goes through the
+   * same path as a confirmed voice report (open or update, assess, plan), as the guest.
+   */
+  guestReport(
+    guest: GuestActor,
+    raw: unknown,
+    attachmentIds: readonly string[] = [],
+  ): Promise<Result<IntakeResult, DomainError>> {
+    return this.#serial(async () => {
+      const parsed = GuestCaseInputSchema.safeParse(raw);
+      if (!parsed.success) return err(validation(parsed.error.issues));
+      if (parsed.data.reservationId !== guest.reservationId) {
+        return err(domainError('FORBIDDEN', 'A report is only for the guest’s own reservation'));
+      }
+      const result = await this.#guestCase(parsed.data, guest);
+      if (result.ok && !result.value.duplicate && result.value.ticketId) {
+        const { svc } = await this.#service();
+        await this.#attach(svc, result.value.ticketId, guest, attachmentIds);
+        await this.#project();
+      }
+      return result;
+    });
+  }
+
+  /** Records stored attachments on a ticket (AttachmentAdded per file). */
+  addAttachments(
+    ticketId: string,
+    actor: Actor,
+    files: readonly {
+      readonly attachmentId: string;
+      readonly kind: 'photo' | 'file';
+      readonly contentType: string;
+      readonly sizeBytes: number;
+    }[],
+  ): Promise<Result<readonly CaseEvent[], DomainError>> {
+    return this.#serial(async () => {
+      const { svc } = await this.#service();
+      const root = rootTicketOf(await svc.list(), ticketId);
+      if (!root) return err(domainError('UNKNOWN_TICKET', `No ticket ${ticketId}`));
+      const events: CaseEvent[] = [];
+      for (const f of files) {
+        const r = await svc.execute({ type: 'RecordAttachment', caseId: root.id, actor, ...f });
+        if (!r.ok) return r;
+        events.push(...r.value.events);
+      }
+      await this.#project();
+      return ok(events);
+    });
+  }
+
+  /** Cleans outside text like event text (pack secrets, announced codes, contacts, names). */
+  cleanText(text: string, reservationId: string | null): string {
+    return redactForEvent(text, this.#data, reservationId ? [reservationId] : []);
+  }
+
+  /** Links a conversation to a ticket (ConversationLinked on its stream). */
+  linkConversation(
+    ticketId: string,
+    conversationId: string,
+  ): Promise<Result<readonly CaseEvent[], DomainError>> {
+    return this.ticketCommand(ticketId, (caseId) => ({
+      type: 'LinkConversation',
+      caseId,
+      actor: SYSTEM_ACTOR,
+      conversationId,
+    }));
+  }
+
+  /** The events of one ticket stream, oldest first (timeline). */
+  async history(caseId: string): Promise<readonly CaseEvent[]> {
+    return (await this.#service()).svc.history(caseId);
+  }
+
+  /** Station stream events (guest intents, links), oldest first. */
+  async stationEvents(): Promise<readonly StationEvent[]> {
+    return this.#station.load(STATION_STREAM_ID);
+  }
+
+  /** The decision cards of one ticket this person may decide. */
+  async cardsOfTicket(viewer: StaffActor, ticketId: string): Promise<readonly DecisionCard[]> {
+    const { svc, config } = await this.#service();
+    const tickets = await svc.list();
+    const root = rootTicketOf(tickets, ticketId);
+    const ids = new Set([
+      ticketId,
+      ...(root ? [root.id, ...root.subtickets.map((t) => t.id)] : []),
+    ]);
+    return this.#cardsFor(viewer, tickets, config).filter((c) => ids.has(c.ticketId));
+  }
+
+  /** Publishes a live notice for a conversation change (no payload; clients refetch). */
+  publishConversation(conversationId: string, ticketIds: readonly string[]): void {
+    this.#conversationSeq += 1;
+    this.#deps.bus.publish({
+      streamId: `conversation:${conversationId}`,
+      seq: this.#conversationSeq,
+      type: 'ConversationUpdated',
+      occurredAt: this.#deps.clock.now().toISOString(),
+      resource: 'conversation',
+      ticketId: ticketIds[0] ?? null,
+      conversationId,
+    });
+  }
+
   // -------------------------------------------------------------------------------------------
   // Internals (always called inside #serial)
   // -------------------------------------------------------------------------------------------
+
+  async #attach(
+    svc: CaseService,
+    ticketId: string,
+    actor: Actor,
+    attachmentIds: readonly string[],
+  ): Promise<void> {
+    if (attachmentIds.length === 0) return;
+    const rows = await this.#deps.attachments?.claim(attachmentIds, ticketId);
+    for (const row of rows ?? []) {
+      const r = await svc.execute({
+        type: 'RecordAttachment',
+        caseId: ticketId,
+        actor,
+        attachmentId: row.attachmentId,
+        kind: row.kind,
+        contentType: row.contentType,
+        sizeBytes: row.sizeBytes,
+      });
+      if (!r.ok) this.#deps.logger.warn('attachment not recorded', { errorCode: r.error.code });
+    }
+  }
 
   #serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.#queue.then(fn, fn);
@@ -874,7 +1077,11 @@ export class Station {
   }
 
   /** A second extraction of the same open conversation updates the facts instead of opening. */
-  async #openOrUpdate(svc: CaseService, g: GuestCaseInput): Promise<Result<string, DomainError>> {
+  async #openOrUpdate(
+    svc: CaseService,
+    g: GuestCaseInput,
+    actor: Actor = EXTRACTION_BOT,
+  ): Promise<Result<string, DomainError>> {
     const open = (await svc.list()).filter(
       (c) => !isTerminal(c.status) && c.refs.reservationIds.includes(g.reservationId),
     );
@@ -889,12 +1096,12 @@ export class Station {
       const updated = await svc.execute({
         type: 'UpdateFacts',
         caseId: existing.id,
-        actor: EXTRACTION_BOT,
+        actor,
         guestCase: g,
       });
       return updated.ok ? ok(existing.id) : updated;
     }
-    const opened = await svc.openFromGuestCase(g, EXTRACTION_BOT);
+    const opened = await svc.openFromGuestCase(g, actor);
     return opened.ok ? ok(opened.value.case.id) : opened;
   }
 
@@ -1197,6 +1404,8 @@ export class Station {
   }
 
   async #project(refresh = false): Promise<void> {
+    await this.#persistJobPlan();
+    await this.#react();
     const config = await this.#learning.policy();
     const result = await project({
       db: this.#deps.db,
@@ -1211,4 +1420,291 @@ export class Station {
     });
     for (const notice of result.notices) this.#deps.bus.publish(notice);
   }
+
+  /** New job plan history entries → JobPlanChanged on the station stream (replayed at boot). */
+  async #persistJobPlan(): Promise<void> {
+    const history = this.#jobPlan.historySnapshot();
+    for (const change of history.slice(this.#jobEventsRecorded)) {
+      const clean = (t: string) => redactForEvent(t, this.#data, []);
+      const stored: JobPlanEvent =
+        change.type === 'JobCreated'
+          ? {
+              ...change,
+              reason: clean(change.reason).slice(0, 1000),
+              job: {
+                ...change.job,
+                name: clean(change.job.name),
+                notes: change.job.notes === null ? null : clean(change.job.notes),
+              },
+            }
+          : change.type === 'JobFinished'
+            ? {
+                ...change,
+                notes: change.notes === null ? null : clean(change.notes).slice(0, 4000),
+              }
+            : { ...change, reason: clean(change.reason).slice(0, 1000) };
+      await this.#recordStation(
+        'JobPlanChanged',
+        { change: JobPlanEventSchema.parse(stored) },
+        SYSTEM_ACTOR,
+      );
+      this.#jobEventsRecorded += 1;
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Notifications (reactor): what changed since the last write → in-app notice + outbound
+  // -------------------------------------------------------------------------------------------
+
+  /** The guests of a case who can see it now, and what they see. */
+  #seeGuests(c: Case): { reservationId: string; status: string; changed: boolean }[] {
+    const out: { reservationId: string; status: string; changed: boolean }[] = [];
+    for (const r of c.affectedReservations) {
+      const view = toGuestView(c, r.reservationId, { data: this.#data, incident: null });
+      if (!view) continue;
+      const key = `${c.id}|${r.reservationId}`;
+      const before = this.#guestSeen.get(key);
+      this.#guestSeen.set(key, view.status);
+      out.push({
+        reservationId: r.reservationId,
+        status: view.status,
+        changed: before !== view.status,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * After every write: a guest-facing status change becomes an in-app notice (GuestNotified,
+   * templates only) and an email to the guest when the PMS has one; a new urgent ticket and a
+   * handover become a staff alert (STAFF_ALERT_EMAILS). Every attempt is recorded
+   * (NotificationAttempted, delivered or not). Delivery runs after the write, off the lock.
+   */
+  async #react(): Promise<void> {
+    const n = this.#deps.notifications;
+    const outgoing: Outgoing[] = [];
+    const staffAlerts = new Map<string, 'staff_urgent_ticket' | 'staff_handover'>();
+    for (;;) {
+      const batch = await this.#all.readAll({ afterPosition: this.#reactPosition, limit: 1000 });
+      if (batch.length === 0) break;
+      for (const { position, event } of batch) {
+        this.#reactPosition = position;
+        if (!('caseId' in event)) continue;
+        if (
+          (event.type === 'CaseOpened' && event.payload.priority === 'urgent') ||
+          (event.type === 'PriorityChanged' &&
+            event.payload.to === 'urgent' &&
+            event.payload.from !== 'urgent')
+        ) {
+          staffAlerts.set(`${event.caseId}|urgent|${event.seq}`, 'staff_urgent_ticket');
+        }
+        if (event.type === 'HandoverRequested') {
+          staffAlerts.set(`${event.caseId}|handover|${event.seq}`, 'staff_handover');
+        }
+      }
+    }
+    const { svc } = await this.#service();
+    for (const c of await svc.list()) {
+      const known = new Set(
+        c.affectedReservations
+          .map((r) => r.reservationId)
+          .filter((id) => this.#guestSeen.has(`${c.id}|${id}`)),
+      );
+      for (const seen of this.#seeGuests(c)) {
+        // First sight (a new report, or a case Guest Communication just told them about) is
+        // not a change: the guest already knows. Only later changes are announced.
+        if (!seen.changed || !known.has(seen.reservationId)) continue;
+        const resolved = seen.status === 'resolved';
+        await this.#noticeInApp(svc, c, seen.reservationId, resolved ? 'resolution' : 'update');
+        if (n) outgoing.push(this.#guestMessage(c, seen.reservationId, n));
+      }
+    }
+    if (n) {
+      for (const [key, kind] of staffAlerts) {
+        const caseId = key.split('|')[0] ?? '';
+        const c = await svc.get(caseId);
+        if (c) outgoing.push(...this.#staffMessages(c, kind, key, n));
+      }
+      if (outgoing.length > 0) this.#deliver(n.notifier, outgoing);
+    }
+  }
+
+  async #noticeInApp(
+    svc: CaseService,
+    c: Case,
+    reservationId: string,
+    kind: 'first_response' | 'update' | 'resolution',
+  ): Promise<void> {
+    if (isTerminal(c.status) && c.status !== 'closed') return;
+    const r = await svc.execute({
+      type: 'RecordGuestNotified',
+      caseId: c.id,
+      actor: SYSTEM_ACTOR,
+      reservationId,
+      kind,
+      channel: 'app',
+      templateKey: `guest_view:${kind}`,
+    });
+    if (!r.ok) this.#deps.logger.warn('guest notice not recorded', { errorCode: r.error.code });
+    else for (const after of [r.value.case]) this.#seeGuests(after);
+  }
+
+  #guestMessage(c: Case, reservationId: string, n: NotificationOptions): Outgoing {
+    const reservation = this.#data.reservation(reservationId);
+    const email = (reservation?.guest as { email?: unknown } | undefined)?.email;
+    const view = toGuestView(c, reservationId, { data: this.#data, incident: null });
+    const id = `ntf-${c.id}-${c.version}-${reservationId}`;
+    const attempt = {
+      notificationId: id,
+      kind: 'guest_status_changed' as const,
+      audience: 'guest' as const,
+      to: typeof email === 'string' && email.includes('@') ? hashAddress(email) : null,
+      reservationId,
+    };
+    if (!view || typeof email !== 'string' || !email.includes('@')) {
+      return { caseId: c.id, message: null, attempt };
+    }
+    const de = view.language === 'de';
+    return {
+      caseId: c.id,
+      attempt,
+      message: {
+        id,
+        kind: 'guest_status_changed',
+        to: { email },
+        locale: view.language,
+        subject: de ? 'Neuigkeiten zu Ihrer Meldung' : 'An update on your request',
+        text: [
+          view.headline,
+          view.nextStep,
+          '',
+          de
+            ? 'Alle Details finden Sie in Ihrem persönlichen Gästelink.'
+            : 'You can see every detail in your personal guest link.',
+          '',
+          'Arbio',
+        ].join('\n'),
+        link: `${n.publicBaseUrl}/s/${reservationId}`,
+        ticketId: c.id,
+      },
+    };
+  }
+
+  #staffMessages(
+    c: Case,
+    kind: 'staff_urgent_ticket' | 'staff_handover',
+    key: string,
+    n: NotificationOptions,
+  ): Outgoing[] {
+    const id = `ntf-${key.replaceAll('|', '-')}`;
+    const link = `${n.publicBaseUrl}/ops/tickets/${c.id}`;
+    const subject =
+      kind === 'staff_urgent_ticket' ? `Urgent ticket: ${c.title}` : `Handover: ${c.title}`;
+    const text =
+      kind === 'staff_urgent_ticket'
+        ? `A ticket is urgent (${c.category.replaceAll('_', ' ')}). Open it: ${link}`
+        : `A ticket was handed over${
+            c.pendingHandover ? ` to ${c.pendingHandover.toTeam.replaceAll('_', ' ')}` : ''
+          }. Open it: ${link}`;
+    if (n.staffAlertEmails.length === 0) {
+      return [
+        {
+          caseId: c.id,
+          message: null,
+          attempt: { notificationId: id, kind, audience: 'staff', to: null, reservationId: null },
+        },
+      ];
+    }
+    return n.staffAlertEmails.map((email, i) => ({
+      caseId: c.id,
+      attempt: {
+        notificationId: `${id}-${i}`,
+        kind,
+        audience: 'staff' as const,
+        to: hashAddress(email),
+        reservationId: null,
+      },
+      message: {
+        id: `${id}-${i}`,
+        kind,
+        to: { email },
+        locale: 'en',
+        subject: subject.slice(0, 200),
+        text,
+        link,
+        ticketId: c.id,
+      },
+    }));
+  }
+
+  /** Sends off the write lock, then records every attempt on the ticket stream. */
+  #deliver(notifier: Notifier, outgoing: readonly Outgoing[]): void {
+    const run = async () => {
+      const results: {
+        o: Outgoing;
+        delivered: boolean;
+        reason: NotificationAttempt['reason'];
+        channel: string;
+      }[] = [];
+      for (const o of outgoing) {
+        if (!o.message) {
+          results.push({ o, delivered: false, reason: 'no_address', channel: notifier.channel });
+          continue;
+        }
+        try {
+          const r = await notifier.send(o.message);
+          results.push({
+            o,
+            delivered: r.delivered,
+            reason: r.delivered ? null : r.reason,
+            channel: r.channel,
+          });
+        } catch {
+          results.push({ o, delivered: false, reason: 'error', channel: notifier.channel });
+        }
+      }
+      await this.#serial(async () => {
+        const { svc } = await this.#service();
+        for (const { o, delivered, reason, channel } of results) {
+          const r = await svc.execute({
+            type: 'RecordNotificationAttempt',
+            caseId: o.caseId,
+            actor: SYSTEM_ACTOR,
+            attempt: { ...o.attempt, delivered, reason, channel: channel.slice(0, 40) },
+          });
+          if (!r.ok)
+            this.#deps.logger.warn('notification not recorded', { errorCode: r.error.code });
+        }
+        await this.#project();
+      });
+    };
+    this.#deliveries = this.#deliveries.then(run, run).catch((error: unknown) =>
+      this.#deps.logger.error('notification delivery failed', {
+        errorName: error instanceof Error ? error.name : 'unknown',
+      }),
+    );
+  }
+
+  /** Resolves when every write and notification delivery started so far is done (tests). */
+  async idle(): Promise<void> {
+    await this.#serial(async () => undefined);
+    await this.#deliveries;
+    await this.#serial(async () => undefined);
+  }
 }
+
+/** First 16 hex of sha256(lower-cased address): identifies a recipient without storing it. */
+export const hashAddress = (email: string): string =>
+  createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
+
+/** The request details worth keeping for GET /guest/requests (times, dates, nights only). */
+const requestDetailsOf = (
+  details: Intent['details'],
+): { requestedTime?: string; requestedDate?: string; nights?: number } => {
+  const d = (details ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof d.requestedTime === 'string' ? { requestedTime: d.requestedTime } : {}),
+    ...(typeof d.requestedDate === 'string' ? { requestedDate: d.requestedDate } : {}),
+    ...(typeof d.nights === 'number' ? { nights: d.nights } : {}),
+  };
+};

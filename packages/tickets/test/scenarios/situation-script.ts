@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import type { GuestCaseInputDraft } from '../domain/guest-case.js';
-import type { ExternalEventInputSchema, IntentDraft } from '../domain/intent.js';
+import type { GuestCaseInputDraft } from '../../src/domain/guest-case.js';
+import type { ExternalEventInputSchema, IntentDraft } from '../../src/domain/intent.js';
 
 /**
  * Demo script (Phase 3): what the outside world sends to the intake endpoints when the

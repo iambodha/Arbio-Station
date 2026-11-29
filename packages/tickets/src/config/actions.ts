@@ -235,3 +235,12 @@ export const CODE_RELEASE_ACTIONS: readonly ActionType[] = [
   'send_backup_key_code',
   'resend_access_code',
 ];
+
+/**
+ * Actions the system can record but never run: ExecuteAction refuses code-release actions and
+ * ReleaseBackupCode only takes release_backup_code. They must not keep a case from closing
+ * (INTEGRATION_ANALYSIS §9.6 #9); the code itself goes out via release_backup_code.
+ */
+export const NEVER_EXECUTABLE_ACTIONS: readonly ActionType[] = CODE_RELEASE_ACTIONS.filter(
+  (t) => t !== 'release_backup_code',
+);

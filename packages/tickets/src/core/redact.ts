@@ -9,14 +9,40 @@ import type { Command } from '../domain/commands.js';
  * that must not be stored may ever reach them (SECURITY.md). Removed:
  * - guest names of the reservations involved ("the guest"),
  * - e-mail addresses and phone numbers,
- * - anything that looks like an access code (4–6 digits, optionally with #),
+ * - anything that is said to be an access code: 3–8 digits shortly after a word like "code",
+ *   "PIN", "key box" or "Türcode", and any 4–8 digits followed by # (keypad codes),
  * - every secret the data pack holds, by exact match (access codes, default lock codes, key
  *   box codes, wifi passwords), so non-numeric secrets are caught too.
- * Longer numbers (job ids, amounts with decimals, dates, times) stay.
+ * Other numbers stay: years ("November 2026"), postcodes ("12047"), amounts ("1200 EUR"),
+ * job ids, dates and times. Names match on Unicode letter boundaries (e.g. "Özil", "Zoë").
  */
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const PHONE = /(?:\+|\b00)\d[\d ()/-]{6,}\d|\b0\d{2,5}[ /-]\d[\d -]{4,}\d/g;
-const CODE = /(?<![\w.:/-])\d{4,6}#?(?![\w.:/-])/g;
+/** Keypad codes: digits typed with a trailing # ("9911#"). */
+const HASH_CODE = /(?<![\p{L}\p{N}])\d{4,8}#/gu;
+/** Words that announce a code (EN, DE, IT, FR). */
+const CODE_WORD =
+  /(?<![\p{L}\p{N}])(?:codes?|pins?|passcodes?|passwords?|passw[öo]rter|passwort|kennwort|zugangscode|t[üu]rcode|schl[üu]ssel(?:box|kasten|safe|tresor)?|key\s?box(?:es)?|lock\s?box(?:es)?|key\s?safe|tresor|codice|serrure)(?![\p{L}\p{N}])/giu;
+/** How far after such a word a number still counts as the code ("code for the door is 4242"). */
+const CODE_WINDOW = 40;
+/** The window also ends with the sentence. */
+const SENTENCE_END = /[.;!?\n](?:\s|$)/g;
+const DIGITS = /(?<![\p{L}\p{N}.,:/-])\d{3,8}(?![\p{L}\p{N}:/]|[.,]\d)/gu;
+
+/** Replaces numbers that follow a code word (within CODE_WINDOW characters) with [code]. */
+const redactAnnouncedCodes = (text: string): string => {
+  const windows: [number, number][] = [];
+  for (const m of text.matchAll(CODE_WORD)) {
+    const start = (m.index ?? 0) + m[0].length;
+    SENTENCE_END.lastIndex = start;
+    const end = SENTENCE_END.exec(text)?.index ?? text.length;
+    windows.push([start, Math.min(end, start + CODE_WINDOW)]);
+  }
+  if (windows.length === 0) return text;
+  return text.replace(DIGITS, (digits, offset: number) =>
+    windows.some(([from, to]) => offset >= from && offset < to) ? '[code]' : digits,
+  );
+};
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -73,9 +99,13 @@ export const packSecretsOf = (data: ArbioDataSource): readonly string[] => {
 
 export const redactText = (text: string, names: readonly string[] = []): string => {
   let out = text.replace(EMAIL, '[email]').replace(PHONE, '[phone]');
-  for (const name of names)
-    out = out.replace(new RegExp(`\\b${escapeRegExp(name)}\\b`, 'g'), 'the guest');
-  return out.replace(CODE, '[code]');
+  for (const name of names) {
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, 'gu'),
+      'the guest',
+    );
+  }
+  return redactAnnouncedCodes(out.replace(HASH_CODE, '[code]'));
 };
 
 /** redactText plus the pack's own secrets (exact match), for text that becomes an event. */
@@ -146,9 +176,85 @@ export const redactCommand = (
     case 'Cancel':
     case 'RejectAction':
     case 'OverrideOwnerConsent':
-    case 'ProposeAction':
+    case 'BlockSubticket':
+    case 'SetExpectedResolution':
       return { ...command, reason: clean(command.reason) };
+    case 'LinkReservation':
+      return { ...command, reason: clean(command.reason, [command.reservationId]) };
+    case 'ProposeAction':
+      return {
+        ...command,
+        reason: clean(command.reason),
+        params: cleanParams(command.params, clean),
+      };
+    case 'ChangePriority':
+      return {
+        ...command,
+        reason: clean(command.reason),
+        reasons: command.reasons.map((r) => clean(r)),
+      };
+    case 'RecordOwnerReply': {
+      const text = opt(command.text);
+      return text === undefined ? command : { ...command, text };
+    }
+    case 'OpenSubticket':
+      return {
+        ...command,
+        subticket: { ...command.subticket, description: clean(command.subticket.description) },
+      };
+    case 'CompleteSubticket': {
+      const outcome = opt(command.outcome);
+      return outcome === undefined ? command : { ...command, outcome };
+    }
+    case 'RaiseWarning':
+      return { ...command, message: clean(command.message) };
+    case 'RequestOwnerConsent':
+      return { ...command, purpose: clean(command.purpose) };
+    case 'ExecuteAction': {
+      const result = opt(command.result);
+      return result === undefined ? command : { ...command, result };
+    }
+    case 'RecordDecision': {
+      const reason = command.decision.reason;
+      return reason === null
+        ? command
+        : { ...command, decision: { ...command.decision, reason: clean(reason) } };
+    }
+    case 'OpenProactiveCase': {
+      const p = command.proposal;
+      const extra = p.affectedReservations.map((r) => r.reservationId);
+      return {
+        ...command,
+        proposal: {
+          ...p,
+          title: clean(p.title, extra),
+          notes: p.notes.map((n) => clean(n, extra)),
+          subtickets: p.subtickets.map((t) => ({ ...t, description: clean(t.description, extra) })),
+          warnings: p.warnings.map((w) => ({ ...w, message: clean(w.message, extra) })),
+        },
+      };
+    }
+    case 'OpenStaffCase': {
+      const t = command.ticket;
+      const extra = t.reservationId ? [t.reservationId] : [];
+      return {
+        ...command,
+        ticket: { ...t, title: clean(t.title, extra), description: clean(t.description, extra) },
+      };
+    }
     default:
       return command;
   }
 };
+
+/** String values of action params are free text too (scalars only, see ActionParamsSchema). */
+const cleanParams = <P extends Record<string, string | number | boolean | null>>(
+  params: P,
+  clean: (text: string) => string,
+): P =>
+  Object.fromEntries(
+    Object.entries(params).map(([k, v]) =>
+      // Ids and enum-like values (rsv-…, 15:00, 2026-11-28) are not free text.
+      typeof v === 'string' && /\s/.test(v) ? [k, clean(v)] : [k, v],
+    ),
+  ) as P;

@@ -348,3 +348,143 @@ export const twoFactor = pgTable(
 
 /** The Better Auth model map for the drizzle adapter (keys are Better Auth model names). */
 export const authSchema = { user, session, account, verification, twoFactor };
+
+// ---------------------------------------------------------------------------------------------
+// Product tables (v1): enrolment, guest links, attachments, conversations, ticket metadata.
+// Mutable operational data that is not part of a ticket's history; every fact that matters for
+// a ticket is also an event on its stream (AttachmentAdded, ConversationLinked, …).
+// ---------------------------------------------------------------------------------------------
+
+/** One-time enrolment links from `pnpm staff:create` (sha256 of the token; 24 h). */
+export const staffEnrollment = pgTable(
+  'staff_enrollment',
+  {
+    tokenHash: char('token_hash', { length: 64 }).primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    expiresAt: tz('expires_at').notNull(),
+    usedAt: tz('used_at'),
+    createdAt: tz('created_at').notNull(),
+  },
+  (t) => [index('staff_enrollment_user_idx').on(t.userId)],
+);
+
+/** Guest links issued by staff (the token is never stored; the jti is the link id). */
+export const guestLinks = pgTable(
+  'guest_links',
+  {
+    linkId: text('link_id').primaryKey(),
+    reservationId: text('reservation_id').notNull(),
+    issuedBy: text('issued_by').notNull(),
+    issuedAt: tz('issued_at').notNull(),
+    expiresAt: tz('expires_at').notNull(),
+    revokedAt: tz('revoked_at'),
+    revokedBy: text('revoked_by'),
+  },
+  (t) => [index('guest_links_reservation_idx').on(t.reservationId)],
+);
+
+/** Attachment metadata; the bytes live in the BlobStore (ATTACHMENTS_DIR). */
+export const attachments = pgTable(
+  'attachments',
+  {
+    attachmentId: text('attachment_id').primaryKey(),
+    ticketId: text('ticket_id'),
+    /** The guest's reservation for guest uploads (access control), else null. */
+    reservationId: text('reservation_id'),
+    uploaderType: text('uploader_type', { enum: ['staff', 'guest'] }).notNull(),
+    uploaderId: text('uploader_id').notNull(),
+    kind: text('kind', { enum: ['photo', 'file'] }).notNull(),
+    contentType: text('content_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    fileName: text('file_name'),
+    uploadedAt: tz('uploaded_at').notNull(),
+  },
+  (t) => [
+    index('attachments_ticket_idx').on(t.ticketId),
+    index('attachments_reservation_idx').on(t.reservationId),
+  ],
+);
+
+/** Voice and chat conversations pushed by the voice server (POST /intake/conversations). */
+export const conversations = pgTable(
+  'conversations',
+  {
+    conversationId: text('conversation_id').primaryKey(),
+    voiceSessionId: text('voice_session_id').notNull(),
+    channel: text('channel', { enum: ['voice', 'chat'] }).notNull(),
+    status: text('status', { enum: ['active', 'ended'] }).notNull(),
+    reservationId: text('reservation_id'),
+    unitId: text('unit_id'),
+    language: text('language'),
+    startedAt: tz('started_at').notNull(),
+    endedAt: tz('ended_at'),
+    summary: text('summary'),
+    handledBy: jsonb('handled_by').$type<unknown>().notNull(),
+    /** BlobStore id of the recording, when RECORD_SESSIONS was on (none in v1). */
+    recordingBlobId: text('recording_blob_id'),
+    updatedAt: tz('updated_at').notNull(),
+  },
+  (t) => [
+    index('conversations_status_idx').on(t.status),
+    index('conversations_reservation_idx').on(t.reservationId),
+  ],
+);
+
+/** Transcript turns: append-only per (conversation, turn id). */
+export const conversationTurns = pgTable(
+  'conversation_turns',
+  {
+    seq: bigserial('seq', { mode: 'number' }).primaryKey(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.conversationId, { onDelete: 'cascade' }),
+    turnId: text('turn_id').notNull(),
+    at: tz('at').notNull(),
+    speaker: text('speaker', { enum: ['guest', 'station', 'staff'] }).notNull(),
+    speakerName: text('speaker_name'),
+    text: text('text').notNull(),
+    originalText: text('original_text'),
+    language: text('language'),
+  },
+  (t) => [unique('conversation_turns_turn_unique').on(t.conversationId, t.turnId)],
+);
+
+/** Tickets a conversation belongs to (besides the tickets opened from it). */
+export const conversationTickets = pgTable(
+  'conversation_tickets',
+  {
+    conversationId: text('conversation_id').notNull(),
+    ticketId: text('ticket_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'conversation_tickets_pk', columns: [t.conversationId, t.ticketId] }),
+    index('conversation_tickets_ticket_idx').on(t.ticketId),
+  ],
+);
+
+/** Where a ticket came from (the core's origin does not know the channel). */
+export const ticketMeta = pgTable('ticket_meta', {
+  ticketId: text('ticket_id').primaryKey(),
+  channel: text('channel', {
+    enum: ['voice', 'chat', 'guest_app', 'staff', 'email', 'system'],
+  }).notNull(),
+  createdAt: tz('created_at').notNull(),
+});
+
+/** Guest notifications the guest marked as read. */
+export const guestNotificationReads = pgTable(
+  'guest_notification_reads',
+  {
+    reservationId: text('reservation_id').notNull(),
+    notificationId: text('notification_id').notNull(),
+    readAt: tz('read_at').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'guest_notification_reads_pk',
+      columns: [t.reservationId, t.notificationId],
+    }),
+  ],
+);

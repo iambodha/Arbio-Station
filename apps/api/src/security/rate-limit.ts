@@ -29,7 +29,9 @@ export const RATE_LIMITS = {
   signIn: { windowMs: 60_000, max: 5 },
   twoFactor: { windowMs: 60_000, max: 10 },
   auth: { windowMs: 60_000, max: 60 },
-  guest: { windowMs: 60_000, max: 60 },
+  guest: { windowMs: 60_000, max: 240 },
+  /** One-time enrolment links (token guessing). */
+  enrollment: { windowMs: 60_000, max: 20 },
   /** POST /intake/guest-token (voice server): one per verified call is the normal rate. */
   guestToken: { windowMs: 60_000, max: 20 },
 } as const satisfies Record<string, RateLimitRule>;

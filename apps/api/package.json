@@ -8,7 +8,6 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch --conditions=source --env-file-if-exists=.env src/index.ts",
     "start": "node --require @aikidosec/firewall/instrument --env-file-if-exists=.env dist/index.js",
-    "seed": "tsx --conditions=source --env-file-if-exists=.env src/scripts/seed.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --conditions=source --env-file-if-exists=.env src/scripts/migrate.ts",
     "typecheck": "tsc --noEmit",
@@ -16,13 +15,17 @@
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "staff:create": "tsx --conditions=source --env-file-if-exists=.env src/scripts/staff.ts create",
+    "staff:reset": "tsx --conditions=source --env-file-if-exists=.env src/scripts/staff.ts reset"
   },
   "engines": {
     "node": ">=22.7"
   },
   "dependencies": {
     "@aikidosec/firewall": "1.9.1",
+    "@arbio-station/api-client": "workspace:*",
+    "@arbio-station/notify": "workspace:*",
     "@arbio-station/tickets": "workspace:*",
     "@electric-sql/pglite": "0.6.1",
     "@hono/node-server": "2.1.11",

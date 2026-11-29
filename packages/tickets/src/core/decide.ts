@@ -71,9 +71,12 @@ const ALL: readonly EventSource[] = [
  * consent) live in the handlers and are recorded as PolicyEvaluated events.
  */
 const ALLOWED_SOURCES: Readonly<Record<CommandType, readonly EventSource[]>> = {
-  OpenCaseFromGuestCase: ['bot', 'staff', 'system'],
+  OpenCaseFromGuestCase: ['bot', 'staff', 'system', 'guest'],
   OpenProactiveCase: ['system', 'staff', 'bot', 'arbio_data'],
-  UpdateFacts: ['bot', 'staff', 'system'],
+  OpenStaffCase: ['staff'],
+  RecordAttachment: ['staff', 'guest', 'system'],
+  RecordNotificationAttempt: ['system'],
+  UpdateFacts: ['bot', 'staff', 'system', 'guest'],
   ChangePriority: ['staff', 'system', 'bot'],
   // Building-aware priority (assessPriority) is computed by the system, never by a bot.
   ApplyPriorityAssessment: ['system', 'staff', 'arbio_data'],
@@ -146,7 +149,10 @@ const guestMismatch = (actor: Actor, reservationId: string): boolean =>
 export const decide = (command: Command, state: Case | null, ctx: DecideContext): Decision => {
   const now = ctx.clock.now();
   const draft = new Draft(state, command.caseId, command.actor, iso(now));
-  const opening = command.type === 'OpenCaseFromGuestCase' || command.type === 'OpenProactiveCase';
+  const opening =
+    command.type === 'OpenCaseFromGuestCase' ||
+    command.type === 'OpenProactiveCase' ||
+    command.type === 'OpenStaffCase';
   if (!opening && !state) return err(domainError('CASE_NOT_FOUND', `No case ${command.caseId}`));
   if (opening && state) {
     return err(domainError('CASE_ALREADY_EXISTS', `Case ${command.caseId} already exists`));
@@ -177,6 +183,26 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       return openFromGuestCase(command, draft, ctx);
     case 'OpenProactiveCase':
       return openProactive(command, draft, ctx);
+    case 'OpenStaffCase':
+      return openStaffCase(command, draft, ctx);
+    case 'RecordAttachment': {
+      const guard = active(draft);
+      if (guard) return guard;
+      const a = command.actor;
+      if (a.source === 'guest' && !draft.state.refs.reservationIds.includes(a.reservationId)) {
+        return domainError('FORBIDDEN', 'A guest can only add photos to their own tickets');
+      }
+      draft.emit('AttachmentAdded', {
+        attachmentId: command.attachmentId,
+        kind: command.kind,
+        contentType: command.contentType,
+        sizeBytes: command.sizeBytes,
+      });
+      return null;
+    }
+    case 'RecordNotificationAttempt':
+      draft.emit('NotificationAttempted', { attempt: command.attempt });
+      return null;
     case 'UpdateFacts':
       return updateFacts(command, draft, ctx);
     case 'ChangePriority':
@@ -275,6 +301,7 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
       draft.emit('ReservationChangeRecorded', { change: command.change });
       return null;
     case 'LinkJob':
+      if (over(draft)) return over(draft);
       if (command.subticketId && !findSubticket(draft.state, command.subticketId)) {
         return domainError('UNKNOWN_SUBTICKET', `No subticket ${command.subticketId}`);
       }
@@ -304,6 +331,12 @@ const handle = (command: Command, draft: Draft, ctx: HandlerContext): DomainErro
   }
 };
 
+/** Cancelled or merged: nothing more happens on this case (a closed one may still reopen). */
+const over = (draft: Draft): DomainError | null =>
+  draft.state.status === 'cancelled' || draft.state.status === 'merged'
+    ? domainError('CASE_IS_TERMINAL', `Case is ${draft.state.status}`)
+    : null;
+
 const active = (draft: Draft): DomainError | null =>
   isTerminal(draft.state.status)
     ? domainError('CASE_IS_TERMINAL', `Case is ${draft.state.status}`)
@@ -327,6 +360,9 @@ const openFromGuestCase = (
   ctx: HandlerContext,
 ): DomainError | null => {
   const g = cmd.guestCase;
+  if (guestMismatch(cmd.actor, g.reservationId)) {
+    return domainError('FORBIDDEN', 'A guest can only report for their own reservation');
+  }
   const reservation = ctx.data.reservation(g.reservationId);
   if (!reservation) return domainError('UNKNOWN_RESERVATION', `No reservation ${g.reservationId}`);
   if (g.unitId && g.unitId !== reservation.unitResourceId) {
@@ -426,6 +462,87 @@ const openProactive = (
   return null;
 };
 
+/**
+ * A ticket opened by hand by a staff member. Located by reservation, unit or building; the
+ * guest sees it only after Guest Communication told them (after_notice), because nobody asked
+ * the guest yet. Priority floors and the SLA apply as for every other ticket.
+ */
+const openStaffCase = (
+  cmd: CommandOf<'OpenStaffCase'>,
+  draft: Draft,
+  ctx: HandlerContext,
+): DomainError | null => {
+  const t = cmd.ticket;
+  const reservation = t.reservationId ? ctx.data.reservation(t.reservationId) : undefined;
+  if (t.reservationId && !reservation) {
+    return domainError('UNKNOWN_RESERVATION', `No reservation ${t.reservationId}`);
+  }
+  if (reservation && t.unitId && t.unitId !== reservation.unitResourceId) {
+    return domainError('FACT_MISMATCH', `Unit ${t.unitId} is not the unit of ${t.reservationId}`);
+  }
+  const unitId = reservation?.unitResourceId ?? t.unitId ?? null;
+  const unit = unitId ? ctx.data.resolveUnit(unitId) : undefined;
+  if (unitId && !unit) return domainError('UNKNOWN_UNIT', `No unit ${unitId}`);
+  const building = unit?.building ?? (t.buildingId ? ctx.data.layer(t.buildingId) : undefined);
+  if (building?.layer !== 'building') {
+    return domainError('UNKNOWN_UNIT', `No building ${t.buildingId ?? ''}`);
+  }
+  if (unit && t.buildingId && t.buildingId !== unit.building.resourceId) {
+    return domainError('FACT_MISMATCH', `Unit ${unitId} is not in building ${t.buildingId}`);
+  }
+  const scope: Scope = unit ? scopeFor(t.category) : 'building';
+  const owningTeam =
+    t.owningTeam ?? ctx.config.defaultOwnerByCategory[t.category] ?? GUEST_OWNER_TEAM;
+  const priority = applyPriorityFloors(t.priority ?? 'medium', t.category, false, ctx.config);
+  const dueAt = computeDueAt(priority, ctx.now, owningTeam, ctx.config);
+  const language = reservation?.guest.preferredLanguage ?? 'en';
+  draft.emit('CaseOpened', {
+    ticketKind: unit ? 'case' : 'incident',
+    title: t.title,
+    category: t.category,
+    priority,
+    scope,
+    refs: {
+      reservationIds: reservation ? [reservation.resourceId] : [],
+      unitIds: unitId ? [unitId] : [],
+      buildingId: building.resourceId,
+      propertyId: unit?.property.resourceId ?? building.parent,
+    },
+    affectedReservations: reservation
+      ? [
+          {
+            reservationId: reservation.resourceId,
+            unitId: reservation.unitResourceId,
+            relation: 'in_stay',
+            language,
+          },
+        ]
+      : [],
+    owningTeam,
+    guestOwnerTeam: reservation ? GUEST_OWNER_TEAM : null,
+    guestVisibility: 'after_notice',
+    linkedConversationIds: [],
+    dueAt: iso(dueAt),
+    isBuildingEmergency: false,
+    origin: { kind: 'staff', detector: null, dedupeKey: `staff:${t.requestId}` },
+    facts: {
+      summary: t.description,
+      symptoms: [],
+      selfHelpTried: [],
+      guestRequests: [],
+      vulnerableGuests: false,
+      reviewThreat: false,
+      demandedCompensation: null,
+      impact: null,
+      language,
+    },
+    extractionId: null,
+    waitingReason: null,
+    expectedResolutionAt: null,
+  });
+  return null;
+};
+
 const updateFacts = (
   cmd: CommandOf<'UpdateFacts'>,
   draft: Draft,
@@ -435,6 +552,9 @@ const updateFacts = (
   if (guard) return guard;
   const c = draft.state;
   const g = cmd.guestCase;
+  if (guestMismatch(cmd.actor, g.reservationId)) {
+    return domainError('FORBIDDEN', 'A guest can only report for their own reservation');
+  }
   if (c.factsHistory.some((r) => r.extractionId === g.extractionId)) return null; // idempotent
   if (!c.refs.reservationIds.includes(g.reservationId)) {
     return domainError('RESERVATION_NOT_IN_CASE', `${g.reservationId} is not part of this case`);
@@ -762,6 +882,8 @@ const attachChild = (
 };
 
 const guestNotified = (cmd: CommandOf<'RecordGuestNotified'>, draft: Draft): DomainError | null => {
+  const guard = over(draft);
+  if (guard) return guard;
   const c = draft.state;
   if (!c.affectedReservations.some((r) => r.reservationId === cmd.reservationId)) {
     return domainError('RESERVATION_NOT_IN_CASE', `${cmd.reservationId} is not part of this case`);
@@ -790,6 +912,19 @@ const guestReportsFixed = (
   if (!draft.state.refs.reservationIds.includes(cmd.reservationId)) {
     return domainError('RESERVATION_NOT_IN_CASE', `${cmd.reservationId} is not part of this case`);
   }
+  // A bot relaying "it works again" (voice, chat) is a fact, never the confirmation: the case
+  // goes to fix_reported and the guest confirms it themselves in the app (RULES.md "Closing").
+  if (cmd.actor.source === 'bot') {
+    const s = draft.state.status;
+    if (s === 'fix_reported' || s === 'resolved_pending_guest_notice' || s === 'closed') {
+      return null;
+    }
+    draft.emit('FixReported', {
+      by: { source: 'bot', actorId: cmd.actor.botId },
+      text: cmd.text ?? 'Guest says it works again (relayed by the assistant)',
+    });
+    return draft.moveTo('fix_reported', 'The guest says it works again; waiting for confirmation');
+  }
   draft.emit('FixReported', {
     by: { source: 'guest', actorId: cmd.reservationId },
     text: cmd.text ?? 'Guest says it works again',
@@ -811,6 +946,10 @@ const guestReportsStillBroken = (
   cmd: CommandOf<'GuestReportsStillBroken'>,
   draft: Draft,
 ): DomainError | null => {
+  // Cancelled and merged cases are over (a closed one may reopen).
+  if (draft.state.status === 'cancelled' || draft.state.status === 'merged') {
+    return domainError('CASE_IS_TERMINAL', `Case is ${draft.state.status}`);
+  }
   if (guestMismatch(cmd.actor, cmd.reservationId)) {
     return domainError('FORBIDDEN', 'A guest can only speak for their own reservation');
   }
@@ -837,7 +976,12 @@ const guestAnswers = (cmd: CommandOf<'GuestAnswers'>, draft: Draft): DomainError
     answer: cmd.answer,
     text: cmd.text ?? null,
   });
-  if (cmd.answer === 'accepts' && needsGuestConfirmation(draft.state)) {
+  // Only the guest themselves (guest app) or staff confirm a move; a bot records the answer.
+  if (
+    cmd.answer === 'accepts' &&
+    cmd.actor.source !== 'bot' &&
+    needsGuestConfirmation(draft.state)
+  ) {
     draft.emit('FixConfirmed', { by: 'guest', reservationId: cmd.reservationId });
     return draft.moveTo('resolved_pending_guest_notice', 'The guest confirmed the move');
   }
@@ -899,6 +1043,8 @@ const externalReport = (
 };
 
 const jobChange = (cmd: CommandOf<'RecordJobChange'>, draft: Draft): DomainError | null => {
+  const guard = over(draft);
+  if (guard) return guard;
   const c = draft.state;
   draft.emit('JobChangeRecorded', {
     jobId: cmd.jobId,

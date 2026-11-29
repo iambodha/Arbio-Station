@@ -1,23 +1,27 @@
 import { randomUUID } from 'node:crypto';
-import {
-  type ArbioDataSource,
-  type Clock,
-  GUEST_OWNER_TEAM,
-  ReservationIdSchema,
-} from '@arbio-station/tickets';
+import { type Clock, type PmsAdapter, ReservationIdSchema } from '@arbio-station/tickets';
+import { eq } from 'drizzle-orm';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
+import { staffAdminRoutes } from './auth/admin.js';
 import type { Auth } from './auth/better-auth.js';
+import { enrollmentRoutes } from './auth/enrollment.js';
 import { checkInLookupFrom, type GuestTokens, requireGuest } from './auth/guest-token.js';
 import { authRoutes } from './auth/routes.js';
-import { requireStaff, requireStaffRole, staffIdentityOf } from './auth/staff.js';
+import { requireStaff, resolveStaffIdentity, staffIdentityOf } from './auth/staff.js';
+import { type BlobStore, createDiskBlobStore } from './blobs/blob-store.js';
 import { type AppContext, type AppEnv, staffActorOf } from './context.js';
 import type { Db } from './db/client.js';
 import { recordIntake } from './db/intake-log.js';
+import { getConversation, setTicketChannel } from './db/product.js';
+import { user } from './db/schema.js';
 import type { Env } from './env.js';
 import { ApiError, createErrorHandler, notFoundHandler } from './errors.js';
 import type { Logger } from './logging/logger.js';
+import { productGuestRoutes } from './product/guest-routes.js';
+import { attachmentReadRoutes, conversationIntakeRoutes } from './product/intake-routes.js';
+import { productStaffRoutes } from './product/staff-routes.js';
 import { type BodyLimits, DEFAULT_BODY_LIMITS, requestSizeLimit } from './security/body-limit.js';
 import { createClientIpResolver } from './security/client-ip.js';
 import { noStore, securityHeaders } from './security/headers.js';
@@ -35,10 +39,8 @@ import {
   rateLimit,
 } from './security/rate-limit.js';
 import type { ZenHooks } from './security/zen.js';
-import { demoRoutes } from './station/demo-routes.js';
-import { guestRoutes } from './station/guest-routes.js';
 import type { StationHolder } from './station/holder.js';
-import { intakeRoutes, staffRoutes } from './station/routes.js';
+import { intakeRoutes, staffRoutes, unwrap } from './station/routes.js';
 import type { EventBus } from './stream/bus.js';
 import { streamRoutes } from './stream/routes.js';
 
@@ -55,8 +57,10 @@ export interface AppDeps {
    * guest status). Without it only the infrastructure routes are mounted (auth, audit, stream).
    */
   readonly station?: StationHolder;
-  /** The data pack (demo controls replay its situations). */
-  readonly pack?: ArbioDataSource;
+  /** The PMS adapter (read-only; arbio_data in v1). */
+  readonly pack?: PmsAdapter;
+  /** Attachment bytes (default: local disk at ATTACHMENTS_DIR). */
+  readonly blobs?: BlobStore;
   /** Aikido Zen hooks (production entry point only). */
   readonly zen?: ZenHooks;
   readonly rateLimiter?: RateLimiter;
@@ -80,8 +84,6 @@ export interface RouteKit {
 }
 
 const REQUEST_ID = /^[A-Za-z0-9-]{8,64}$/;
-
-const GuestLinkBodySchema = z.strictObject({ reservationId: ReservationIdSchema });
 
 /**
  * POST /intake/guest-token (signed): the voice server asks for a guest token for a conversation
@@ -179,6 +181,7 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   app.use('/auth/*', limit('auth'));
   app.use('/guest/*', limit('guest'));
   app.use('/intake/guest-token', limit('guestToken'));
+  app.use('/enrollment/*', limit('enrollment'));
 
   if (deps.zen) {
     app.use('*', identifyForZen(deps, deps.zen));
@@ -186,38 +189,37 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
   }
 
   // Public.
-  app.get('/health', (c) => c.json({ status: 'ok', demoMode: env.demoMode }));
+  app.get('/health', (c) => c.json({ status: 'ok' }));
 
   // Staff auth (Better Auth, allowlisted endpoints only).
   app.route('/auth', authRoutes(auth, clientIp));
 
+  // First-time enrolment (one-time token from `pnpm staff:create`) and the staff CLI.
+  app.route('/enrollment', enrollmentRoutes({ db, env, logger, clock, auth }));
+  app.route('/admin/staff', staffAdminRoutes({ db, env, logger, clock }));
+
   // Staff (2FA-verified).
-  app.get('/me', kit.requireStaff, (c) => c.json({ actor: staffActorOf(c) }));
-  // A guest link for one reservation (sent by Guest Communication). The token is returned once
-  // and never logged; it is valid until check-out + 24 h.
-  // Only Guest Communication (who talks to guests) or a lead issues links; each is audited on
-  // the station stream (GuestLinkIssued: who, for which reservation, link id, expiry).
-  app.post('/guest-links', kit.requireStaff, async (c) => {
+  app.get('/me', kit.requireStaff, async (c) => {
     const actor = staffActorOf(c);
-    if (actor.team !== GUEST_OWNER_TEAM && !actor.roles.includes('lead')) {
-      throw new ApiError(403, 'FORBIDDEN', 'Only Guest Communication or a lead issues guest links');
-    }
-    const body = GuestLinkBodySchema.parse(await c.req.json().catch(() => ({})));
-    const issued = await deps.guestTokens.issue(body.reservationId);
-    await deps.station?.current().recordGuestLink(actor, {
-      reservationId: issued.reservationId,
-      linkId: issued.jti,
-      expiresAt: issued.expiresAt,
+    const [person] = await db
+      .select({ name: user.name, email: user.email })
+      .from(user)
+      .where(eq(user.staffId, actor.staffId));
+    return c.json({
+      actor: { ...actor, name: person?.name ?? actor.staffId, email: person?.email ?? null },
     });
-    logger.info('guest link issued', {
-      reservationId: issued.reservationId,
-      issuedBy: actor.staffId,
-      linkId: issued.jti,
-    });
-    return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
   });
   app.use('/stream', kit.requireStaff);
-  app.route('/stream', streamRoutes({ bus, clock, heartbeatMs: deps.heartbeatMs }));
+  app.route(
+    '/stream',
+    streamRoutes({
+      bus,
+      clock,
+      heartbeatMs: deps.heartbeatMs,
+      stillSignedIn: async (c) =>
+        (await resolveStaffIdentity(auth, c.req.raw.headers)).status === 'ok',
+    }),
+  );
   app.use('/audit/*', kit.requireStaff);
   // Events and read tables live in the station's database (the same one outside demo mode).
   app.route(
@@ -225,8 +227,16 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     auditRoutes(() => deps.station?.db() ?? db),
   );
   const station = deps.station;
+  const blobs = deps.blobs ?? createDiskBlobStore(env.attachmentsDir);
   if (station) {
     for (const path of [
+      '/tickets',
+      '/staff/*',
+      '/reservations',
+      '/guest-links',
+      '/guest-links/*',
+      '/conversations',
+      '/conversations/*',
       '/inbox',
       '/decisions',
       '/queue',
@@ -239,7 +249,13 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     ]) {
       app.use(path, kit.requireStaff);
     }
+    const product = { env, db, clock, logger, holder: station, blobs };
+    app.route('/', productStaffRoutes({ ...product, guestTokens: deps.guestTokens }));
     app.route('/', staffRoutes(station));
+    app.route(
+      '/attachments',
+      attachmentReadRoutes({ ...product, auth, guestTokens: deps.guestTokens }),
+    );
   }
 
   // Signed webhooks.
@@ -257,9 +273,13 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     const body = VoiceGuestTokenBodySchema.parse(parsed);
     const issued = await deps.guestTokens.issue(body.reservationId, {
       maxTtlMs: VOICE_GUEST_TOKEN_TTL_MS,
-      ...(deps.pack
+      // The station's data (pack + occupancy overlay): bookings added at runtime count (bug #11).
+      ...(station || deps.pack
         ? {
-            checkInOf: checkInLookupFrom(deps.pack),
+            checkInOf: (id: string) => {
+              const data = station?.current().data ?? deps.pack;
+              return data ? checkInLookupFrom(data)(id) : undefined;
+            },
             notBeforeArrivalMs: VOICE_GUEST_TOKEN_BEFORE_ARRIVAL_MS,
           }
         : {}),
@@ -284,16 +304,46 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     });
     return c.json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() }, 201);
   });
-  if (station) app.route('/intake', intakeRoutes(station));
+  if (station) {
+    // Voice/chat cases need the guest's yes to "Shall I send this to the Arbio team?".
+    app.post('/intake/guest-case', async (c) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(c.get('rawBody')) as unknown;
+      } catch {
+        throw new ApiError(400, 'BAD_REQUEST', 'Body is not valid JSON');
+      }
+      const confirmed =
+        typeof parsed === 'object' && parsed !== null && 'guestConfirmed' in parsed
+          ? (parsed as { guestConfirmed: unknown }).guestConfirmed
+          : false;
+      if (confirmed !== true) {
+        throw new ApiError(
+          422,
+          'GUEST_CONFIRMATION_REQUIRED',
+          'The guest has not confirmed sending this to the Arbio team (guestConfirmed: true)',
+        );
+      }
+      const result = unwrap(await station.current().intakeGuestCase(parsed));
+      if (!result.duplicate && result.ticketId) {
+        const conversationId = (parsed as { conversationId?: unknown }).conversationId;
+        const conv =
+          typeof conversationId === 'string' ? await getConversation(db, conversationId) : null;
+        await setTicketChannel(db, result.ticketId, conv?.channel ?? 'voice', clock.now());
+      }
+      return c.json(result, result.duplicate ? 200 : 202);
+    });
+    app.route('/intake', intakeRoutes(station));
+    app.route(
+      '/intake',
+      conversationIntakeRoutes({ env, db, clock, logger, holder: station, blobs }),
+    );
+  }
 
   // Guests (token scoped to one reservation).
   app.use('/guest/*', kit.requireGuest);
-  if (station) app.route('/guest', guestRoutes(station));
-
-  // Demo controls: only with DEMO_MODE=true, only for leads (2FA-verified like every staff route).
-  if (station && deps.pack && env.demoMode) {
-    app.use('/demo/*', kit.requireStaff, requireStaffRole('lead'));
-    app.route('/demo', demoRoutes(station, deps.pack, bus));
+  if (station) {
+    app.route('/guest', productGuestRoutes({ env, db, clock, logger, holder: station, blobs }));
   }
 
   deps.extend?.(app, kit);

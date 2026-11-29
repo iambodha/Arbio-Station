@@ -18,6 +18,7 @@ import { type Actor, SYSTEM_ACTOR } from '../domain/common.js';
 import { type DomainError, domainError } from '../domain/errors.js';
 import type { CaseEvent } from '../domain/events.js';
 import { GuestCaseInputSchema } from '../domain/guest-case.js';
+import { StaffCaseInputSchema } from '../domain/staff-case.js';
 import { isTerminal } from '../domain/status.js';
 import {
   assessBuildingScope,
@@ -78,6 +79,7 @@ export class CaseService {
   readonly #config: CoreConfig;
   readonly #byExtraction = new Map<string, string>();
   readonly #byDedupeKey = new Map<string, string>();
+  #indexed = false;
 
   constructor(deps: CaseServiceDeps) {
     this.#deps = deps;
@@ -338,6 +340,7 @@ export class CaseService {
         ),
       );
     }
+    await this.#indexes();
     const existing = this.#byExtraction.get(parsed.data.extractionId);
     if (existing) return this.#current(existing);
     const caseId = this.#deps.ids.next('cas');
@@ -356,12 +359,58 @@ export class CaseService {
     proposal: ProposedCase,
     actor: Actor = SYSTEM_ACTOR,
   ): Promise<Result<CaseResult, DomainError>> {
+    await this.#indexes();
     const existing = this.#byDedupeKey.get(proposal.dedupeKey);
     if (existing) return this.#current(existing);
     const caseId = this.#deps.ids.next('cas');
     const result = await this.#apply({ type: 'OpenProactiveCase', caseId, actor, proposal });
     if (result.ok) this.#byDedupeKey.set(proposal.dedupeKey, caseId);
     return result;
+  }
+
+  /** A staff member opens a ticket by hand. Idempotent per requestId (also after a restart). */
+  async openStaffCase(
+    raw: unknown,
+    actor: Actor,
+  ): Promise<Result<CaseResult & { readonly duplicate: boolean }, DomainError>> {
+    const parsed = StaffCaseInputSchema.safeParse(raw);
+    if (!parsed.success) {
+      return err(
+        domainError(
+          'VALIDATION_FAILED',
+          parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        ),
+      );
+    }
+    await this.#indexes();
+    const key = `staff:${parsed.data.requestId}`;
+    const existing = this.#byDedupeKey.get(key);
+    if (existing) {
+      const current = await this.#current(existing);
+      return current.ok ? ok({ ...current.value, duplicate: true }) : current;
+    }
+    const caseId = this.#deps.ids.next('cas');
+    const result = await this.#apply({ type: 'OpenStaffCase', caseId, actor, ticket: parsed.data });
+    if (!result.ok) return result;
+    this.#byDedupeKey.set(key, caseId);
+    return ok({ ...result.value, duplicate: false });
+  }
+
+  /**
+   * The dedupe maps (extractionId → case, dedupeKey → case) are rebuilt from the event store
+   * once per service, so a replayed extraction or finding never opens a second case after a
+   * restart (INTEGRATION_ANALYSIS §7.3 #9).
+   */
+  async #indexes(): Promise<void> {
+    if (this.#indexed) return;
+    this.#indexed = true;
+    for (const c of await this.list()) {
+      for (const r of c.factsHistory) {
+        if (!this.#byExtraction.has(r.extractionId)) this.#byExtraction.set(r.extractionId, c.id);
+      }
+      const key = c.origin.dedupeKey;
+      if (key && !this.#byDedupeKey.has(key)) this.#byDedupeKey.set(key, c.id);
+    }
   }
 
   async #current(caseId: string): Promise<Result<CaseResult, DomainError>> {
@@ -579,6 +628,7 @@ export class CaseService {
     proposal: ProposedCase,
     actor: Actor = SYSTEM_ACTOR,
   ): Promise<Result<CaseResult, DomainError>> {
+    await this.#indexes();
     if (this.#byDedupeKey.has(proposal.dedupeKey)) return this.openProactive(proposal, actor);
     const reservationIds = new Set(proposal.affectedReservations.map((r) => r.reservationId));
     // Incidents and their live child cases are not targets: they track one building problem.
@@ -628,6 +678,7 @@ export class CaseService {
   async runCleaningConflicts(
     actor: Actor = SYSTEM_ACTOR,
   ): Promise<Result<readonly Case[], DomainError>> {
+    await this.#indexes();
     const cases = await this.list();
     const proposals = detectCleaningConflicts({
       data: this.#deps.data,

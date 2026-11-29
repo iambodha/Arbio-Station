@@ -599,6 +599,8 @@ const apply = (c: Case, e: CaseEvent): Case => {
         fix: { reportedAt: null, reportedBy: null, confirmedAt: null, confirmedBy: null },
       };
     case 'CaseCancelled':
+    case 'AttachmentAdded':
+    case 'NotificationAttempted':
     case 'SlaDueSoon':
     case 'SlaBreached':
     case 'GuestUpdateDue':

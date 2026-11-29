@@ -1,3 +1,4 @@
+import { NEVER_EXECUTABLE_ACTIONS } from '../config/actions.js';
 import type { Case } from './case.js';
 import { type CaseStatus, OPEN_SUBTICKET_STATUSES, TERMINAL_STATUSES } from './enums.js';
 
@@ -116,7 +117,13 @@ export const closeBlockers = (c: Case): readonly string[] => {
     blockers.push('open_subtickets');
   }
   if (c.childCases.some((ch) => ch.open)) blockers.push('open_child_cases');
-  if (c.actions.some((a) => a.state === 'proposed' || a.state === 'approved')) {
+  if (
+    c.actions.some(
+      (a) =>
+        (a.state === 'proposed' || a.state === 'approved') &&
+        !NEVER_EXECUTABLE_ACTIONS.includes(a.type),
+    )
+  ) {
     blockers.push('pending_actions');
   }
   return blockers;

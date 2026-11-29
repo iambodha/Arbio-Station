@@ -33,6 +33,44 @@ export const JobSchema = z.object({
 });
 export type Job = z.infer<typeof JobSchema>;
 
+/** A change to the cleaning and repair plan, as stored on the API's station stream. */
+export const JobPlanEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('JobCreated'),
+    at: z.string(),
+    job: JobSchema,
+    reason: z.string().max(1000),
+  }),
+  z.object({
+    type: z.literal('JobRescheduled'),
+    at: z.string(),
+    jobId: z.number().int(),
+    from: z.object({ date: z.string().nullable(), time: z.string().nullable() }),
+    to: z.object({ date: z.string(), time: z.string() }),
+    reason: z.string().max(1000),
+  }),
+  z.object({
+    type: z.literal('JobCancelled'),
+    at: z.string(),
+    jobId: z.number().int(),
+    reason: z.string().max(1000),
+  }),
+  z.object({
+    type: z.literal('JobFinished'),
+    at: z.string(),
+    jobId: z.number().int(),
+    notes: z.string().max(4000).nullable(),
+  }),
+  z.object({
+    type: z.literal('JobReassigned'),
+    at: z.string(),
+    jobId: z.number().int(),
+    from: z.array(z.string()),
+    to: z.array(z.string()),
+    reason: z.string().max(1000),
+  }),
+]);
+
 export const DEPARTMENT_OF: Readonly<Record<StandardJobType, Job['department']>> = {
   departure_cleaning: 'housekeeping',
   extra_cleaning: 'housekeeping',

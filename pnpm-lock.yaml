@@ -13,6 +13,12 @@ importers:
       '@aikidosec/firewall':
         specifier: 1.9.1
         version: 1.9.1
+      '@arbio-station/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@arbio-station/notify':
+        specifier: workspace:*
+        version: link:../../packages/notify
       '@arbio-station/tickets':
         specifier: workspace:*
         version: link:../../packages/tickets

@@ -67,13 +67,19 @@ export const subscribeStream = (opts: StreamOptions): (() => void) => {
   const doFetch: FetchLike = opts.fetch ?? ((i, init) => globalThis.fetch(i, init));
   let stopped = false;
   let controller: AbortController | null = null;
+  /** Sent back on reconnect so the server replays what was missed (or answers reset). */
+  let lastEventId: string | null = null;
 
   const run = async (): Promise<void> => {
     while (!stopped) {
       controller = new AbortController();
       try {
         const res = await doFetch(joinUrl(opts.baseUrl, '/stream'), {
-          headers: { accept: 'text/event-stream', ...opts.headers },
+          headers: {
+            accept: 'text/event-stream',
+            ...opts.headers,
+            ...(lastEventId ? { 'last-event-id': lastEventId } : {}),
+          },
           credentials: 'include',
           signal: controller.signal,
         });
@@ -90,6 +96,7 @@ export const subscribeStream = (opts: StreamOptions): (() => void) => {
           for (const f of frames) {
             try {
               const data = JSON.parse(f.data) as unknown;
+              if (f.event === 'event' && f.id) lastEventId = f.id;
               opts.onMessage({ event: f.event, id: f.id, data } as StreamMessage);
             } catch (err) {
               opts.onError?.(err);
