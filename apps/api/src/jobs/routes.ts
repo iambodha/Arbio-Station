@@ -3,9 +3,10 @@ import {
   FollowupSchema,
   ScheduleFollowupRequestSchema,
 } from '@arbio-station/contracts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
+import { CaseService } from '../cases/service.js';
 import { ProblemError } from '../errors.js';
 import { handle, paramOf, parseBody, requireIdempotencyKeyOf } from '../http/index.js';
 import { canonicalJson } from '../store/canonical-json.js';
@@ -29,19 +30,19 @@ export const jobsRoutes = (deps: AppDeps): Router => {
       const rows = await deps.db
         .select()
         .from(jobs)
-        .where(and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.kind, 'followup_due')));
-      const data = rows
-        .filter((j) => j.payload.caseId === caseId)
-        .map((j) => ({
-          ...FollowupSchema.parse(j.payload.followup),
-          status:
-            j.status === 'cancelled'
-              ? 'cancelled'
-              : j.status === 'completed'
-                ? 'fired'
-                : 'scheduled',
-          firedAt: j.status === 'completed' ? (j.payload.finishedAt ?? null) : null,
-        }));
+        .where(
+          and(
+            eq(jobs.tenantId, ctx.tenantId),
+            eq(jobs.kind, 'followup_due'),
+            sql`${jobs.payload}->>'caseId' = ${caseId}`,
+          ),
+        );
+      const data = rows.map((j) => ({
+        ...FollowupSchema.parse(j.payload.followup),
+        status:
+          j.status === 'cancelled' ? 'cancelled' : j.status === 'completed' ? 'fired' : 'scheduled',
+        firedAt: j.status === 'completed' ? (j.payload.finishedAt ?? null) : null,
+      }));
       return toolPage(req, data, (f) => f.id, ctx.tenantId);
     }),
   );
@@ -95,7 +96,26 @@ export const jobsRoutes = (deps: AppDeps): Router => {
         firedAt: null,
         jobId,
       });
-      await enqueue(deps.db, ctx.tenantId, 'followup_due', key, { caseId, followup }, body.dueAt);
+      await deps.db.transaction(async (db) => {
+        const writer = new CaseService({ ...runtime.cases.options, db });
+        const snapshot = await writer.snapshot(ctx, caseId);
+        await enqueue(db, ctx.tenantId, 'followup_due', key, { caseId, followup }, body.dueAt);
+        await writer.execute(
+          ctx,
+          caseId,
+          {
+            type: 'add_note',
+            note: {
+              id: stableId('nte', `${id}:scheduled`),
+              caseId,
+              author: actorRefOf(ctx.actor),
+              text: `Follow-up scheduled: ${body.description}; due ${body.dueAt}`,
+              createdAt: runtime.now(),
+            },
+          },
+          { ifMatch: snapshot.case.version },
+        );
+      });
       return followup;
     }, 201),
   );
@@ -109,7 +129,13 @@ export const jobsRoutes = (deps: AppDeps): Router => {
       const rows = await deps.db
         .select()
         .from(jobs)
-        .where(and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.kind, 'followup_due')));
+        .where(
+          and(
+            eq(jobs.tenantId, ctx.tenantId),
+            eq(jobs.kind, 'followup_due'),
+            sql`${jobs.payload}->>'caseId' = ${caseId}`,
+          ),
+        );
       const job = rows.find(
         (j) =>
           j.payload.caseId === caseId &&
@@ -118,15 +144,37 @@ export const jobsRoutes = (deps: AppDeps): Router => {
       if (!job) throw new ProblemError('not_found', 404, 'Followup not found');
       if (job.status !== 'pending' && job.status !== 'cancelled')
         throw new ProblemError('invalid_transition', 409, 'Followup already fired');
-      const changed = await deps.db
-        .update(jobs)
-        .set({ status: 'cancelled' })
-        .where(
-          and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.id, job.id), eq(jobs.status, 'pending')),
-        )
-        .returning();
-      if (!changed.length && job.status !== 'cancelled')
-        throw new ProblemError('invalid_transition', 409, 'Followup was already claimed');
+      await deps.db.transaction(async (db) => {
+        const changed = await db
+          .update(jobs)
+          .set({ status: 'cancelled', payload: { ...job.payload, finishedAt: runtime.now() } })
+          .where(
+            and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.id, job.id), eq(jobs.status, 'pending')),
+          )
+          .returning();
+        if (!changed.length) {
+          if (job.status !== 'cancelled')
+            throw new ProblemError('invalid_transition', 409, 'Followup was already claimed');
+          return;
+        }
+        const writer = new CaseService({ ...runtime.cases.options, db });
+        const snapshot = await writer.snapshot(ctx, caseId);
+        await writer.execute(
+          ctx,
+          caseId,
+          {
+            type: 'add_note',
+            note: {
+              id: stableId('nte', `${job.id}:cancelled`),
+              caseId,
+              author: actorRefOf(ctx.actor),
+              text: `Follow-up cancelled: ${(job.payload.followup as { description: string }).description}`,
+              createdAt: runtime.now(),
+            },
+          },
+          { ifMatch: snapshot.case.version },
+        );
+      });
       return { ...(job.payload.followup as object), status: 'cancelled' };
     }),
   );

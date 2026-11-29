@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, lte, or, sql } from 'drizzle-orm';
+import { and, eq, lt, lte, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { stableId } from '../tools/registry.js';
 import { jobs } from './schema.js';
@@ -37,36 +37,68 @@ export class JobQueue {
     readonly leaseMs = 60000,
   ) {}
   async claim(): Promise<Job | null> {
-    return this.db.transaction(async (tx) => {
-      const now = this.now();
-      const [job] = await tx
-        .select()
-        .from(jobs)
-        .where(
-          and(
-            or(
-              and(eq(jobs.status, 'pending'), lte(jobs.nextRunAt, now)),
-              and(eq(jobs.status, 'running'), lte(jobs.leaseUntil, now)),
+    try {
+      return await this.db.transaction(async (tx) => {
+        const now = this.now();
+        await tx
+          .update(jobs)
+          .set({
+            status: 'failed',
+            lastError: 'attempts_exhausted',
+            leaseUntil: null,
+            leaseToken: null,
+            payload: sql`${jobs.payload} || ${JSON.stringify({ finishedAt: this.now() })}::jsonb`,
+          })
+          .where(
+            and(
+              sql`${jobs.attempts} >= 4`,
+              or(
+                eq(jobs.status, 'pending'),
+                and(eq(jobs.status, 'running'), lte(jobs.leaseUntil, now)),
+              ),
             ),
-            sql`(${jobs.kind} <> 'intake_correlate' OR NOT EXISTS (SELECT 1 FROM jobs AS active WHERE active.tenant_id = ${jobs.tenantId} AND active.kind = 'intake_correlate' AND active.status = 'running' AND active.id <> ${jobs.id}))`,
-          ),
-        )
-        .orderBy(jobs.nextRunAt, jobs.id)
-        .limit(1)
-        .for('update', { skipLocked: true });
-      if (!job) return null;
-      const [claimed] = await tx
-        .update(jobs)
-        .set({
-          status: 'running',
-          attempts: sql`${jobs.attempts} + 1`,
-          leaseToken: randomUUID(),
-          leaseUntil: new Date(Date.parse(now) + this.leaseMs).toISOString(),
-        })
-        .where(and(eq(jobs.tenantId, job.tenantId), eq(jobs.id, job.id)))
-        .returning();
-      return claimed ?? null;
-    });
+          );
+        const [job] = await tx
+          .select()
+          .from(jobs)
+          .where(
+            and(
+              lt(jobs.attempts, 4),
+              or(
+                and(eq(jobs.status, 'pending'), lte(jobs.nextRunAt, now)),
+                and(eq(jobs.status, 'running'), lte(jobs.leaseUntil, now)),
+              ),
+              sql`(${jobs.kind} <> 'intake_correlate' OR NOT EXISTS (SELECT 1 FROM jobs AS active WHERE active.tenant_id = ${jobs.tenantId} AND active.kind = 'intake_correlate' AND active.status = 'running' AND active.id <> ${jobs.id}))`,
+            ),
+          )
+          .orderBy(jobs.nextRunAt, jobs.id)
+          .limit(1)
+          .for('update', { skipLocked: true });
+        if (!job) return null;
+        const [claimed] = await tx
+          .update(jobs)
+          .set({
+            status: 'running',
+            attempts: sql`${jobs.attempts} + 1`,
+            leaseToken: randomUUID(),
+            leaseUntil: new Date(Date.parse(now) + this.leaseMs).toISOString(),
+          })
+          .where(and(eq(jobs.tenantId, job.tenantId), eq(jobs.id, job.id)))
+          .returning();
+        return claimed ?? null;
+      });
+    } catch (error) {
+      // Drizzle wraps driver errors in cause. Roll back the racing intake claim and retry later.
+      const cause =
+        (error as { cause?: { code?: string; constraint?: string; constraint_name?: string } })
+          .cause ?? (error as { code?: string; constraint?: string; constraint_name?: string });
+      if (
+        cause.code === '23505' &&
+        (cause.constraint ?? cause.constraint_name) === 'jobs_intake_running_idx'
+      )
+        return null;
+      throw error;
+    }
   }
   async finish(job: Job, error?: string, retry = false) {
     if (!job.leaseToken) throw new Error('job_not_leased');

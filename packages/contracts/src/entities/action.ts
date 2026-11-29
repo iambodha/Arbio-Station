@@ -106,7 +106,7 @@ export const ToolExecutionSchema = component(
     adapterMode: AdapterModeSchema,
     idempotencyKey: IdempotencyKeySchema.describe('Same for every attempt of one action (A-010).'),
     jobId: JobIdSchema.nullable(),
-    status: z.enum(['started', 'confirmed', 'failed', 'unknown']),
+    status: z.enum(['started', 'provider_pending', 'confirmed', 'failed', 'unknown']),
     startedAt: UtcTimestampSchema,
     finishedAt: UtcTimestampSchema.nullable(),
     receipt: ToolReceiptSchema.nullable(),

@@ -110,3 +110,18 @@ export const caseProblems = pgTable(
     index('case_problems_reservation_idx').on(t.tenantId, t.reservationId, t.caseId),
   ],
 );
+
+/** Indexed action identity port, maintained atomically with case snapshots. */
+export const caseActions = pgTable(
+  'case_actions',
+  {
+    tenantId: text('tenant_id').notNull(),
+    actionId: text('action_id').notNull(),
+    caseId: text('case_id').notNull(),
+    providerKey: text('provider_key').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.actionId] }),
+    index('case_actions_provider_idx').on(t.tenantId, t.providerKey),
+  ],
+);

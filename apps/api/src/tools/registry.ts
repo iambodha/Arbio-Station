@@ -72,6 +72,9 @@ const overrides: Record<string, z.ZodType> = {
 };
 export const resultSchema = z.strictObject({
   providerRef: ref,
+  providerOutcome: z.string().max(100).optional(),
+  etaAt: z.iso.datetime().nullable().optional(),
+  deliveryStatus: z.string().max(100).optional(),
   status: z.string().min(1).max(100),
   reservationId: ref.optional(),
   unitId: ref.optional(),

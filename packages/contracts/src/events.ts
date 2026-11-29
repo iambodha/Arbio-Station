@@ -65,6 +65,7 @@ import {
   ExecutionProofSchema,
   RejectedToolReceiptSchema,
   SuccessfulToolReceiptSchema,
+  ToolReceiptSchema,
 } from './tools.js';
 
 /**
@@ -519,6 +520,17 @@ export const ActionExecutionFailedEventSchema = domainEvent(
   'The provider refused or the call failed before any effect.',
 );
 
+export const ActionProviderPendingEventSchema = domainEvent(
+  'action.provider_pending',
+  {
+    actionId: ActionIdSchema,
+    caseId: CaseIdSchema,
+    executionId: ToolExecutionIdSchema,
+    receipt: ToolReceiptSchema,
+  },
+  'Provider accepted the request; wait for its callback before confirming the effect.',
+);
+
 export const ActionExecutionUnknownEventSchema = domainEvent(
   'action.execution_unknown',
   {
@@ -673,6 +685,7 @@ export const DOMAIN_EVENTS = [
   ActionExecutionConfirmedEventSchema,
   ActionExecutionFailedEventSchema,
   ActionExecutionUnknownEventSchema,
+  ActionProviderPendingEventSchema,
   ActionCancelledEventSchema,
   ApprovalRequiredEventSchema,
   ApprovalDecidedEventSchema,
@@ -721,5 +734,6 @@ export const ACTION_EVENT_STATE: Readonly<Record<string, z.infer<typeof ActionSt
   'action.execution_confirmed': 'confirmed',
   'action.execution_failed': 'failed',
   'action.execution_unknown': 'unknown',
+  'action.provider_pending': 'provider_pending',
   'action.cancelled': 'cancelled',
 };

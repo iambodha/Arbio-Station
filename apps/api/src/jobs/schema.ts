@@ -31,6 +31,9 @@ export const jobs = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.id] }),
+    index('jobs_intake_idx').on(t.tenantId, t.kind, sql`(${t.payload}->>'intakeId')`),
+    index('jobs_case_idx').on(t.tenantId, t.kind, sql`(${t.payload}->>'caseId')`),
+    index('jobs_finished_idx').on(t.status, sql`(${t.payload}->>'finishedAt')`),
     index('jobs_due_idx').on(t.status, t.nextRunAt),
     unique('jobs_tenant_id_idempotency_key_unique').on(t.tenantId, t.idempotencyKey),
     uniqueIndex('jobs_intake_running_idx')
@@ -43,10 +46,14 @@ export const jobs = pgTable(
   ],
 );
 
-export const intakeSignatures = pgTable('intake_signatures', {
-  digest: text('digest').primaryKey(),
-  expiresAt: text('expires_at').notNull(),
-});
+export const intakeSignatures = pgTable(
+  'intake_signatures',
+  {
+    digest: text('digest').primaryKey(),
+    expiresAt: text('expires_at').notNull(),
+  },
+  (t) => [index('intake_signatures_expiry_idx').on(t.expiresAt)],
+);
 export const intakeRateLimits = pgTable('intake_rate_limits', {
   keyId: text('key_id').primaryKey(),
   bucket: integer('bucket').notNull(),
@@ -63,7 +70,18 @@ export const adapterEffects = pgTable(
     receipt: jsonb('receipt').$type<ToolReceipt>().notNull(),
     input: jsonb('input').$type<Record<string, unknown>>().notNull(),
   },
-  (t) => [primaryKey({ columns: [t.tenantId, t.key] })],
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.key] }),
+    index('adapter_provider_idx').on(
+      t.tenantId,
+      sql`(${t.receipt}->>'adapterId')`,
+      sql`(${t.receipt}->>'providerRef')`,
+    ),
+    index('adapter_tool_idx').on(t.tenantId, t.toolId),
+    index('adapter_reservation_idx').on(t.tenantId, sql`(${t.input}->>'reservationId')`),
+    index('adapter_result_unit_idx').on(t.tenantId, sql`(${t.receipt}->'result'->>'unitId')`),
+    index('adapter_lock_idx').on(t.tenantId, sql`(${t.input}->>'lockId')`),
+  ],
 );
 
 export const intakeEvents = pgTable(
@@ -78,5 +96,24 @@ export const intakeEvents = pgTable(
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     digest: text('digest').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.tenantId, t.clientId, t.eventId] })],
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.clientId, t.eventId] }),
+    index('execution_intake_id_idx').on(t.tenantId, t.id),
+    index('execution_intake_received_idx').on(t.receivedAt),
+  ],
+);
+
+/** Small dedupe tombstones survive intake retention; refreshed while a condition persists. */
+export const detectorConditions = pgTable(
+  'detector_conditions',
+  {
+    tenantId: text('tenant_id').notNull(),
+    eventId: text('event_id').notNull(),
+    receivedAt: text('received_at').notNull(),
+    seenAt: text('seen_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tenantId, t.eventId] }),
+    index('detector_conditions_seen_idx').on(t.seenAt),
+  ],
 );

@@ -8,8 +8,6 @@ import {
   ToolExecutionSchema,
 } from '@arbio-station/contracts';
 import { OperationsError } from '@arbio-station/tickets';
-import { and, eq } from 'drizzle-orm';
-import { caseHistory, caseSnapshots } from '../cases/schema.js';
 import { CaseService } from '../cases/service.js';
 import { canonicalJson } from '../store/canonical-json.js';
 import { stableId, toolOf } from './registry.js';
@@ -21,11 +19,7 @@ export class ToolService {
   ) {}
   async detail(ctx: RequestContext, id: string) {
     const { action, snapshot } = await this.find(ctx, id);
-    const history = await this.cases.options.db
-      .select()
-      .from(caseHistory)
-      .where(and(eq(caseHistory.tenantId, ctx.tenantId), eq(caseHistory.caseId, action.caseId)))
-      .orderBy(caseHistory.seq);
+    const history = await this.cases.actionHistory(ctx, action.caseId);
     const executions: ToolExecution[] = [];
     for (const {
       record: { event },
@@ -49,6 +43,13 @@ export class ToolService {
             error: null,
           }),
         );
+      if (event.type === 'action.provider_pending' && event.data.actionId === id) {
+        const attempt = executions.find((e) => e.id === event.data.executionId);
+        if (attempt) {
+          attempt.status = 'provider_pending';
+          attempt.receipt = event.data.receipt;
+        }
+      }
       if (
         (event.type === 'action.execution_confirmed' ||
           event.type === 'action.execution_failed' ||
@@ -89,20 +90,9 @@ export class ToolService {
     return { action, executions, approval };
   }
   async find(ctx: RequestContext, id: string) {
-    // Indexed tenant scan of case read models; never exposes another team's action.
-    const rows = await this.cases.options.db
-      .select()
-      .from(caseSnapshots)
-      .where(eq(caseSnapshots.tenantId, ctx.tenantId));
-    for (const row of rows)
-      if (row.snapshot.actions.some((a) => a.id === id)) {
-        const s = await this.cases.snapshot(ctx, row.caseId);
-        const action = s.actions.find((a) => a.id === id);
-        if (!action) throw new OperationsError('not_found', 'Action not found');
-        return { snapshot: s, action };
-      }
-    throw new OperationsError('not_found', 'Action not found');
+    return this.cases.findAction(ctx, id);
   }
+
   async propose(ctx: RequestContext, request: unknown, requestKey: string, runId?: string) {
     // Proposal, policy verdict, approval card and W3a's execution outbox commit together.
     // A process crash cannot strand a proposed action between these steps.
@@ -173,32 +163,14 @@ export class ToolService {
     return (await this.find(ctx, id)).action;
   }
   async list(ctx: RequestContext, caseId?: string) {
-    const rows = await this.cases.options.db
-      .select()
-      .from(caseSnapshots)
-      .where(
-        and(
-          eq(caseSnapshots.tenantId, ctx.tenantId),
-          caseId ? eq(caseSnapshots.caseId, caseId) : undefined,
-        ),
-      );
-    const result = [];
-    for (const row of rows) {
-      try {
-        const s = await this.cases.snapshot(ctx, row.caseId);
-        result.push(
-          ...s.actions.map((action) => ({
-            action,
-            label: action.toolId,
-            approvalId: action.approvalId,
-            lastReceiptAt:
-              action.proof?.kind === 'receipt' ? action.proof.receipt.receivedAt : null,
-          })),
-        );
-      } catch (e) {
-        if (!(e instanceof OperationsError) || e.code !== 'forbidden') throw e;
-      }
-    }
-    return result;
+    const snapshots = await this.cases.actionCases(ctx, caseId);
+    return snapshots.flatMap((s) =>
+      s.actions.map((action) => ({
+        action,
+        label: action.toolId,
+        approvalId: action.approvalId,
+        lastReceiptAt: action.proof?.kind === 'receipt' ? action.proof.receipt.receivedAt : null,
+      })),
+    );
   }
 }

@@ -20,6 +20,7 @@ import {
   ProblemSchema,
   type RequestContext,
   ResolutionSchema,
+  ToolReceiptSchema,
   WaitingOnSchema,
 } from '@arbio-station/contracts-core';
 import { z } from 'zod';
@@ -119,7 +120,14 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
     actionId: z.string(),
     reason: z.enum(['timeout', 'connection_lost', 'ambiguous_response', 'provider_pending']),
   }),
+  z.strictObject({
+    type: z.literal('pending_action'),
+    actionId: z.string(),
+    receipt: ToolReceiptSchema,
+  }),
   z.strictObject({ type: z.literal('add_note'), note: CaseNoteSchema }),
+  z.strictObject({ type: z.literal('set_next_event'), nextEvent: NextEventSchema }),
+  z.strictObject({ type: z.literal('assign_followup'), staffId: z.string().min(1) }),
 ]);
 export type OperationsCommand = z.input<typeof OperationsCommandSchema>;
 
@@ -667,6 +675,25 @@ export const decideCase = (
       });
       break;
     }
+    case 'pending_action': {
+      const a = actionOf(cmd.actionId);
+      const attempt = s.executionAttempts?.[a.id];
+      requireOperation(
+        cmd.receipt.status === 'accepted' &&
+          attempt?.adapterId === cmd.receipt.adapterId &&
+          attempt.adapterMode === cmd.receipt.adapterMode,
+        'Pending receipt must match the execution adapter',
+      );
+      changeAction(a, 'provider_pending');
+      finishExecution();
+      emit('action.provider_pending', {
+        actionId: a.id,
+        caseId,
+        executionId: a.lastExecutionId,
+        receipt: cmd.receipt,
+      });
+      break;
+    }
     case 'confirm_action': {
       const a = actionOf(cmd.actionId);
       if (cmd.proof.kind === 'human_assertion')
@@ -754,6 +781,21 @@ export const decideCase = (
         reason: cmd.reason,
         reconcileAt: null,
       });
+      break;
+    }
+    case 'set_next_event':
+      requireOperation(
+        request.actor.kind === 'system',
+        'Only the scheduler updates expected events',
+      );
+      s.case.nextEvent = cmd.nextEvent;
+      emit('case.updated', { caseId, changed: ['nextEvent'] });
+      break;
+    case 'assign_followup': {
+      requireOperation(request.actor.kind === 'system', 'Only the scheduler assigns reminders');
+      const previous = { ...s.case.owner };
+      s.case.owner.assigneeStaffId = cmd.staffId;
+      emit('case.assigned', { caseId, owner: s.case.owner, previous });
       break;
     }
     case 'add_note':

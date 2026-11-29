@@ -9,7 +9,7 @@ import {
   ToolReceiptSchema,
 } from '@arbio-station/contracts';
 import type { ArbioDataSource } from '@arbio-station/tickets';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { enqueue } from '../jobs/queue.js';
 import { adapterEffects } from '../jobs/schema.js';
@@ -60,18 +60,23 @@ export class Simulator implements Adapter {
     };
   }
   async reconcile(providerRef: string) {
-    const rows = await this.db
+    const [row] = await this.db
       .select()
       .from(adapterEffects)
-      .where(eq(adapterEffects.tenantId, this.tenantId));
-    return (
-      rows.find(
-        (r) =>
-          r.receipt.adapterId === this.adapterId &&
-          (r.receipt.providerRef === providerRef || r.key === providerRef),
-      )?.receipt ?? null
-    );
+      .where(
+        and(
+          eq(adapterEffects.tenantId, this.tenantId),
+          sql`${adapterEffects.receipt}->>'adapterId' = ${this.adapterId}`,
+          or(
+            eq(adapterEffects.key, providerRef),
+            sql`${adapterEffects.receipt}->>'providerRef' = ${providerRef}`,
+          ),
+        ),
+      )
+      .limit(1);
+    return row?.receipt ?? null;
   }
+
   async invoke(
     tool: ToolDef,
     untrusted: Record<string, unknown>,
@@ -83,10 +88,57 @@ export class Simulator implements Adapter {
       // Serialize simulator mutations, including cross-action PMS occupancy and refund caps.
       // Works on PostgreSQL and PGlite; no process-local mutex or provider dedupe cache.
       await tx.execute(sql`LOCK TABLE adapter_effects IN SHARE ROW EXCLUSIVE MODE`);
+      const targetReservation =
+        this.capability === 'pms' ? this.data.reservation(String(input.reservationId)) : undefined;
+      const targetTimes = targetReservation
+        ? this.data.reservationTimes(targetReservation)
+        : undefined;
+      const targetUnit =
+        this.capability === 'pms'
+          ? String(
+              input.unitId ??
+                this.data.reservation(String(input.reservationId))?.unitResourceId ??
+                '',
+            )
+          : '';
+      const relevantReservations =
+        this.capability === 'pms' && targetUnit
+          ? this.data
+              .reservationsOverlapping(
+                targetUnit,
+                new Date(String(input.from ?? targetTimes?.checkInAt.toISOString() ?? this.now())),
+                new Date(
+                  String(
+                    input.to ??
+                      input.until ??
+                      targetTimes?.checkOutAt.toISOString() ??
+                      new Date(Date.parse(this.now()) + 86400000).toISOString(),
+                  ),
+                ),
+              )
+              .map((r) => r.resourceId)
+          : [];
+      if (input.reservationId) relevantReservations.push(String(input.reservationId));
       const ledger = await tx
         .select()
         .from(adapterEffects)
-        .where(eq(adapterEffects.tenantId, this.tenantId));
+        .where(
+          and(
+            eq(adapterEffects.tenantId, this.tenantId),
+            or(
+              relevantReservations.length
+                ? inArray(sql`${adapterEffects.input}->>'reservationId'`, relevantReservations)
+                : undefined,
+              input.lockId
+                ? sql`${adapterEffects.input}->>'lockId' = ${String(input.lockId)}`
+                : undefined,
+              targetUnit
+                ? sql`${adapterEffects.receipt}->'result'->>'unitId' = ${targetUnit}`
+                : undefined,
+              eq(adapterEffects.key, key),
+            ),
+          ),
+        );
       const [prior] = await tx
         .select()
         .from(adapterEffects)
@@ -210,10 +262,7 @@ export class Simulator implements Adapter {
       }
       if (this.capability === 'payments') {
         const amount = Number(input.amountEur);
-        const priorEffects = await tx
-          .select()
-          .from(adapterEffects)
-          .where(eq(adapterEffects.tenantId, this.tenantId));
+        const priorEffects = ledger;
         const refunded = priorEffects
           .filter(
             (r) =>
@@ -231,20 +280,24 @@ export class Simulator implements Adapter {
         result.amountEur = amount;
       }
       if (tool.id.endsWith('.get_work_order') || tool.id.endsWith('.cancel_work_order')) {
-        const rows = await tx
+        const [order] = await tx
           .select()
           .from(adapterEffects)
-          .where(eq(adapterEffects.tenantId, this.tenantId));
-        const order = rows.find(
-          (r) =>
-            r.receipt.providerRef === input.providerRef &&
-            r.toolId.startsWith(`${this.capability}.`) &&
-            r.receipt.status !== 'rejected',
-        );
+          .where(
+            and(
+              eq(adapterEffects.tenantId, this.tenantId),
+              sql`${adapterEffects.receipt}->>'adapterId' = ${this.adapterId}`,
+              sql`${adapterEffects.receipt}->>'providerRef' = ${String(input.providerRef)}`,
+            ),
+          )
+          .limit(1);
         if (!order || order.input.reservationId !== input.reservationId)
           reject('work_order_not_found');
         else {
           result.status = String(order.receipt.result?.status ?? 'created');
+          if (order.receipt.result?.providerOutcome)
+            result.providerOutcome = order.receipt.result.providerOutcome;
+          if (order.receipt.result?.etaAt) result.etaAt = order.receipt.result.etaAt;
           if (tool.id.endsWith('.cancel_work_order')) {
             result.status = 'cancelled';
             await tx

@@ -93,6 +93,53 @@ describe('execution HTTP surface', () => {
     const missing = await jsonRequest(t, 'GET', '/v1/actions/act_missing0001', undefined, cookie);
     expect(missing.status).toBe(404);
   });
+  it('returns 404 for another team action through the HTTP route', async () => {
+    const otherCookie = await signInWithTotp(
+      t,
+      await provision(t, staffSpec({ team: 'guest_comm_de_at', role: 'member' })),
+    );
+    const runtime = executionOf(t.deps);
+    const action = await runtime.tools.propose(
+      context(),
+      {
+        caseId: 'cas_00000980',
+        toolId: 'comms.send_guest_message',
+        input: { reservationId: 'rsv-000000000001', channel: 'sms', text: 'Reviewing' },
+        rationale: 'Review',
+      },
+      'foreign-team-action',
+    );
+    const result = await jsonRequest(t, 'GET', `/v1/actions/${action.id}`, undefined, otherCookie);
+    expect(result.status).toBe(404);
+  });
+  it('records scheduling and cancellation on the case timeline', async () => {
+    const created = await jsonRequest(
+      t,
+      'POST',
+      '/v1/cases/cas_00000980/followups',
+      { kind: 'contact_guest', dueAt: '2027-01-01T16:00:00.000Z', description: 'Call guest' },
+      cookie,
+      { 'Idempotency-Key': 'timeline-followup' },
+    );
+    expect(created.status).toBe(201);
+    const followup = (await created.json()) as { id: string };
+    const cancelled = await jsonRequest(
+      t,
+      'POST',
+      `/v1/cases/cas_00000980/followups/${followup.id}/cancel`,
+      {},
+      cookie,
+      { 'Idempotency-Key': 'timeline-cancel' },
+    );
+    expect(cancelled.status).toBe(200);
+    const snapshot = await executionOf(t.deps).cases.snapshot(context(), 'cas_00000980');
+    expect(snapshot.notes.some((n) => n.text.includes('Follow-up scheduled: Call guest'))).toBe(
+      true,
+    );
+    expect(snapshot.notes.some((n) => n.text.includes('Follow-up cancelled: Call guest'))).toBe(
+      true,
+    );
+  });
   it('accepts HMAC v1 once and returns a stable ack on newly signed event retries', async () => {
     const path = '/v1/intake/device-events';
     const body = {

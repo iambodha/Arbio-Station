@@ -9194,6 +9194,79 @@ components:
         - causationId
         - data
       description: The planner or a staff member proposed a tool call.
+    ActionProviderPendingEvent:
+      type: object
+      properties:
+        id:
+          $ref: "#/components/schemas/EventId"
+        eventId:
+          $ref: "#/components/schemas/EventId"
+        type:
+          type: string
+          const: action.provider_pending
+        resource:
+          type: string
+          const: action
+        action:
+          type: string
+          const: provider_pending
+        schemaVersion:
+          type: number
+          const: 1
+        occurredAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+        tenantId:
+          $ref: "#/components/schemas/TenantId"
+        streamId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Aggregate stream, e.g. a case or conversation id.
+        seq:
+          type: integer
+          minimum: 1
+          description: Position within the stream.
+        actor:
+          $ref: "#/components/schemas/ActorRef"
+        correlationId:
+          $ref: "#/components/schemas/CorrelationId"
+        causationId:
+          anyOf:
+            - $ref: "#/components/schemas/EventId"
+            - type: "null"
+          description: Event that caused this one, if any.
+        data:
+          type: object
+          properties:
+            actionId:
+              $ref: "#/components/schemas/ActionId"
+            caseId:
+              $ref: "#/components/schemas/CaseId"
+            executionId:
+              $ref: "#/components/schemas/ToolExecutionId"
+            receipt:
+              $ref: "#/components/schemas/ToolReceipt"
+          required:
+            - actionId
+            - caseId
+            - executionId
+            - receipt
+      required:
+        - id
+        - eventId
+        - type
+        - resource
+        - action
+        - schemaVersion
+        - occurredAt
+        - tenantId
+        - streamId
+        - seq
+        - actor
+        - correlationId
+        - causationId
+        - data
+      description: Provider accepted the request; wait for its callback before confirming the effect.
     ActionRejectedEvent:
       type: object
       properties:
@@ -9285,6 +9358,7 @@ components:
         - authorized
         - rejected
         - executing
+        - provider_pending
         - confirmed
         - failed
         - unknown
@@ -14602,6 +14676,7 @@ components:
         - $ref: "#/components/schemas/ActionExecutionConfirmedEvent"
         - $ref: "#/components/schemas/ActionExecutionFailedEvent"
         - $ref: "#/components/schemas/ActionExecutionUnknownEvent"
+        - $ref: "#/components/schemas/ActionProviderPendingEvent"
         - $ref: "#/components/schemas/ActionCancelledEvent"
         - $ref: "#/components/schemas/ApprovalRequiredEvent"
         - $ref: "#/components/schemas/ApprovalDecidedEvent"
@@ -14701,6 +14776,7 @@ components:
         - action.execution_confirmed
         - action.execution_failed
         - action.execution_unknown
+        - action.provider_pending
         - action.cancelled
         - approval.required
         - approval.decided
@@ -21375,6 +21451,7 @@ components:
           type: string
           enum:
             - started
+            - provider_pending
             - confirmed
             - failed
             - unknown

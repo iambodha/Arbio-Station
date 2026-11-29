@@ -1,5 +1,6 @@
 import {
   type Actor,
+  actorRefOf,
   CaseSchema,
   ProblemSchema,
   type RequestContext,
@@ -18,7 +19,8 @@ import { type AdapterRegistry, simulators } from '../integrations/registry.js';
 import { scopesFor } from '../policy/service.js';
 import { stableId, toolOf } from '../tools/registry.js';
 import { ToolService } from '../tools/service.js';
-import { enqueue, type Job } from './queue.js';
+import type { Job } from './queue.js';
+import { pruneExecution } from './retention.js';
 import { JobRunner, workerContext } from './runner.js';
 import { adapterEffects, intakeEvents, jobs } from './schema.js';
 
@@ -109,7 +111,20 @@ export class ExecutionRuntime {
     });
   }
   async processIntake(job: Job) {
-    const [row] = await this.deps.db
+    // Correlation, case events and the durable job checkpoint share one commit.
+    return this.deps.db.transaction(async (db) => {
+      const cases = new CaseService({ ...this.cases.options, db });
+      await this.processIntakeTransaction(job, db, cases);
+    });
+  }
+  private async processIntakeTransaction(job: Job, db: AppDeps['db'], cases: CaseService) {
+    const [checkpoint] = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.tenantId, job.tenantId), eq(jobs.id, job.id)))
+      .for('update');
+    if (checkpoint?.payload.correlation || checkpoint?.payload.callbackApplied) return;
+    const [row] = await db
       .select()
       .from(intakeEvents)
       .where(
@@ -122,49 +137,137 @@ export class ExecutionRuntime {
     const p = row.payload;
     const ctx = workerContext(job.tenantId);
     if (row.kind === 'provider_callback') {
-      const effects = await this.deps.db
+      const [effect] = await db
         .select()
         .from(adapterEffects)
-        .where(eq(adapterEffects.tenantId, job.tenantId));
-      const effect = effects.find(
-        (e) => e.receipt.providerRef === p.providerRef && e.receipt.adapterId === p.adapterId,
-      );
+        .where(
+          and(
+            eq(adapterEffects.tenantId, job.tenantId),
+            sql`${adapterEffects.receipt}->>'providerRef' = ${String(p.providerRef)}`,
+            sql`${adapterEffects.receipt}->>'adapterId' = ${String(p.adapterId)}`,
+          ),
+        )
+        .limit(1);
       if (!effect) throw new Error('provider_reference_unknown');
-      // Only a simulator callback can change the simulated provider ledger.
       if (row.clientId !== 'simulator') throw new Error('simulator_callback_source_mismatch');
       if (effect.receipt.result?.status === 'cancelled') return;
-      if (['completed', 'failed', 'cancelled'].includes(String(p.status))) {
-        const receipt = {
-          ...effect.receipt,
-          receivedAt: String(p.occurredAt),
-          status: p.status === 'completed' ? ('completed' as const) : ('rejected' as const),
-          result: { ...effect.receipt.result, status: String(p.status) },
-        };
-        await this.deps.db
-          .update(adapterEffects)
-          .set({ receipt })
-          .where(
-            and(eq(adapterEffects.tenantId, job.tenantId), eq(adapterEffects.key, effect.key)),
-          );
-        const rows = await this.deps.db.execute(
-          sql`SELECT case_id, snapshot FROM case_snapshots WHERE tenant_id = ${job.tenantId}`,
-        );
-        const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as {
-          case_id: string;
-          snapshot: { actions: { id: string; idempotencyKey: string; state: string }[] };
-        }[];
-        for (const c of list)
-          for (const a of c.snapshot.actions)
-            if (a.idempotencyKey === effect.key && a.state === 'unknown')
-              await enqueue(
-                this.deps.db,
-                job.tenantId,
-                'reconcile_action',
-                `callback:${row.id}:${a.id}`,
-                { caseId: c.case_id, actionId: a.id },
-                this.now(),
-              );
+      const payload = (p.payload ?? {}) as Record<string, unknown>;
+      const declined = p.status === 'failed' || payload.outcome === 'declined';
+      const receipt = {
+        ...effect.receipt,
+        // A work-order creation receipt remains valid even if the vendor later declines.
+        status:
+          effect.receipt.status === 'accepted' && p.status === 'completed'
+            ? ('completed' as const)
+            : effect.receipt.status,
+        result: {
+          ...effect.receipt.result,
+          providerOutcome: payload.outcome ?? p.status,
+          etaAt: payload.etaAt ?? null,
+          deliveryStatus: p.status,
+        },
+      };
+      await db
+        .update(adapterEffects)
+        .set({ receipt })
+        .where(and(eq(adapterEffects.tenantId, job.tenantId), eq(adapterEffects.key, effect.key)));
+      let found: Awaited<ReturnType<CaseService['findAction']>> | undefined;
+      try {
+        found = await cases.findAction(ctx, effect.key, true);
+      } catch (error) {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'not_found')
+          throw error;
       }
+      if (found) {
+        let snapshot = found.snapshot;
+        const action = found.action;
+        const command = async (cmd: Parameters<CaseService['execute']>[2]) => {
+          await cases.execute(ctx, action.caseId, cmd, { ifMatch: snapshot.case.version });
+          snapshot = await cases.snapshot(ctx, action.caseId);
+        };
+        const text = `${String(p.adapterId).startsWith('comms.') ? 'Communication delivery' : 'Vendor'} ${String(payload.outcome ?? p.status)}; action ${action.id}; provider ${String(p.providerRef)}${payload.etaAt ? `; ETA ${String(payload.etaAt)}` : ''}`;
+        await command({
+          type: 'add_note',
+          note: {
+            id: stableId('nte', row.id),
+            caseId: action.caseId,
+            author: actorRefOf(ctx.actor),
+            text,
+            createdAt: this.now(),
+          },
+        });
+        if (['executing', 'provider_pending', 'unknown'].includes(action.state)) {
+          if (declined)
+            await command({
+              type: 'fail_action',
+              actionId: action.id,
+              failure: {
+                code: 'provider_declined',
+                message: 'Vendor declined the request',
+                retryable: false,
+              },
+            });
+          else if (receipt.status === 'completed')
+            await command({
+              type: 'confirm_action',
+              actionId: action.id,
+              proof: { kind: 'receipt', receipt: { ...receipt, status: 'completed' } },
+            });
+        }
+        if (
+          declined &&
+          !['resolved', 'failed', 'cancelled', 'needs_human'].includes(snapshot.case.state)
+        )
+          await command({
+            type: 'transition',
+            to: 'needs_human',
+            reason: 'provider_declined',
+            waitingOn: null,
+            nextEvent: {
+              kind: 'human_action',
+              description: 'Arrange an alternative provider',
+              dueAt: this.now(),
+              followupId: null,
+            },
+            escalation: {
+              reason: 'provider_outage',
+              detail: 'Vendor declined the request',
+              raisedAt: this.now(),
+              raisedBy: actorRefOf(ctx.actor),
+              routeToTeam: snapshot.case.owner.team,
+              evidenceIds: [],
+            },
+          });
+        else if (declined && snapshot.case.state === 'needs_human')
+          await command({
+            type: 'set_next_event',
+            nextEvent: {
+              kind: 'human_action',
+              description: 'Arrange an alternative provider after decline',
+              dueAt: this.now(),
+              followupId: null,
+            },
+          });
+        else if (
+          !declined &&
+          !String(p.adapterId).startsWith('comms.') &&
+          payload.etaAt &&
+          !['resolved', 'failed', 'cancelled'].includes(snapshot.case.state)
+        )
+          await command({
+            type: 'set_next_event',
+            nextEvent: {
+              kind: 'provider_callback',
+              description: 'Expected provider arrival or completion',
+              dueAt: String(payload.etaAt),
+              followupId: null,
+            },
+          });
+      }
+      await db
+        .update(jobs)
+        .set({ payload: { ...job.payload, callbackApplied: true } })
+        .where(and(eq(jobs.tenantId, job.tenantId), eq(jobs.id, job.id)));
       return;
     }
     const refs = (p.refs ?? {}) as Record<string, unknown>;
@@ -235,7 +338,7 @@ export class ExecutionRuntime {
     };
     const correlation = new CorrelationService(
       {
-        problems: (c, r) => this.cases.problems(c, r),
+        problems: (c, r) => cases.problems(c, r),
         incidents: async () => [],
         saveIncident: async () => {
           throw new Error('incident_repository_unconfigured');
@@ -324,15 +427,16 @@ export class ExecutionRuntime {
           updatedAt: now,
           version: 1,
         });
-        await this.cases.execute(ctx, c.id, { type: 'open', case: c, problem }, { ifMatch: 0 });
+        await cases.execute(ctx, c.id, { type: 'open', case: c, problem }, { ifMatch: 0 });
       }
-      await this.deps.db
+      await db
         .update(jobs)
         .set({ payload: { ...job.payload, correlation: result } })
         .where(and(eq(jobs.tenantId, job.tenantId), eq(jobs.id, job.id)));
     }
   }
   async detect(tenantId: string) {
+    await pruneExecution(this.deps.db, this.now());
     const data = this.deps.pack;
     if (!data) throw new Error('detector_data_unavailable');
     const bucket = Math.floor(Date.parse(this.now()) / 60000);
@@ -340,16 +444,22 @@ export class ExecutionRuntime {
     for (const lock of data.smartLocks())
       if (lock.batteryLevel !== null && lock.batteryLevel < 20) {
         for (const unitId of data.unitIdsForLock(lock.resourceId))
-          await this.intake.accept({ tenantId }, 'detector', 'device', {
-            eventId: `${lock.resourceId}:battery:${bucket}:${lock.batteryLevel}`,
-            schemaVersion: 1,
-            deviceId: lock.resourceId,
-            deviceKind: 'smart_lock',
-            kind: 'battery_low',
-            observedAt,
-            unitId,
-            batteryLevel: lock.batteryLevel,
-          });
+          await this.intake.accept(
+            { tenantId },
+            'detector',
+            'device',
+            {
+              eventId: `${lock.resourceId}:${unitId}:battery:${lock.batteryLevel}`,
+              schemaVersion: 1,
+              deviceId: lock.resourceId,
+              deviceKind: 'smart_lock',
+              kind: 'battery_low',
+              observedAt,
+              unitId,
+              batteryLevel: lock.batteryLevel,
+            },
+            true,
+          );
       }
     for (const unit of data.units()) {
       const stays = data.activeAndUpcoming(
@@ -378,26 +488,38 @@ export class ExecutionRuntime {
           pendingCleaning.length &&
           data.reservationTimes(arrival).checkInAt.getTime() - Date.parse(this.now()) <= 2 * 3600000
         )
-          await this.intake.accept({ tenantId }, 'detector', 'external', {
-            eventId: `cleaning:${arrival.resourceId}:${bucket}`,
-            kind: 'cleaning_conflict',
-            occurredAt: observedAt,
-            refs: { unitId: unit.resourceId, reservationId: arrival.resourceId },
-            text: 'Arrival is near and scheduled cleaning is unfinished',
-          });
+          await this.intake.accept(
+            { tenantId },
+            'detector',
+            'external',
+            {
+              eventId: `cleaning:${arrival.resourceId}`,
+              kind: 'cleaning_conflict',
+              occurredAt: observedAt,
+              refs: { unitId: unit.resourceId, reservationId: arrival.resourceId },
+              text: 'Arrival is near and scheduled cleaning is unfinished',
+            },
+            true,
+          );
       for (let i = 0; i < stays.length; i++)
         for (let j = i + 1; j < stays.length; j++) {
           const a = stays[i],
             b = stays[j];
           if (!a || !b) continue;
           if (a.times.checkInAt < b.times.checkOutAt && b.times.checkInAt < a.times.checkOutAt)
-            await this.intake.accept({ tenantId }, 'detector', 'external', {
-              eventId: `overlap:${a.reservation.resourceId}:${b.reservation.resourceId}:${bucket}`,
-              kind: 'double_booking',
-              occurredAt: observedAt,
-              refs: { unitId: unit.resourceId },
-              text: 'Overlapping reservations require review',
-            });
+            await this.intake.accept(
+              { tenantId },
+              'detector',
+              'external',
+              {
+                eventId: `overlap:${a.reservation.resourceId}:${b.reservation.resourceId}`,
+                kind: 'double_booking',
+                occurredAt: observedAt,
+                refs: { unitId: unit.resourceId },
+                text: 'Overlapping reservations require review',
+              },
+              true,
+            );
         }
     }
   }

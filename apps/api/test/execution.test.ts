@@ -493,7 +493,7 @@ describe('durable execution', () => {
         ),
     ).toHaveLength(1);
   });
-  it('deduplicates replayed detector sweeps within the same observation minute', async () => {
+  it('deduplicates unchanged detector sweeps across observation minutes', async () => {
     const detectorData = {
       ...data,
       smartLocks: () => [{ resourceId: 'sml-000000000001', batteryLevel: 10 }],
@@ -506,7 +506,7 @@ describe('durable execution', () => {
       clock: { now: () => new Date(time) },
     } as AppDeps);
     await runtime.detect('ten_detect001');
-    time = new Date(Date.parse(time) + 5000).toISOString();
+    time = new Date(Date.parse(time) + 65000).toISOString();
     await runtime.detect('ten_detect001');
     expect(
       await database.db
