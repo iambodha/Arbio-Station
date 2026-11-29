@@ -1,3 +1,4 @@
+import { parseTicketNumber } from './numbers.js';
 import type {
   ActionView,
   Attachment,
@@ -76,6 +77,8 @@ export interface RowContext {
   readonly channels: ReadonlyMap<string, Channel>;
   /** Cards the caller may decide, per root ticket id. */
   readonly pendingByTicket: ReadonlyMap<string, number>;
+  /** Human ticket numbers (#1042), see numbers.ts. */
+  readonly numbers?: ReadonlyMap<string, number>;
 }
 
 export const channelOf = (c: Case, ctx: RowContext): Channel =>
@@ -100,6 +103,7 @@ export const ticketRowOf = (c: Case, ctx: RowContext): TicketRow => {
   const unitId = c.refs.unitIds[0] ?? null;
   return {
     ticketId: c.id,
+    number: ctx.numbers?.get(c.id),
     kind: c.ticketKind,
     title: c.title,
     category: c.category,
@@ -169,6 +173,7 @@ export const listTickets = (
     TICKET_VIEWS.map((v) => [v, visible.filter((t) => inView(v, t, me, ctx.now)).length]),
   ) as Record<TicketView, number>;
   const q = query.q?.toLowerCase();
+  const wanted = query.q ? parseTicketNumber(query.q) : null;
   const matches = (c: Case): boolean => {
     if (query.view && !inView(query.view, c, me, ctx.now)) return false;
     if (query.status?.length && !query.status.includes(c.status)) return false;
@@ -183,7 +188,9 @@ export const listTickets = (
     if (query.buildingId && c.refs.buildingId !== query.buildingId) return false;
     if (query.unitId && !c.refs.unitIds.includes(query.unitId)) return false;
     if (query.reservationId && !c.refs.reservationIds.includes(query.reservationId)) return false;
-    if (q) {
+    if (wanted !== null) {
+      if (ctx.numbers?.get(c.id) !== wanted) return false;
+    } else if (q) {
       const unitId = c.refs.unitIds[0];
       const hay = [
         c.id,

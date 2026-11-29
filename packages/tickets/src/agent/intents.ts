@@ -138,6 +138,38 @@ const openTicketFor = (tickets: readonly Case[], reservationId: string): Case | 
         a.id.localeCompare(b.id),
     )[0];
 
+const ITEM_TITLE: Readonly<Record<RequestItem, string>> = {
+  baby_cot: 'Baby cot',
+  high_chair: 'High chair',
+  towels: 'Extra towels',
+  bedding: 'Extra bedding',
+  other: 'Item for the flat',
+};
+
+/** A request ticket's title says what was asked: "Late check-out until 13:00", "Extra towels". */
+export const requestTitle = (intent: Intent): string => {
+  const d = intent.details;
+  const on = d.requestedDate ? ` on ${d.requestedDate}` : '';
+  switch (intent.kind) {
+    case 'guest_requests_late_checkout':
+      return d.requestedTime ? `Late check-out until ${d.requestedTime}` : LABEL[intent.kind];
+    case 'guest_requests_early_checkin':
+      return d.requestedTime ? `Early check-in from ${d.requestedTime}` : LABEL[intent.kind];
+    case 'guest_requests_extension':
+      return d.nights ? `Stay ${d.nights} more night${d.nights === 1 ? '' : 's'}` : LABEL[intent.kind];
+    case 'guest_requests_item': {
+      // Never the guest's own words in a title (they reach staff only as a redacted note).
+      return d.item ? ITEM_TITLE[d.item] : LABEL[intent.kind];
+    }
+    case 'guest_requests_parking':
+      return `Parking space${on}`;
+    case 'guest_requests_cleaning':
+      return `Extra cleaning${on}`;
+    default:
+      return LABEL[intent.kind];
+  }
+};
+
 const newTicketFor = (
   intent: Intent,
   reservation: ReservationRecord,
@@ -155,7 +187,7 @@ const newTicketFor = (
   return {
     detector: isRequest ? GUEST_REQUEST_DETECTOR : 'intent',
     dedupeKey: `intent:${intent.intentId}`,
-    title: LABEL[intent.kind],
+    title: isRequest ? requestTitle(intent) : LABEL[intent.kind],
     category,
     priority: applyPriorityFloors('medium', category, false, config),
     scope: RESERVATION_SCOPED.includes(category) ? 'reservation' : 'unit',

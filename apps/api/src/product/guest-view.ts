@@ -1,3 +1,4 @@
+import { ticketNumbers } from './numbers.js';
 import type {
   GuestNotification,
   GuestRequest,
@@ -34,12 +35,14 @@ export const guestTicketOf = (
   reservationId: string,
   data: PmsAdapter,
   byId: ReadonlyMap<string, Case>,
+  numbers?: ReadonlyMap<string, number>,
 ): GuestTicket | null => {
   const view = toGuestView(c, reservationId, { data, incident: incidentOf(c, byId) });
   if (!view) return null;
   const question = guestQuestionOf(c, reservationId, view.language);
   return {
     ticketId: c.id,
+    number: numbers?.get(c.id),
     category: c.category,
     status: view.status,
     headline: view.headline,
@@ -61,9 +64,10 @@ export const guestTicketsOf = (
   data: PmsAdapter,
 ): GuestTicket[] => {
   const byId = new Map(tickets.map((t) => [t.id, t]));
+  const numbers = ticketNumbers(tickets);
   return tickets
     .filter((c) => c.affectedReservations.some((r) => r.reservationId === reservationId))
-    .flatMap((c) => guestTicketOf(c, reservationId, data, byId) ?? [])
+    .flatMap((c) => guestTicketOf(c, reservationId, data, byId, numbers) ?? [])
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 };
 
@@ -161,6 +165,7 @@ export const guestRequestOf = (
     requestId: e.payload.intentId,
     kind,
     ticketId: e.payload.ticketId,
+    ticketNumber: e.payload.ticketId ? (ticketNumbers(tickets).get(e.payload.ticketId) ?? null) : null,
     status: view.status,
     details,
     createdAt: new Date(e.occurredAt).toISOString(),

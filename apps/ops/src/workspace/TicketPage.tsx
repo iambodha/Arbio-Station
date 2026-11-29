@@ -17,6 +17,7 @@ import { useLocale, useT } from '../i18n/i18n';
 import type { MessageKey } from '../i18n/en';
 import { checkFile, UPLOAD_TYPES } from '../tickets/CreateTicket';
 import { DueText } from '../tickets/rows';
+import { ago, ticketNo } from '../tickets/TicketTable';
 import type { HomeContext } from '../tickets/TicketsHome';
 import { AuthImage, useAuthBlobUrl } from '../ui/AuthMedia';
 import { PriorityChip, Spinner, StatusChip, textarea } from '../ui/chips';
@@ -54,6 +55,30 @@ function ClosePanel() {
     <button type="button" onClick={() => nav(`/${search}`)} aria-label={t('common.close')} title={`${t('common.close')} (Esc)`} className="ark-focusable absolute right-0 top-0 grid h-8 w-8 place-items-center rounded-full text-[18px] leading-none text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)] max-lg:hidden">
       ×
     </button>
+  );
+}
+
+/** "#1042 · Copy link": the number staff quote on the phone, and a link to share the ticket. */
+function TicketRef({ row }: { row: TicketDetail['row'] }) {
+  const t = useT();
+  const [copied, setCopied] = useState<'no' | 'num' | 'link'>('no');
+  const copy = (what: 'num' | 'link') => {
+    const text = what === 'num' ? ticketNo(row) : `${window.location.origin}/ops/t/${encodeURIComponent(row.ticketId)}`;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(what);
+      setTimeout(() => setCopied('no'), 1500);
+    });
+  };
+  const link = 'ark-focusable rounded-sm underline decoration-[var(--ark-divider-strong)] underline-offset-4 hover:text-[var(--ark-text-default)]';
+  return (
+    <p className={`m-0 flex items-center gap-2 text-[12px] ${muted}`}>
+      <button type="button" onClick={() => copy('num')} title={t('page.copyNumber')} className="ark-focusable rounded-md bg-[var(--ark-background-tint)] px-1.5 py-0.5 font-mono tabular-nums text-[var(--ark-text-default)] hover:bg-[var(--ark-divider)]">
+        {copied === 'num' ? t('page.copied') : ticketNo(row)}
+      </button>
+      <button type="button" onClick={() => copy('link')} className={link}>
+        {copied === 'link' ? t('page.copied') : t('page.copyLink')}
+      </button>
+    </p>
   );
 }
 
@@ -96,6 +121,7 @@ function Header({ detail, now }: { detail: TicketDetail; now: Date }) {
     <header className="relative flex flex-col gap-2">
       <BackToList />
       <ClosePanel />
+      <TicketRef row={r} />
       <h1 className="ark-t-display-24 m-0 text-balance lg:pr-10">{r.title}</h1>
       {line && <p className={`m-0 text-[14px] ${muted}`}>{line}</p>}
       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
@@ -111,6 +137,12 @@ function Header({ detail, now }: { detail: TicketDetail; now: Date }) {
           </span>
         )}
       </div>
+      <p className={`m-0 text-[12px] ${muted}`}>
+        {t('page.opened', { when: dateTime(r.createdAt, loc), channel: label(t, 'channel', r.channel) })}
+        {' · '}
+        {label(t, 'category', r.category)}
+        {r.updatedAt !== r.createdAt && <> · {t('page.updated', { ago: ago(t, r.updatedAt, now) })}</>}
+      </p>
     </header>
   );
 }
@@ -537,7 +569,7 @@ export default function TicketPane() {
     return () => clearInterval(id);
   }, [ctx]);
   useEffect(() => {
-    if (state.detail) document.title = `${state.detail.row.title} · ${t('app.title')}`;
+    if (state.detail) document.title = `${ticketNo(state.detail.row)} ${state.detail.row.title} · ${t('app.title')}`;
   }, [state.detail, t]);
 
   if (state.error && !state.detail) {

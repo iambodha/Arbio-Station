@@ -1,3 +1,4 @@
+import { ticketNumbers } from './numbers.js';
 import type { ConversationSummary, TranscriptTurn } from '@arbio-station/api-client/contracts';
 import type { Case, Clock, PmsAdapter, StaffActor, TeamId } from '@arbio-station/tickets';
 import { isNotNull } from 'drizzle-orm';
@@ -87,6 +88,7 @@ export const rowContext = async (deps: ProductDeps, me: StaffActor): Promise<Row
     names: await namesFrom(deps.db, station.data),
     channels: await ticketChannels(deps.db),
     pendingByTicket: pending,
+    numbers: ticketNumbers(tickets),
   };
 };
 

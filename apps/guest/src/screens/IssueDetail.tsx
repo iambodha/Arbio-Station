@@ -66,7 +66,7 @@ function Detail({ c, back, stale, timeZone, onChanged }: { c: GuestTicketDetail;
       {back}
       <h1 className="ark-t-display-40 mt-4">{c.headline}</h1>
       <p className="ark-t-mono-11uc mt-3 text-[var(--ark-text-subtle)]">
-        {t('issues.ticketId', { id: c.ticketId })} · {t(`report.category.${c.category}`)}
+        {t('issues.ticketId', { id: c.number ? `#${c.number}` : c.ticketId })} · {t(`report.category.${c.category}`)}
       </p>
       {(c.nextStep || c.timeWindow) && (
         <p className="ark-t-display-16 mt-4">

@@ -1,3 +1,4 @@
+import { ticketNumbers } from './numbers.js';
 import { randomUUID } from 'node:crypto';
 import type { GuestTickets } from '@arbio-station/api-client/contracts';
 import {
@@ -139,7 +140,7 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
     const tickets = await s.tickets();
     const byId = new Map(tickets.map((t) => [t.id, t]));
     const ticket = byId.get(id);
-    const view = ticket ? guestTicketOf(ticket, guest.reservationId, s.data, byId) : null;
+    const view = ticket ? guestTicketOf(ticket, guest.reservationId, s.data, byId, ticketNumbers(tickets)) : null;
     if (!ticket || !view) throw new ApiError(404, 'NOT_FOUND', 'No such ticket');
     const incident = ticket.parentId ? (byId.get(ticket.parentId) ?? null) : null;
     const { history } = guestTimelineOf(

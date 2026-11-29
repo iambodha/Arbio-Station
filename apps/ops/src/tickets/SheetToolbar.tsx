@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Plus, Search, SlidersHorizontal, X, Download } from 'lucide-react';
 import { useBuildingList, useDirectory } from '../data/directory';
 import { label, teamLabel } from '../i18n/format';
 import { useT } from '../i18n/i18n';
@@ -12,6 +12,7 @@ const SEG_KEY: Record<Segment, MessageKey> = {
   on_it: 'seg.on_it',
   waiting: 'seg.waiting',
   all: 'seg.all',
+  done: 'seg.done',
 };
 
 /** The list's segments as one quiet segmented control. */
@@ -149,7 +150,7 @@ function FilterChips({ query, onChange }: { query: ListQuery; onChange(patch: Pa
   );
 }
 
-export function SheetToolbar({ query, onChange, searchRef, onCreate }: { query: ListQuery; onChange(patch: Partial<ListQuery>): void; searchRef: RefObject<HTMLInputElement | null>; onCreate(): void }) {
+export function SheetToolbar({ query, onChange, searchRef, onCreate, onExport }: { query: ListQuery; onChange(patch: Partial<ListQuery>): void; searchRef: RefObject<HTMLInputElement | null>; onCreate(): void; onExport?(): void }) {
   const t = useT();
 
   // Search is debounced and goes to the server (`q`).
@@ -199,6 +200,11 @@ export function SheetToolbar({ query, onChange, searchRef, onCreate }: { query: 
         >
           {() => <FilterPanel query={query} onChange={onChange} />}
         </Menu>
+        {onExport && (
+          <button type="button" onClick={onExport} aria-label={t('sheet.export')} title={t('sheet.exportTitle')} className={icon}>
+            <Download size={15} aria-hidden />
+          </button>
+        )}
         <button type="button" onClick={onCreate} aria-label={t('sheet.create')} title={`${t('sheet.create')} (n)`} className={icon}>
           <Plus size={16} aria-hidden />
         </button>

@@ -4,7 +4,7 @@ import type { AgentCard } from '../agent/api';
 import { headlineOf } from '../decisions/cardText';
 import { label, nextActorText, shortName, stamp, teamLabel, timeOnly } from '../i18n/format';
 import { useLocale, useT, type OpsLocale, type T } from '../i18n/i18n';
-import { type Segment, WAITING } from './query';
+import { DONE, type Segment, WAITING } from './query';
 
 const TERMINAL = new Set(['closed', 'cancelled', 'merged']);
 
@@ -22,6 +22,8 @@ export function inSegment(seg: Segment, r: TicketRow, me: string, decisionTicket
       return needsYou(r, me, decisionTickets);
     case 'waiting':
       return WAITING.includes(r.status);
+    case 'done':
+      return DONE.includes(r.status);
     case 'on_it':
       return !TERMINAL.has(r.status) && !WAITING.includes(r.status) && !needsYou(r, me, decisionTickets);
     default:

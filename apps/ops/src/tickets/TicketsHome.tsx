@@ -21,6 +21,7 @@ import { CreateTicketDialog } from './CreateTicket';
 import { DEFAULT_QUERY, defaultDir, type ListQuery, parseQuery, type Segment, SEGMENTS, serializeQuery, type SortKey } from './query';
 import { inSegment, needsYou } from './rows';
 import { TicketTable } from './TicketTable';
+import { downloadCsv } from './exportCsv';
 import { Segments, SheetToolbar } from './SheetToolbar';
 import { useTicketList } from './useTicketList';
 
@@ -268,7 +269,7 @@ export default function TicketsHome() {
       <section aria-label={t('sheet.label')} className={`flex min-h-0 w-full flex-col ${selectedId ? 'max-lg:hidden lg:w-[46%] lg:min-w-[440px] lg:shrink-0 lg:border-r lg:border-[var(--ark-divider)]' : ''}`}>
         <div className="flex flex-col gap-2.5 px-4 pb-2 pt-4">
           <Segments value={segment} counts={{ needs_you: needsN }} onChange={(view) => setQuery({ view })} />
-          <SheetToolbar query={query} onChange={setQuery} searchRef={searchRef} onCreate={() => setCreating(true)} />
+          <SheetToolbar query={query} onChange={setQuery} searchRef={searchRef} onCreate={() => setCreating(true)} onExport={rows.length ? () => downloadCsv(t, rows, dir.names) : undefined} />
         </div>
         {segment === 'needs_you' && <BatchConfirm cards={oneTap} />}
         {flash && (

@@ -207,6 +207,7 @@ function RequestRow({ request: r, focused, onSent }: { request: GuestRequest; fo
         {r.alternative && <AlternativeButton alternative={r.alternative} onSent={onSent} />}
         <span className={LABEL}>
           {t(`requests.status.${r.status}`)} · {formatDate(r.updatedAt, WHEN, stay.unit.timeZone)}
+          {r.ticketNumber ? ` · ${t('issues.ticketId', { id: `#${r.ticketNumber}` })}` : ''}
         </span>
         {r.timeline && r.timeline.length > 0 && (
           <>

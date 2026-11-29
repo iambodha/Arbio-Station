@@ -7,8 +7,10 @@ import type { CaseStatus, Priority, TeamId } from '@arbio-station/tickets';
  * (the server sees them as `all`, `waiting` with a status filter). The server views stay valid
  * so older links keep working.
  */
-export type Segment = 'needs_you' | 'on_it' | 'waiting' | 'all';
+export type Segment = 'needs_you' | 'on_it' | 'waiting' | 'all' | 'done';
 export type SheetView = TicketView | Exclude<Segment, 'all'>;
+/** Statuses of the "Done" segment (finished tickets, newest first). */
+export const DONE: readonly CaseStatus[] = ['resolved_pending_guest_notice', 'closed', 'cancelled'];
 
 export interface ListQuery {
   readonly view: SheetView;
@@ -27,8 +29,8 @@ export interface ListQuery {
 
 export type SortKey = NonNullable<TicketQuery['sort']>;
 
-export const SEGMENTS: readonly Segment[] = ['needs_you', 'on_it', 'waiting', 'all'];
-const ALL_VIEWS: readonly SheetView[] = ['all', 'needs_you', 'on_it', 'waiting', 'mine', 'my_team', 'urgent', 'waiting_on_guest', 'overdue'];
+export const SEGMENTS: readonly Segment[] = ['needs_you', 'on_it', 'waiting', 'all', 'done'];
+const ALL_VIEWS: readonly SheetView[] = ['all', 'needs_you', 'on_it', 'waiting', 'done', 'mine', 'my_team', 'urgent', 'waiting_on_guest', 'overdue'];
 /** Statuses of the "Waiting" segment. */
 export const WAITING: readonly CaseStatus[] = ['waiting_on_guest', 'waiting_on_external', 'awaiting_approval'];
 export const SORTS: readonly SortKey[] = ['priority', 'dueAt', 'updatedAt', 'createdAt'];
@@ -124,8 +126,14 @@ export function serializeQuery(q: ListQuery): URLSearchParams {
 /** The `GET /tickets` query for one page. */
 export function toTicketQuery(q: ListQuery, cursor?: string, limit = 50): TicketQuery {
   const statusAsksForClosed = q.status.some((s) => s === 'closed' || s === 'cancelled' || s === 'merged');
-  const local = q.view === 'needs_you' || q.view === 'on_it' || q.view === 'waiting';
-  const status = q.view === 'waiting' ? (q.status.length ? q.status.filter((s) => WAITING.includes(s)) : WAITING) : q.status;
+  const local = q.view === 'needs_you' || q.view === 'on_it' || q.view === 'waiting' || q.view === 'done';
+  const done = q.view === 'done';
+  const status =
+    q.view === 'waiting'
+      ? q.status.length ? q.status.filter((s) => WAITING.includes(s)) : WAITING
+      : done
+        ? q.status.length ? q.status.filter((s) => DONE.includes(s)) : DONE
+        : q.status;
   return {
     view: local ? 'all' : (q.view as TicketView),
     ...(q.q.trim() ? { q: q.q.trim() } : {}),
@@ -134,8 +142,8 @@ export function toTicketQuery(q: ListQuery, cursor?: string, limit = 50): Ticket
     ...(q.team.length ? { team: q.team } : {}),
     ...(q.assignee.length ? { assignee: q.assignee } : {}),
     ...(q.buildingId ? { buildingId: q.buildingId } : {}),
-    ...(q.includeClosed || statusAsksForClosed ? { includeClosed: true } : {}),
-    ...(q.sort ? { sort: q.sort, dir: q.dir } : {}),
+    ...(q.includeClosed || statusAsksForClosed || done ? { includeClosed: true } : {}),
+    ...(q.sort ? { sort: q.sort, dir: q.dir } : done ? { sort: 'updatedAt' as const, dir: 'desc' as const } : {}),
     ...(cursor ? { cursor } : {}),
     limit,
   };

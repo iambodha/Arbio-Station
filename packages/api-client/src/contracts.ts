@@ -130,6 +130,8 @@ export interface TicketQuery {
 /** One row of the operations table. Root tickets only (incidents and cases); children via detail. */
 export interface TicketRow {
   readonly ticketId: string;
+  /** Human ticket number (#1042), stable for the ticket's life. Additive. */
+  readonly number?: number;
   readonly kind: Extract<TicketKind, 'incident' | 'case'>;
   readonly title: string;
   readonly category: Category;
@@ -533,6 +535,8 @@ export interface GuestGuide {
 /** One ticket as the guest sees it: template text only (core guest view) + the real ticket id. */
 export interface GuestTicket {
   readonly ticketId: string;
+  /** Reference the guest can quote (#1042). Additive. */
+  readonly number?: number;
   readonly category: Category;
   readonly status: GuestFacingStatus;
   readonly headline: string;
@@ -634,6 +638,8 @@ export interface GuestRequest {
   readonly requestId: string;
   readonly kind: GuestRequestKind;
   readonly ticketId: string | null;
+  /** The ticket's number (#1042) once there is a ticket. Additive. */
+  readonly ticketNumber?: number | null;
   /** received → checking → approved / declined / done. ('checking' and 'done' are additive.) */
   readonly status: GuestRequestStatus;
   readonly details: GuestRequestDetails;
