@@ -1,6 +1,6 @@
 import type { Case } from '@arbio-station/tickets';
 
-/** The first ticket number; numbers read like "#1001". */
+/** The first ticket number; numbers read like "C-1001". */
 export const FIRST_TICKET_NUMBER = 1001;
 
 const cache = new WeakMap<readonly Case[], ReadonlyMap<string, number>>();
@@ -20,8 +20,8 @@ export const ticketNumbers = (tickets: readonly Case[]): ReadonlyMap<string, num
   return out;
 };
 
-/** "#1042", "1042" or "ARB-1042" → 1042; anything else → null. */
+/** "C-1042", "#1042", "1042" or "ARB-1042" → 1042; anything else → null. */
 export const parseTicketNumber = (q: string): number | null => {
-  const m = /^\s*(?:#|arb-?)?(\d{3,7})\s*$/i.exec(q);
+  const m = /^\s*(?:#|c-?|arb-?)?(\d{3,7})\s*$/i.exec(q);
   return m?.[1] ? Number(m[1]) : null;
 };

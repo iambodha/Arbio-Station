@@ -196,7 +196,7 @@ export function createVoiceTools(deps: VoiceToolsDeps) {
     return modelSafe(sessionId, result('ok', 'Issues Arbio has for this stay, with their real ticket numbers. Never promise what staff will do or when.', {
       data: {
         tickets: tickets.tickets.slice(0, 10).map(ticket => ({
-          ticketNumber: ticket.number ? `#${ticket.number}` : ticket.ticketId,
+          ticketNumber: ticket.number ? `C-${ticket.number}` : ticket.ticketId,
           headline: ticket.headline,
           status: ticket.status,
           ...(ticket.nextStep ? { nextStep: ticket.nextStep } : {}),

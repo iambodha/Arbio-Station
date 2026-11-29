@@ -71,7 +71,7 @@ function Row({ c }: { c: GuestTicket }) {
             {t(`shell.stage.${stage}`)}
             {next ? ` · ${next}` : ''}
           </span>
-          <span className="ark-t-mono-11uc mt-1 text-[var(--ark-text-subtle)]">{t('issues.ticketId', { id: c.number ? `#${c.number}` : c.ticketId })}</span>
+          <span className="ark-t-mono-11uc mt-1 text-[var(--ark-text-subtle)]">{t('issues.ticketId', { id: c.number ? `C-${c.number}` : c.ticketId })}</span>
         </span>
       </Link>
     </li>

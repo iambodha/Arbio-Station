@@ -14,7 +14,7 @@ export function downloadCsv(t: T, rows: readonly TicketRow[], names: ReadonlyMap
   const head = ['Number', 'Title', 'Type', 'Priority', 'Status', 'Team', 'Assignee', 'Unit', 'Guest', 'Channel', 'Created', 'Due', 'Updated', 'Ticket id'];
   const lines = rows.map((r) =>
     [
-      r.number ? `#${r.number}` : '',
+      r.number ? `C-${r.number}` : '',
       r.title,
       label(t, 'category', r.category),
       label(t, 'priority', r.priority),

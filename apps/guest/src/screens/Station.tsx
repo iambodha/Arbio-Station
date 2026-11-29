@@ -29,6 +29,14 @@ export function setSessionFactory(f: SessionFactory): void {
 
 /** Talk to Station: typed and push-to-talk turns in one thread, with the confirm-before-ticket card. */
 export default function Station({ embedded = false, autoTalk: autoTalkProp = false }: { embedded?: boolean; autoTalk?: boolean } = {}) {
+  const { tickets: guestTickets } = useStay();
+  // Old messages name tickets by their id ("cas-59e8…"): show the number guests know ("C-1042").
+  const withRefs = (text: string): string =>
+    text.replace(/cas-[0-9a-f]{8,}/g, (id) => {
+      const n = guestTickets.data?.tickets.find((x) => x.ticketId === id)?.number;
+      return n ? `C-${n}` : id;
+    });
+
   const t = useT();
   const { reservationId } = useStay();
   const { token } = useAuth();
@@ -169,12 +177,12 @@ export default function Station({ embedded = false, autoTalk: autoTalkProp = fal
             </li>
           ) : item.message.from === 'system' ? (
             <li key={item.message.id} className="ark-t-mono-11uc py-1 text-center text-[var(--ark-text-subtle)]">
-              {item.message.text}
+              {withRefs(item.message.text)}
             </li>
           ) : (
             <li key={item.message.id} className={`flex flex-col gap-1 ${item.message.from === 'guest' ? 'items-end text-right' : 'items-start'}`}>
               <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t(`station.author.${item.message.from}`)}</span>
-              <p className={`ark-t-display-16 max-w-[85%] ${item.message.final ? '' : 'text-[var(--ark-text-subtle)]'}`}>{item.message.text}</p>
+              <p className={`ark-t-display-16 max-w-[85%] ${item.message.final ? '' : 'text-[var(--ark-text-subtle)]'}`}>{withRefs(item.message.text)}</p>
             </li>
           ),
         )}

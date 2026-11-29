@@ -20,9 +20,9 @@ import { errorMessage } from '../ui/errors';
 import { CreateTicketDialog } from './CreateTicket';
 import { DEFAULT_QUERY, defaultDir, type ListQuery, parseQuery, type Segment, SEGMENTS, serializeQuery, type SortKey } from './query';
 import { inSegment, needsYou } from './rows';
-import { TicketTable } from './TicketTable';
+import { atSlaRisk, TicketTable } from './TicketTable';
 import { downloadCsv } from './exportCsv';
-import { Segments, SheetToolbar } from './SheetToolbar';
+import { SheetBar, SheetTabs } from './SheetToolbar';
 import { useTicketList } from './useTicketList';
 
 /** Fired by the top bar's search icon (and "/" anywhere): focus the ticket search. */
@@ -193,7 +193,20 @@ export default function TicketsHome() {
   // The segment: what the URL says, else Needs you when something needs you, else All.
   const isSegment = (v: string): v is Segment => (SEGMENTS as readonly string[]).includes(v);
   const segment: Segment | null = explicit ? (isSegment(query.view) ? query.view : null) : needsN > 0 ? 'needs_you' : 'all';
-  const rows = useMemo(() => (segment ? allRows.filter((r) => inSegment(segment, r, me.staffId, inbox.ticketIds)) : allRows), [allRows, segment, me.staffId, inbox.ticketIds]);
+  const rows = useMemo(
+    () => (segment === 'sla_risk' ? allRows.filter((r) => atSlaRisk(r, now)) : segment ? allRows.filter((r) => inSegment(segment, r, me.staffId, inbox.ticketIds)) : allRows),
+    [allRows, segment, me.staffId, inbox.ticketIds, now],
+  );
+  const counts = useMemo(() => {
+    const open = allRows.filter((r) => !['resolved_pending_guest_notice', 'closed', 'cancelled', 'merged'].includes(r.status));
+    return {
+      needs_you: needsN,
+      on_it: open.filter((r) => inSegment('on_it', r, me.staffId, inbox.ticketIds)).length,
+      waiting: open.filter((r) => inSegment('waiting', r, me.staffId, inbox.ticketIds)).length,
+      sla_risk: open.filter((r) => atSlaRisk(r, now)).length,
+      all: open.length,
+    };
+  }, [allRows, needsN, me.staffId, inbox.ticketIds, now]);
 
   const oneTap = useMemo(() => (inbox.cards ?? []).filter(isOneTap), [inbox.cards]);
   const index = rows.findIndex((r) => r.ticketId === cursorId);
@@ -212,7 +225,7 @@ export default function TicketsHome() {
     const next = rows[Math.min(rows.length - 1, Math.max(0, (index < 0 ? -1 : index) + d))] ?? rows[0];
     if (!next) return;
     setCursorId(next.ticketId);
-    if (wide) open(next.ticketId);
+    if (selectedId) open(next.ticketId);
     if (d > 0 && index >= rows.length - 3 && list.nextCursor) list.loadMore();
   };
 
@@ -266,12 +279,9 @@ export default function TicketsHome() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <section aria-label={t('sheet.label')} className={`mx-auto min-h-0 w-full max-w-[1160px] flex-col ${selectedId ? 'hidden' : 'flex'}`}>
-        <div className="flex flex-col gap-4 px-4 pb-3 pt-6 sm:px-6">
-          <h1 className="ark-t-display-24 m-0">{t('nav.tickets')}</h1>
-          <Segments value={segment} counts={{ needs_you: needsN }} onChange={(view) => setQuery({ view })} />
-          <SheetToolbar query={query} onChange={setQuery} searchRef={searchRef} onCreate={() => setCreating(true)} onExport={rows.length ? () => downloadCsv(t, rows, dir.names) : undefined} />
-        </div>
+      <section aria-label={t('sheet.label')} className={`min-h-0 w-full flex-col ${selectedId ? 'hidden' : 'flex'}`}>
+        <SheetTabs value={segment} counts={counts} onChange={(view) => setQuery({ view })} />
+        <SheetBar query={query} onChange={setQuery} searchRef={searchRef} onCreate={() => setCreating(true)} onExport={rows.length ? () => downloadCsv(t, rows, dir.names) : undefined} />
         {segment === 'needs_you' && <BatchConfirm cards={oneTap} />}
         {flash && (
           <p role={flash.ok ? 'status' : 'alert'} className={`m-0 flex items-center gap-2 px-5 pb-2 text-[13px] ${flash.ok ? '' : 'text-[var(--ark-red)]'}`}>
@@ -279,7 +289,7 @@ export default function TicketsHome() {
             <button type="button" className="ark-focusable shrink-0 rounded-sm text-[var(--ark-text-subtle)] underline underline-offset-4" onClick={() => setFlash(null)}>{t('common.dismiss')}</button>
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 sm:px-3">
+        <div className="min-h-0 flex-1 overflow-auto pb-4">
           {list.error && !list.rows ? (
             <ErrorState message={errorMessage(t, list.error)} onRetry={list.reload} />
           ) : !list.rows ? (
@@ -304,13 +314,10 @@ export default function TicketsHome() {
                 needsOf={(r) => needsYou(r, me.staffId, inbox.ticketIds)}
                 selectedId={selectedId}
                 cursorId={cursorId}
-                compact={false}
                 sort={query.sort}
                 dir={query.dir}
                 now={now}
-                me={me.staffId}
                 names={dir.names}
-                hrefOf={hrefOf}
                 onOpen={open}
                 onSort={onSort}
               />

@@ -1,6 +1,7 @@
 import { StatusDot, TextLink } from '@arbio-station/ui';
 import { useT } from '../../i18n/i18n';
 import type { ProposalView } from './thread';
+import { useStay } from '../../StayContext';
 
 const ON_LIME = 'text-[var(--ark-dark-100)]';
 const PRIMARY = 'ark-btn ark-btn-pill ark-focusable min-h-9 bg-[var(--ark-dark-100)] px-4 py-2 text-xs text-[var(--ark-light-100)] disabled:opacity-40';
@@ -12,6 +13,12 @@ const LINK =
  * for the guest's answer; afterwards a quiet line with the real ticket id once the API opened it.
  */
 export function ProposalCard({ p, base, onAnswer }: { p: ProposalView; base: string; onAnswer(confirm: boolean): void }) {
+  const { tickets } = useStay();
+  // Older proposals carry no number: look it up in the guest's tickets ("C-1042").
+  const refOf = (id: string, n: number | null | undefined): string => {
+    const num = n ?? tickets.data?.tickets.find((x) => x.ticketId === id)?.number;
+    return num ? `C-${num}` : id;
+  };
   const t = useT();
   const head = (
     <>
@@ -49,7 +56,7 @@ export function ProposalCard({ p, base, onAnswer }: { p: ProposalView; base: str
       case 'sending':
         return { tone: 'amber' as const, text: t('station.proposal.sending') };
       case 'sent':
-        return { tone: 'ink' as const, text: p.ticketId ? t('station.proposal.sent', { id: p.ticketNumber ? `#${p.ticketNumber}` : p.ticketId }) : t('station.proposal.sentNoId') };
+        return { tone: 'ink' as const, text: p.ticketId ? t('station.proposal.sent', { id: refOf(p.ticketId, p.ticketNumber) }) : t('station.proposal.sentNoId') };
       case 'failed':
         return { tone: p.retrying ? ('amber' as const) : ('red' as const), text: t(p.retrying ? 'station.proposal.retrying' : 'station.proposal.failed') };
       default:

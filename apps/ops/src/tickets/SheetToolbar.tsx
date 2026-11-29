@@ -11,9 +11,11 @@ const SEG_KEY: Record<Segment, MessageKey> = {
   needs_you: 'seg.needs_you',
   on_it: 'seg.on_it',
   waiting: 'seg.waiting',
+  sla_risk: 'seg.sla_risk',
   all: 'seg.all',
   done: 'seg.done',
 };
+const HOT: ReadonlySet<Segment> = new Set<Segment>(['needs_you', 'sla_risk']);
 
 /** The list's segments as one quiet segmented control. */
 export function Segments({ value, counts, onChange }: { value: Segment | null; counts: Partial<Record<Segment, number>>; onChange(v: Segment): void }) {
@@ -210,6 +212,131 @@ export function SheetToolbar({ query, onChange, searchRef, onCreate, onExport }:
         </button>
       </div>
       <FilterChips query={query} onChange={onChange} />
+    </div>
+  );
+}
+
+/** The sheet's view tabs: underlined, with a count; red when a hot view has something in it. */
+export function SheetTabs({ value, counts, onChange }: { value: Segment | null; counts: Partial<Record<Segment, number>>; onChange(v: Segment): void }) {
+  const t = useT();
+  return (
+    <div role="tablist" aria-label={t('views.label')} className="flex gap-0.5 overflow-x-auto border-b border-[var(--ark-divider)] px-4 pt-3">
+      {SEGMENTS.map((id) => {
+        const on = id === value;
+        const n = counts[id];
+        return (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={on}
+            type="button"
+            onClick={() => onChange(id)}
+            className={`ark-focusable flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 pb-2.5 pt-2 text-[14px] ${on ? 'border-[var(--ark-text-default)] text-[var(--ark-text-default)]' : 'border-transparent text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)]'}`}
+          >
+            <span>{t(SEG_KEY[id])}</span>
+            {n !== undefined && (
+              <span className={`rounded px-[5px] py-px font-mono text-[11px] ${HOT.has(id) && n > 0 ? 'bg-[var(--ark-red)] text-white' : 'bg-[var(--ark-background-tint)]'}`}>{n}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function FilterMenu({ label: name, options, selected, onChange }: { label: string; options: { value: string; label: string }[]; selected: readonly string[]; onChange(next: string[]): void }) {
+  const t = useT();
+  const n = selected.length;
+  return (
+    <details
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.currentTarget.open) {
+          e.stopPropagation();
+          e.currentTarget.open = false;
+          e.currentTarget.querySelector('summary')?.focus();
+        }
+      }}
+    >
+      <summary className={`ark-focusable inline-flex h-8 cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--ark-divider-medium)] px-2.5 text-[13px] ${n ? 'bg-[var(--ark-background-tint)] text-[var(--ark-text-default)]' : 'text-[var(--ark-text-subtle)]'}`}>
+        {name}
+        {n ? `: ${n}` : ''} ▾
+      </summary>
+      <div className="absolute left-0 top-9 z-10 flex max-h-[60vh] min-w-48 flex-col gap-1 overflow-auto rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] p-2 text-[13px] shadow-lg">
+        {options.length === 0 && <span className="px-1 text-[var(--ark-text-subtle)]">{t('common.loading')}</span>}
+        {options.map((o) => (
+          <label key={o.value} className="flex cursor-pointer items-center gap-2 px-1 py-0.5">
+            <input
+              type="checkbox"
+              className="ark-focusable accent-[var(--ark-text-default)]"
+              checked={selected.includes(o.value)}
+              onChange={(e) => onChange(e.target.checked ? [...selected, o.value] : selected.filter((v) => v !== o.value))}
+            />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+const kbd = 'rounded-[3px] border border-[var(--ark-divider-medium)] px-1 font-mono text-[10px]';
+
+/** Search, one dropdown per filter, export and new ticket, and the keyboard hint. */
+export function SheetBar({ query, onChange, searchRef, onCreate, onExport }: { query: ListQuery; onChange(patch: Partial<ListQuery>): void; searchRef: RefObject<HTMLInputElement | null>; onCreate(): void; onExport?(): void }) {
+  const t = useT();
+  const dir = useDirectory();
+  const [text, setText] = useState(query.q);
+  const latest = useRef({ query, onChange });
+  latest.current = { query, onChange };
+  useEffect(() => setText(query.q), [query.q]);
+  useEffect(() => {
+    if (text === latest.current.query.q) return;
+    const id = setTimeout(() => latest.current.onChange({ q: text }), 250);
+    return () => clearTimeout(id);
+  }, [text]);
+  const people = [{ value: 'unassigned', label: t('filters.unassigned') }, ...(dir.data?.staff ?? []).map((s) => ({ value: s.staffId, label: s.name }))];
+  const btn = 'ark-focusable inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--ark-divider-medium)] px-2.5 text-[13px] hover:bg-[var(--ark-background-tint)]';
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ark-divider)] px-4 py-2.5">
+      <label className="flex h-8 max-w-[340px] flex-[0_1_340px] items-center gap-2 rounded-lg border border-[var(--ark-divider-medium)] px-2.5">
+        <Search size={14} aria-hidden className="shrink-0 text-[var(--ark-text-subtle)]" />
+        <input
+          ref={searchRef}
+          type="search"
+          aria-label={t('sheet.search')}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
+            if (e.key === 'Enter') onChange({ q: text });
+          }}
+          placeholder={t('sheet.searchPlaceholder')}
+          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--ark-text-subtle)]"
+        />
+        <kbd aria-hidden className={`${kbd} text-[var(--ark-text-subtle)]`}>/</kbd>
+      </label>
+      <FilterMenu label={t('filters.priority')} selected={query.priority} onChange={(v) => onChange({ priority: v as ListQuery['priority'] })} options={PRIORITIES.map((p) => ({ value: p, label: label(t, 'priority', p) }))} />
+      <FilterMenu label={t('filters.status')} selected={query.status} onChange={(v) => onChange({ status: v as ListQuery['status'] })} options={STATUSES.map((s) => ({ value: s, label: label(t, 'status', s) }))} />
+      <FilterMenu label={t('filters.team')} selected={query.team} onChange={(v) => onChange({ team: v as ListQuery['team'] })} options={TEAMS.map((x) => ({ value: x, label: teamLabel(t, x) }))} />
+      <FilterMenu label={t('filters.assignee')} selected={query.assignee} onChange={(v) => onChange({ assignee: v })} options={people} />
+      {activeFilters(query) > 0 && (
+        <button type="button" className="ark-focusable rounded-sm text-[13px] text-[var(--ark-text-subtle)] underline underline-offset-4" onClick={() => onChange({ status: [], priority: [], team: [], assignee: [], buildingId: null, includeClosed: false })}>
+          {t('filters.clearAll')}
+        </button>
+      )}
+      <span className="flex-1" />
+      <span className="hidden text-xs text-[var(--ark-text-subtle)] xl:inline">
+        <kbd className={kbd}>j</kbd> <kbd className={kbd}>k</kbd> {t('sheet.keys.move')} · <kbd className={kbd}>↵</kbd> {t('sheet.keys.open')}
+      </span>
+      {onExport && (
+        <button type="button" onClick={onExport} title={t('sheet.exportTitle')} className={btn}>
+          <Download size={14} aria-hidden /> {t('sheet.export')}
+        </button>
+      )}
+      <button type="button" onClick={onCreate} title={`${t('sheet.create')} (n)`} className={`${btn} border-[var(--ark-text-default)] bg-[var(--ark-text-default)] text-[var(--ark-background)] hover:bg-[var(--ark-text-default)]`}>
+        <Plus size={14} aria-hidden /> {t('sheet.create')}
+      </button>
     </div>
   );
 }
