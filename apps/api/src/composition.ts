@@ -32,9 +32,11 @@ import {
   type IdGen,
   type IntelligenceService,
   type InterpretedProblem,
+  looksLikeInjection,
   type RunStore,
   randomIds,
   type StayRecord,
+  sanitizeText,
   type TurnInterpretation,
 } from './agent/index.js';
 import { CaseService, type CaseServiceOptions } from './cases/index.js';
@@ -542,7 +544,11 @@ export const guestTitleOf = (quote: string): string | null => {
     .slice(0, 120)
     .replace(/[\s.,;:!?\-–—…]+$/u, '')
     .trim();
-  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : null;
+  if (!clean) return null;
+  // Guest text is untrusted: secrets/codes masked, instruction-like text never becomes a title.
+  const safe = sanitizeText(clean);
+  if (safe.redacted || looksLikeInjection(clean)) return null;
+  return safe.text.charAt(0).toUpperCase() + safe.text.slice(1);
 };
 
 const openCommand = (

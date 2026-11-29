@@ -164,6 +164,12 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
         return bad;
       };
 
+      /** Titles/summaries derive from guest words: instruction-like text is withheld, not passed on. */
+      const cleanTitle = (s: string, max: number) =>
+        injected(s) ? QUARANTINED_TITLE : clean(s, max);
+      const cleanSummary = (s: string, max: number) =>
+        injected(s) ? QUARANTINED_EXCERPT : clean(s, max);
+
       const subject = req.subject;
       let record: CaseRecord | null = null;
       if ('caseId' in subject && subject.caseId) {
@@ -356,7 +362,7 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
         case: c
           ? {
               id: c.id,
-              title: clean(c.title, 200),
+              title: cleanTitle(c.title, 200),
               state: c.state,
               priority: c.priority,
               category: c.category,
@@ -372,13 +378,13 @@ export const createContextAssembler = (deps: AssemblerDeps): ContextAssembler =>
           : null,
         problems: problems.map((p) => ({
           id: p.id,
-          title: clean(p.title, 200),
+          title: cleanTitle(p.title, 200),
           status: p.status,
           category: p.fingerprint.category,
           objectLabel: cleanN(p.fingerprint.object.label, 200),
           symptom: clean(p.fingerprint.symptom, 200),
           room: cleanN(p.fingerprint.location.room, 100),
-          summary: clean(p.facts.summary, 2000),
+          summary: cleanSummary(p.facts.summary, 2000),
           symptoms: p.facts.symptoms.map((s) => clean(s, 200)),
           selfHelpTried: p.facts.selfHelpTried.map((s) => clean(s, 200)),
           guestImpact: p.facts.guestImpact,
