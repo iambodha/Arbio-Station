@@ -116,19 +116,25 @@ export const resolvePackFile = async (dataDir: string, name: string): Promise<st
   return real;
 };
 
+type PackFileName = (typeof PACK_FILE_NAMES)[number];
+
 /** Reads every pack file once through `resolvePackFile`; checksums and parsing use these bytes. */
 const readPackFiles = async (dir: string) => {
-  const files: Record<string, { sha256: string; bytes: number }> = {};
-  const json: Record<string, unknown> = {};
+  const files = new Map<PackFileName, { sha256: string; bytes: number }>();
+  const json = new Map<PackFileName, unknown>();
   for (const name of PACK_FILE_NAMES) {
     const bytes = await readFile(await resolvePackFile(dir, name));
-    files[name] = { sha256: `sha256:${createHashHex(bytes)}`, bytes: bytes.length };
-    json[name] = JSON.parse(bytes.toString('utf8'));
+    files.set(name, { sha256: `sha256:${createHashHex(bytes)}`, bytes: bytes.length });
+    json.set(name, JSON.parse(bytes.toString('utf8')));
   }
   const packChecksum = `sha256:${sha256Hex(
-    PACK_FILE_NAMES.map((n) => `${n}=${files[n]?.sha256 ?? ''}`).join('\n'),
+    PACK_FILE_NAMES.map((n) => `${n}=${files.get(n)?.sha256 ?? ''}`).join('\n'),
   )}`;
-  return { files, packChecksum, pack: parseArbioPack(json) };
+  return {
+    files: Object.fromEntries(files),
+    packChecksum,
+    pack: parseArbioPack(Object.fromEntries(json)),
+  };
 };
 
 /** sha256 of the raw bytes (not decoded text), so CRLF/LF differences show up. */
