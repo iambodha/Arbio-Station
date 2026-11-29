@@ -63,13 +63,15 @@ judgement calls for people, and keeps track of every problem until it is actuall
 
 - **Instant, in their language.** Guests speak or type in English, German, French or Italian, at 3 a.m. or during
   check-in rush, and get an answer immediately. No hold music, no "we'll get back to you".
-- **One conversation, not five channels.** Voice, chat, the guest app and the in-room device all feed the *same* case.
+- **One conversation, not five channels.** Voice, chat and the guest app all feed the *same* case (an in-room
+  "Hey Arbio" device is designed and next).
   The guest never has to repeat the story.
 - **Real outcomes, honestly reported.** Station tells the guest "a technician is booked for 15:00", not just "we got
   your message", and it never claims something happened before it is confirmed.
 - **Problems fixed before they are noticed.** Detectors spot a dying lock battery, a cleaning slot that overlaps a
   check-in or a double booking, and open a case before the guest arrives at a locked door.
-- **Easy access.** A guest link from the team, or just their booking reference and last name.
+- **Easy access.** A secure guest link from the team (sign-in with booking reference + last name is on the
+  `Yash_Myron` branch).
 
 ### For the guest-communication team: supervise, don't search
 
