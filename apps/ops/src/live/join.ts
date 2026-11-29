@@ -53,7 +53,7 @@ export async function joinAsOperator(
     conversationId,
     voiceSessionId: grant.voiceSessionId,
     operatorToken: body.operatorToken,
-    speakerToken: typeof body.speakerToken === 'string' ? body.speakerToken : null,
+    speakerToken: typeof body.speakerToken === 'string' ? body.speakerToken : typeof body.humanToken === 'string' ? body.humanToken : null,
     expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : grant.expiresAt,
   };
 }

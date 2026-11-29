@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -31,7 +32,15 @@ const env = process.env;
 export default defineConfig({
   root: import.meta.dirname,
   plugins: [react(), tailwindcss(), guestBundleGuard()],
-  resolve: { conditions: ['source', 'module', 'browser', 'development|production'] },
+  resolve: {
+    conditions: ['source', 'module', 'browser', 'development|production'],
+    // The tickets barrel (pulled in by api-client) includes a node-only data loader that the guest
+    // app never calls; stub its node imports so dev mode (no tree-shaking) loads in the browser.
+    alias: {
+      'node:fs/promises': fileURLToPath(new URL('./src/shims/node-fs-promises.ts', import.meta.url)),
+      'node:path': fileURLToPath(new URL('./src/shims/node-path.ts', import.meta.url)),
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5174,

@@ -19,7 +19,7 @@ import type { Locale } from '../i18n/i18n';
  * (Agent B). Until it lands, Italian guests talk to Station in English. This is the only place
  * that maps it: when `'it'` is in `languageSchema`, return `l` unchanged.
  */
-export const toVoiceLanguage = (l: Locale): Language => (l === 'it' ? 'en' : l);
+export const toVoiceLanguage = (l: Locale): Language => l;
 
 export type ChatMessage = { id: string; from: 'guest' | 'station' | 'team' | 'system'; text: string; at: string; final: boolean };
 export type Unavailable = 'no_voice' | 'server' | 'auth' | 'lost';
