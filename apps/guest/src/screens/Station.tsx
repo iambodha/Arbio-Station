@@ -35,6 +35,7 @@ export default function Station({ embedded = false, autoTalk: autoTalkProp = fal
   const [params] = useSearchParams();
   const session = useRef<ReturnType<SessionFactory> | null>(null);
   const [thread, dispatch] = useReducer(threadReducer, []);
+  const lastNotice = useRef<string | null>(null);
   const [status, setStatusState] = useState<SessionStatus>({ state: 'connecting' });
   const statusRef = useRef<SessionStatus>(status);
   const setStatus = (st: SessionStatus) => {
@@ -72,9 +73,12 @@ export default function Station({ embedded = false, autoTalk: autoTalkProp = fal
         else if (e.type === 'autoStop') setTalking(false);
         else if (e.type === 'proposal') dispatch({ type: 'proposal', proposal: e.proposal });
         else if (e.type === 'notice') {
-          add(local('system', tNow(e.notice === 'micDenied' ? 'station.micDenied' : e.notice === 'micLost' ? 'station.micLost' : 'station.textRejected')));
+          const text = tNow(e.notice === 'micDenied' ? 'station.micDenied' : e.notice === 'micLost' ? 'station.micLost' : 'station.textRejected');
+          if (lastNotice.current !== text) add(local('system', text)); // one line per problem, not one per tap
+          lastNotice.current = text;
           if (e.notice === 'micDenied' || e.notice === 'micLost') setTalking(false);
         } else {
+          lastNotice.current = null;
           add(e.message);
           const l = e.message.from === 'guest' && e.message.final ? parseLocaleCommand(e.message.text) : null; // spoken "switch to Italian"
           if (l && l !== getLocale()) switchTo(l);
