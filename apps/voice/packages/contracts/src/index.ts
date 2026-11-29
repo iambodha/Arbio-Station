@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { CaseDraftSnapshot, ExecutionTraceStep, GuestTicketStatusView } from './cases.js';
 
-export const languageSchema = z.enum(['en', 'de', 'fr']);
+export const languageSchema = z.enum(['en', 'de', 'fr', 'it']);
 export type Language = z.infer<typeof languageSchema>;
 export const modeSchema = z.enum(['ai', 'direct', 'translated']);
 export type ConversationMode = z.infer<typeof modeSchema>;
@@ -94,7 +94,7 @@ export interface ProviderCallbacks {
   /** A real model-issued read-only tool call, never an invented background call ID. */
   onContextRequest?: (request: VoiceContextRequest) => void;
   onContextCancelled?: (requestIds: string[]) => void;
-  /** Extended read-only / draft tool calls (get_unit_context, get_stay_status, get_ticket_status, capture_case_update, search_public_web). */
+  /** Extended read-only tool calls (get_unit_context, get_stay_status, search_public_web, inspect_public_page, pin_guest_card). Never ticket writes. */
   onToolRequest?: (request: VoiceToolRequest) => void;
   onToolCancelled?: (requestIds: string[]) => void;
 }
@@ -102,6 +102,11 @@ export interface VoiceConnection {
   sendAudio(frame: AudioInput): void;
   sendText(text: string): void;
   guide(guidance: Guidance): void;
+  /**
+   * Relay a confirmed Station line (from the central API) to the guest now: the model speaks it
+   * as the next assistant turn, without adding promises. Deferred while the guest is speaking.
+   */
+  announce?(text: string, modeEpoch: number): void;
   provideContext?(requestId: string, result: VoiceContextResult): void;
   provideToolResult?(requestId: string, result: VoiceToolResult): void;
   restoreContext?(items: TranscriptItem[]): void;

@@ -137,39 +137,37 @@ export const casesRoutes = (deps: AppDeps): Router => {
     }),
   );
 
-  r.get(
-    '/cases/:caseId',
-    op('getCaseWorkspace'),
-    route(async (req, res) => {
-      const ctx = await ops.context(res);
-      const caseId = caseIdOf(req);
-      const workspace = await cases.workspace(ctx, caseId);
-      const runs = await ops.intelligence.listRuns(ctx, { caseId });
-      const planRuns = runs.filter((run) => run.trigger.kind !== 'copilot_message');
-      const active = planRuns.filter((run) => run.status === 'running' || run.status === 'queued');
-      const last = planRuns.at(-1);
-      // The transcript of the linked conversations (case access was checked just above).
-      const transcript = await ops.conversations.forCase(ctx, caseId);
-      const messages = caseTranscriptItems(transcript.conversations, transcript.turns);
-      setEtag(res, workspace.case.version);
-      return contractOf(CaseWorkspaceSchema, {
-        ...workspace,
-        conversations: transcript.conversations,
-        recentTurns: transcript.turns.slice(-50),
-        timeline: {
-          ...workspace.timeline,
-          data: [...workspace.timeline.data, ...messages].sort((a, b) =>
-            a.at === b.at ? 0 : a.at < b.at ? 1 : -1,
-          ),
-        },
-        agent: {
-          ...workspace.agent,
-          activeRunId: active.at(-1)?.id ?? null,
-          lastRun: last ? runSummaryOf(last) : null,
-        },
-      });
-    }),
-  );
+  const workspace = route(async (req, res) => {
+    const ctx = await ops.context(res);
+    const caseId = caseIdOf(req);
+    const workspace = await cases.workspace(ctx, caseId);
+    const runs = await ops.intelligence.listRuns(ctx, { caseId });
+    const planRuns = runs.filter((run) => run.trigger.kind !== 'copilot_message');
+    const active = planRuns.filter((run) => run.status === 'running' || run.status === 'queued');
+    const last = planRuns.at(-1);
+    // The transcript of the linked conversations (case access was checked just above).
+    const transcript = await ops.conversations.forCase(ctx, caseId);
+    const messages = caseTranscriptItems(transcript.conversations, transcript.turns);
+    setEtag(res, workspace.case.version);
+    return contractOf(CaseWorkspaceSchema, {
+      ...workspace,
+      conversations: transcript.conversations,
+      recentTurns: transcript.turns.slice(-50),
+      timeline: {
+        ...workspace.timeline,
+        data: [...workspace.timeline.data, ...messages].sort((a, b) =>
+          a.at === b.at ? 0 : a.at < b.at ? 1 : -1,
+        ),
+      },
+      agent: {
+        ...workspace.agent,
+        activeRunId: active.at(-1)?.id ?? null,
+        lastRun: last ? runSummaryOf(last) : null,
+      },
+    });
+  });
+  r.get('/cases/:caseId', op('getCaseWorkspace'), workspace);
+  r.get('/cases/:caseId/workspace', op('getCaseWorkspaceAlias'), workspace);
 
   r.get(
     '/cases/:caseId/timeline',

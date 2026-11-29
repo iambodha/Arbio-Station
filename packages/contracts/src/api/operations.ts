@@ -757,6 +757,18 @@ const cases: readonly OperationDef[] = [
     success: { status: 200, schema: CaseWorkspaceSchema, etag: true },
   },
   {
+    operationId: 'getCaseWorkspaceAlias',
+    method: 'get',
+    path: '/v1/cases/{caseId}/workspace',
+    tag: 'cases',
+    module: 'cases',
+    audience: STAFF,
+    scopes: ['cases:read'],
+    summary: 'Case workspace payload at the explicit workspace path',
+    description: 'Alias of GET /v1/cases/{caseId}. ETag = case version.',
+    success: { status: 200, schema: CaseWorkspaceSchema, etag: true },
+  },
+  {
     operationId: 'listCaseTimeline',
     method: 'get',
     path: '/v1/cases/{caseId}/timeline',

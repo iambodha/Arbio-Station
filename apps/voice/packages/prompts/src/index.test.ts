@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import {
   HOUSE_INFORMATION_OVERLAY,
   INTERPRETER_SYSTEM_PROMPT,
@@ -26,7 +26,7 @@ describe('versioned prompt exports', () => {
 
   it('reflects native speech-thinking voice, separate private English supervision and native Gradium interpretation boundaries', () => {
     expect(VOICE_SYSTEM_PROMPT).toContain('Never expose hidden reasoning');
-    expect(VOICE_SYSTEM_PROMPT).toContain('English, German or French');
+    expect(VOICE_SYSTEM_PROMPT).toContain('English, German, French or Italian');
     expect(VOICE_SYSTEM_PROMPT).toContain('Ask only a question whose answer changes the useful next step');
     expect(VOICE_SYSTEM_PROMPT).toContain('not by itself a reason to restart the conversation');
     expect(VOICE_SYSTEM_PROMPT).toContain('If a read-only context lookup is explicitly available');

@@ -13,7 +13,7 @@ export interface SessionEvent {
 export interface SessionRecord {
   id: string; unitId: string; reservationId?: string; createdAt: string; endedAt?: string; status: 'active' | 'ended';
   mode: 'ai' | 'direct' | 'translated'; modeEpoch: number; version: number;
-  language: 'en' | 'de' | 'fr'; humanLanguage: 'en' | 'de' | 'fr';
+  language: 'en' | 'de' | 'fr' | 'it'; humanLanguage: 'en' | 'de' | 'fr' | 'it';
   transport: 'local' | 'vonage'; requestedTransport: 'local' | 'vonage'; vonageSessionId?: string;
   tokenHashes: { guest: string; human: string; operator: string };
   participants: ParticipantRecord[]; transcript: TranscriptRecord[]; guidance: Guidance[];

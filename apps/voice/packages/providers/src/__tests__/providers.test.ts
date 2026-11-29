@@ -1195,6 +1195,29 @@ describe('Gradium Original STT adapter (connectTranscription)', () => {
 });
 
 describe('Gradium Native S2S Speech Translation adapter (connectTranslation)', () => {
+  it('requires an explicit Italian voice and accepts the configured override', async () => {
+    const options = {
+      sourceLanguage: 'en', targetLanguage: 'it', sourceRole: 'human', participantId: 'human-en', modeEpoch: 8,
+    } as const;
+    const createWebSocket = vi.fn((url: string, headers: Record<string, string>) => {
+      const ws = new FakeWebSocket(url, headers);
+      queueMicrotask(() => ws.serverOpen());
+      return ws;
+    });
+    await expect(connectTranslation(makeConfig(), options, createCallbackRecorder().callbacks, {
+      createWebSocket,
+    })).rejects.toMatchObject({ code: 'TRANSLATION_INVALID_OPTIONS' });
+    expect(createWebSocket).not.toHaveBeenCalled();
+    const tx = await connectTranslation(
+      { ...makeConfig(), gradiumVoices: { it: 'configured_italian_voice' } },
+      options, createCallbackRecorder().callbacks, { createWebSocket },
+    );
+    expect(createWebSocket.mock.results[0]!.value.sent[0]).toMatchObject({
+      voice_id: 'configured_italian_voice', json_config: { target_language: 'it' },
+    });
+    await tx.close();
+  });
+
   it('operates two independent concurrent S2S streams without Google keys, using canonical setup, PCM format pairing, catalog voices, and optional voice overrides', async () => {
     const guestToHumanRec = createCallbackRecorder();
     const humanToGuestRec = createCallbackRecorder();

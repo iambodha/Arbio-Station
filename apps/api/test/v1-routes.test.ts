@@ -128,6 +128,7 @@ const LIVE_OPERATIONS = new Set([
   // cases
   'listCases',
   'getCaseWorkspace',
+  'getCaseWorkspaceAlias',
   'listCaseTimeline',
   'streamCaseEvents',
   'streamStaffEvents',

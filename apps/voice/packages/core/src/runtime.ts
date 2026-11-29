@@ -246,24 +246,54 @@ export const GUEST_REPLY: Record<'unconfirmed' | 'clarify' | 'fromSource' | 'onS
   unconfirmed: {
     en: 'I cannot confirm that from the approved house information yet.',
     de: 'Das kann ich anhand der freigegebenen Hausinformationen noch nicht bestätigen.',
-    fr: 'Je ne peux pas encore le confirmer à partir des informations approuvées du logement.'
+    fr: 'Je ne peux pas encore le confirmer à partir des informations approuvées du logement.',
+    it: 'Non posso ancora confermarlo dalle informazioni approvate della casa.'
   },
   clarify: {
     en: 'Could you tell me a little more about that?',
     de: 'Können Sie mir dazu bitte etwas mehr sagen?',
-    fr: 'Pouvez-vous m’en dire un peu plus, s’il vous plaît ?'
+    fr: 'Pouvez-vous m’en dire un peu plus, s’il vous plaît ?',
+    it: 'Può dirmi qualcosa in più a riguardo?'
   },
   fromSource: {
     en: 'The approved house information says:',
     de: 'In den freigegebenen Hausinformationen steht:',
-    fr: 'Les informations approuvées du logement indiquent :'
+    fr: 'Les informations approuvées du logement indiquent :',
+    it: 'Le informazioni approvate della casa dicono:'
   },
   onScreen: {
     en: 'I found this in the approved house information; it is shown on your screen.',
     de: 'Ich habe das in den freigegebenen Hausinformationen gefunden; es wird auf Ihrem Bildschirm angezeigt.',
-    fr: 'J’ai trouvé cela dans les informations approuvées du logement ; c’est affiché sur votre écran.'
+    fr: 'J’ai trouvé cela dans les informations approuvées du logement ; c’est affiché sur votre écran.',
+    it: 'Ho trovato questo nelle informazioni approvate della casa; è mostrato sullo schermo.'
   }
 };
+
+/** Applies a text guard to every string in a JSON-like value (bytes and non-strings pass through). */
+export function guardDeep<T>(value: T, guard: (text: string) => string, depth = 0): T {
+  if (typeof value === 'string') return guard(value) as T;
+  if (depth > 12 || value === null || typeof value !== 'object' || value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) return value.map(item => guardDeep(item, guard, depth + 1)) as T;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = guardDeep(item, guard, depth + 1);
+  return out as T;
+}
+
+/** Wraps a voice connection so every text path to the model passes the guard. Audio is untouched. */
+export function guardVoiceConnection(conn: VoiceConnection, guard: (text: string) => string): VoiceConnection {
+  const wrapped: VoiceConnection = {
+    sendAudio: frame => conn.sendAudio(frame),
+    sendText: text => conn.sendText(guard(text)),
+    guide: guidance => conn.guide(guardDeep(guidance, guard)),
+    interrupt: () => conn.interrupt(),
+    close: () => conn.close()
+  };
+  if (conn.announce) wrapped.announce = (text, epoch) => conn.announce!(guard(text), epoch);
+  if (conn.provideContext) wrapped.provideContext = (id, result) => conn.provideContext!(id, guardDeep(result, guard));
+  if (conn.provideToolResult) wrapped.provideToolResult = (id, result) => conn.provideToolResult!(id, guardDeep(result, guard));
+  if (conn.restoreContext) wrapped.restoreContext = items => conn.restoreContext!(guardDeep(items, guard));
+  return wrapped;
+}
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -656,7 +686,7 @@ export class SessionRuntime {
     }
     const slot = this.newSlot<VoiceConnection>('voice', 'guest', guest.id, record.modeEpoch);
     this.voice = slot;
-    await this.connectSlot(slot, label, cb => this.providers.connectVoice(record.language, slot.epoch, cb), conn => {
+    await this.connectSlot(slot, label, cb => this.providers.connectVoice(record.language, slot.epoch, cb).then(conn => this.guarded(conn)), conn => {
       // Seed only observable public conversation (the guest's own view), including intervening
       // human turns, before any guest frame/text reaches the new connection. Private guidance,
       // operator notices, superseded revisions and guest→human renditions are not in that view.
@@ -1055,6 +1085,7 @@ export class SessionRuntime {
     if (window.count + 1 > LIMITS.maxTextMessagesPerWindow || window.chars + text.length > LIMITS.maxTextCharsPerWindow) return 'rate_limited';
     window.count += 1;
     window.chars += text.length;
+    text = this.guardText(text);
     const item = this.store.appendTranscript(this.sessionId, {
       participantId: participant.id, role, kind: 'original', language, text, sourceIds: [], delivery: 'received',
       provider: 'typed', modeEpoch: record.modeEpoch, final: true
@@ -1095,7 +1126,8 @@ export class SessionRuntime {
     if (generated && (item.modeEpoch !== slot.epoch || slot.epoch !== record.modeEpoch)) { this.stats.staleOutputsDropped += 1; return; }
 
     let entry: NewTranscriptItem;
-    const common = { text: item.text, final: item.final, sourceIds: [] as string[], provider: safe(item.provider ?? slot.kind, 80) };
+    // Model output and recognised speech pass the code guard before they reach the transcript.
+    const common = { text: this.guardText(item.text), final: item.final, sourceIds: [] as string[], provider: safe(item.provider ?? slot.kind, 80) };
     if (slot.kind === 'stt' || (slot.kind === 'voice' && item.kind === 'original')) {
       if (item.kind !== 'original') return;
       if (slot.kind === 'voice' && this.stt.get('guest')?.conn) return; // dedicated STT is authoritative
@@ -1960,10 +1992,52 @@ export class SessionRuntime {
     return [...new Set(claimed)].filter(id => provided.has(id)).slice(0, LIMITS.maxSourceIdsPerItem);
   }
 
+  // ---- central Station lines ----------------------------------------------------------------
+
+  /**
+   * A confirmed Station line from the central API (acknowledgement, pending/degraded notice,
+   * confirmed update). In AI mode with a live voice the model relays it as its next turn (its
+   * spoken words are transcribed as usual); otherwise it becomes a guest-visible chat line.
+   * Never invented here: voice only renders what central returned.
+   */
+  stationLine(text: string): boolean {
+    const record = this.record();
+    if (!record || record.status !== 'active' || this.ended) return false;
+    const line = this.guardText(text.replace(/\s+/g, ' ').trim()).slice(0, 1000);
+    if (!line) return false;
+    const voice = this.voice;
+    if (record.mode === 'ai' && voice?.conn && this.isLive(voice) && voice.conn.announce) {
+      try {
+        voice.conn.announce(line, record.modeEpoch);
+        return true;
+      } catch {
+        this.onProviderError(voice, { code: 'announce_failed', message: 'Voice rejected a Station line.' });
+      }
+    }
+    const item = this.store.appendTranscript(this.sessionId, {
+      participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: record.language, text: line, sourceIds: [],
+      delivery: 'generated', recipient: 'guest', provider: 'station-central', modeEpoch: record.modeEpoch, final: true
+    });
+    if (item) this.emitSpeechTrace(item);
+    return item !== null && item !== undefined;
+  }
+
+  /** Code guard for model-bound values and model output (identity when the port has none). */
+  private guardText<T>(value: T): T {
+    const guard = this.context.guardModelText;
+    if (!guard) return value;
+    return guardDeep(value, text => guard(this.sessionId, text));
+  }
+
+  private guarded(conn: VoiceConnection): VoiceConnection {
+    const guard = this.context.guardModelText;
+    return guard ? guardVoiceConnection(conn, text => guard(this.sessionId, text)) : conn;
+  }
+
   // ---- supervisor -------------------------------------------------------------------------
 
   private requestGuidance(input: { role: SourceRole; text: string; triggerItemId?: string; reply: boolean }): void {
-    if (this.ended) return;
+    if (this.ended || this.context.centralAuthority) return;
     let request = input;
     if (this.replyOwed) { request = { ...request, reply: true }; this.replyOwed = false; }
     if (this.supervisorBusy) {
@@ -2013,7 +2087,8 @@ export class SessionRuntime {
       input: supervisorTraceInput
     });
     const snapshot = buildSnapshot(record, 'operator', this.providerHealth(), this.isDemo());
-    const input = { session: snapshot, role: request.role, text: request.text, sources };
+    // Everything the supervisor model sees passes the code guard too.
+    const input = this.guardText({ session: snapshot, role: request.role, text: request.text, sources });
     let result: SupervisorResult | unknown;
     let simulated = !this.providers.capabilities.supervisor;
     if (this.providers.capabilities.supervisor) {

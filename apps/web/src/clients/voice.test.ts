@@ -7,6 +7,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe('createVoiceClient', () => {
   it('falls back to the scripted demo voice when the server is unreachable, and never echoes typed text', async () => {
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('connection refused')));
+    vi.stubGlobal('location', { search: '?demo=1' });
     vi.useFakeTimers();
     const v = createVoiceClient();
     const got: ChatMessage[] = [];
@@ -22,6 +23,7 @@ describe('createVoiceClient', () => {
   });
 
   it('falls back when the server has no Gemini voice key', async () => {
+    vi.stubGlobal('sessionStorage', { getItem: (key: string) => key === 'guest.demo' ? '1' : null });
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ session: { demo: true, providers: [{ id: 'gemini-voice', configured: false }] }, tokens: {}, links: {} }), { status: 201 }));
     const v = createVoiceClient();
     await v.start({ locale: 'de', unitId: 'u' });

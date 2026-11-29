@@ -214,7 +214,7 @@ describe('golden path: guest turn → central case → operations sheet + worksp
     expect(rows.find((r) => r.caseId === caseId)).toMatchObject({ category: 'heating_hot_water' });
 
     // Case workspace: problem, transcript (turn + timeline message), planner run, approval card.
-    const ws = await jsonRequest(t, 'GET', `/v1/cases/${caseId}`, undefined, staff);
+    const ws = await jsonRequest(t, 'GET', `/v1/cases/${caseId}/workspace`, undefined, staff);
     expect(ws.status).toBe(200);
     const workspace = (await ws.json()) as {
       case: { scope: { reservationIds: string[] }; state: string };
@@ -247,6 +247,10 @@ describe('golden path: guest turn → central case → operations sheet + worksp
     ]);
     expect(workspace.approvals).toHaveLength(1);
     expect(workspace.case.state).toBe('needs_human');
+    const canonical = await jsonRequest(t, 'GET', `/v1/cases/${caseId}`, undefined, staff);
+    expect(canonical.status).toBe(200);
+    expect(await canonical.json()).toEqual(workspace);
+    expect(canonical.headers.get('etag')).toBe(ws.headers.get('etag'));
 
     // The conversation stream: accepted → linked → run → approval → completed → case update.
     const frames = await readFrames(await stream, (f: readonly Frame[]) =>

@@ -52,6 +52,10 @@ const MAX_TEXT_LENGTH = 8_000;
 const MAX_APPLIED_GUIDANCE_CACHE = 64;
 const MAX_DEFERRED_GUIDANCE = 4;
 const CLOSE_TIMEOUT_MS = 1_500;
+/** Opaque Gemini Live session-resumption handles are short; anything larger is ignored. */
+const MAX_RESUMPTION_HANDLE_LENGTH = 4_096;
+/** Transparent resumes per connection before falling back to a full reconnect (core restoreContext). */
+const MAX_RESUMPTIONS = 8;
 
 export const DEFAULT_GEMINI_VOICE_NAME = 'Puck';
 export const DEFAULT_GEMINI_VOICE_TEMPERATURE = 1.0;
@@ -59,12 +63,9 @@ export const CONTEXT_LOOKUP_TOOL_NAME = 'get_house_context';
 export const VOICE_TOOL_NAMES = [
   'get_unit_context',
   'get_stay_status',
-  'get_ticket_status',
-  'capture_case_update',
   'search_public_web',
   'inspect_public_page',
   'pin_guest_card',
-  'request_stay_action',
 ] as const;
 export type VoiceToolName = (typeof VOICE_TOOL_NAMES)[number];
 
@@ -96,6 +97,7 @@ const LANGUAGE_LABELS: Record<Language, string> = {
   en: 'English',
   de: 'German',
   fr: 'French',
+  it: 'Italian',
 };
 
 const toolCallIdSchema = z
@@ -152,46 +154,7 @@ const pinGuestCardArgsSchema = z
   })
   .strict();
 
-const requestStayActionArgsSchema = z
-  .object({
-    actionType: z.enum([
-      'late_checkout',
-      'early_checkin',
-      'stay_extension',
-      'extra_supplies',
-      'extra_cleaning',
-      'book_parking',
-      'appliance_help',
-      'other_request',
-    ]),
-    details: z.string().min(1).max(1_000),
-    preferredTime: z.string().max(160).optional(),
-    submitNow: z.boolean().optional(),
-  })
-  .strict();
-
 const emptyToolArgsSchema = z.object({}).strict();
-
-const captureCaseUpdateArgsSchema = z
-  .object({
-    summary: z.string().max(4_000).optional(),
-    category: z.string().max(80).optional(),
-    facts: z
-      .array(
-        z
-          .object({
-            key: z.string().min(1).max(60),
-            value: z.string().min(1).max(500),
-          })
-          .strict()
-      )
-      .max(20)
-      .optional(),
-    attemptedSteps: z.array(z.string().min(1).max(500)).max(20).optional(),
-    readyToSubmit: z.boolean().optional(),
-    submitNow: z.boolean().optional(),
-  })
-  .strict();
 
 const sourceReferenceBoundarySchema = z.object({
   id: z.string().trim().min(1).max(240),
@@ -417,63 +380,9 @@ function validateAndCleanToolArgs(
     };
   }
 
-  if (toolName === 'request_stay_action') {
-    const parsed = requestStayActionArgsSchema.safeParse(rawArgs ?? {});
-    if (!parsed.success) return null;
-    const details = cleanBoundedText(parsed.data.details, 900);
-    if (!details) return null;
-    const preferredTime = parsed.data.preferredTime
-      ? cleanBoundedText(parsed.data.preferredTime, 140)
-      : undefined;
-    return {
-      actionType: parsed.data.actionType,
-      details,
-      ...(preferredTime ? { preferredTime } : {}),
-      ...(parsed.data.submitNow !== undefined ? { submitNow: parsed.data.submitNow } : {}),
-    };
-  }
-
-  if (toolName === 'get_stay_status' || toolName === 'get_ticket_status') {
+  if (toolName === 'get_stay_status') {
     const parsed = emptyToolArgsSchema.safeParse(rawArgs ?? {});
     return parsed.success ? {} : null;
-  }
-
-  if (toolName === 'capture_case_update') {
-    const parsed = captureCaseUpdateArgsSchema.safeParse(rawArgs ?? {});
-    if (!parsed.success) return null;
-    const cleaned: Record<string, unknown> = {};
-    if (parsed.data.summary !== undefined) {
-      const summary = cleanBoundedText(parsed.data.summary, 1_000);
-      if (summary.length > 0) cleaned['summary'] = summary;
-    }
-    if (parsed.data.category !== undefined) {
-      const category = cleanBoundedText(parsed.data.category, 60);
-      if (category.length > 0) cleaned['category'] = category;
-    }
-    if (parsed.data.facts !== undefined) {
-      const facts = parsed.data.facts
-        .map((fact) => ({
-          key: cleanBoundedText(fact.key, 60),
-          value: cleanBoundedText(fact.value, 500),
-        }))
-        .filter((fact) => fact.key.length > 0 && fact.value.length > 0)
-        .slice(0, 20);
-      if (facts.length > 0) cleaned['facts'] = facts;
-    }
-    if (parsed.data.attemptedSteps !== undefined) {
-      const steps = parsed.data.attemptedSteps
-        .map((step) => cleanBoundedText(step, 500))
-        .filter((step) => step.length > 0)
-        .slice(0, 20);
-      if (steps.length > 0) cleaned['attemptedSteps'] = steps;
-    }
-    if (parsed.data.readyToSubmit !== undefined) {
-      cleaned['readyToSubmit'] = parsed.data.readyToSubmit;
-    }
-    if (parsed.data.submitNow !== undefined) {
-      cleaned['submitNow'] = parsed.data.submitNow;
-    }
-    return Object.keys(cleaned).length > 0 ? cleaned : null;
   }
 
   return null;
@@ -566,64 +475,6 @@ function buildExtendedToolDeclarations() {
       },
     },
     {
-      name: 'get_ticket_status',
-      description:
-        'Reads guest-visible support ticket status and updates for this stay.',
-      behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-    {
-      name: 'capture_case_update',
-      description:
-        'Updates the live editable guest case draft ("Here is what I have got") with issue summary, category, facts learned, steps tried, or readiness to submit.',
-      behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {
-          summary: {
-            type: 'string',
-            description: 'Short plain-language summary of the guest issue.',
-          },
-          category: {
-            type: 'string',
-            description:
-              'Issue category (e.g. heating-hot-water, access, water-leak, appliance, internet-tv, cleanliness, supplies, booking, safety, other).',
-          },
-          facts: {
-            type: 'array',
-            description: 'Key-value facts learned from the guest so they are never asked twice.',
-            items: {
-              type: 'object',
-              properties: {
-                key: { type: 'string' },
-                value: { type: 'string' },
-              },
-              required: ['key', 'value'],
-              additionalProperties: false,
-            },
-          },
-          attemptedSteps: {
-            type: 'array',
-            description: 'Troubleshooting steps the guest has already tried.',
-            items: { type: 'string' },
-          },
-          readyToSubmit: {
-            type: 'boolean',
-            description: 'Set true when enough details are captured for the guest to review and submit.',
-          },
-          submitNow: {
-            type: 'boolean',
-            description: 'Set true only when the guest explicitly asks you to submit the support ticket right now.',
-          },
-        },
-        additionalProperties: false,
-      },
-    },
-    {
       name: 'search_public_web',
       description:
         'Fast location-aware Tavily web search anchored automatically to the apartment neighborhood & stay profile. Use for live weather/temperature, things to do nearby, cafés/restaurants, Sunday-open shops, pharmacies, events, or public transit.',
@@ -703,45 +554,6 @@ function buildExtendedToolDeclarations() {
       },
     },
     {
-      name: 'request_stay_action',
-      description:
-        'Executes a concrete guest service request in Arbio: checks apartment/turnover feasibility automatically and submits a structured request ticket for late check-out, early check-in, stay extension, extra supplies/baby cot/towels, extra cleaning, parking reservation, or guided appliance help.',
-      behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {
-          actionType: {
-            type: 'string',
-            enum: [
-              'late_checkout',
-              'early_checkin',
-              'stay_extension',
-              'extra_supplies',
-              'extra_cleaning',
-              'book_parking',
-              'appliance_help',
-              'other_request',
-            ],
-            description: 'Type of stay action or service requested by the guest.',
-          },
-          details: {
-            type: 'string',
-            description: 'Plain-language summary of what the guest wants done.',
-          },
-          preferredTime: {
-            type: 'string',
-            description: 'Optional requested time, date, or window (e.g. "13:00 checkout", "extra night Sunday").',
-          },
-          submitNow: {
-            type: 'boolean',
-            description: 'Defaults to true to log & submit the service request to the right Arbio team immediately.',
-          },
-        },
-        required: ['actionType', 'details'],
-        additionalProperties: false,
-      },
-    },
-    {
       name: CONTEXT_LOOKUP_TOOL_NAME,
       description:
         'Alias for get_unit_context: looks up approved read-only house guide facts and instructions for the current apartment unit.',
@@ -765,7 +577,7 @@ function buildExtendedToolDeclarations() {
 function mapLanguageCode(code: string | undefined, fallback: Language): Language {
   if (!code) return fallback;
   const prefix = code.trim().toLowerCase().slice(0, 2);
-  if (prefix === 'en' || prefix === 'de' || prefix === 'fr') {
+  if (prefix === 'en' || prefix === 'de' || prefix === 'fr' || prefix === 'it') {
     return prefix;
   }
   return fallback;
@@ -798,6 +610,18 @@ function formatGuidanceDirective(guidance: Guidance): string {
     lines.push(`Verified source IDs: ${guidance.sourceIds.slice(0, 6).join(', ')}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * A confirmed line from Station's central API (S2: voice renders, central decides). The model
+ * says it as its next turn: meaning unchanged, no added promises, in the guest's language.
+ */
+export function formatStationLineDirective(text: string): string {
+  return [
+    '[STATION UPDATE — CONFIRMED BY THE ARBIO SYSTEM, NOT SPOKEN BY THE GUEST]',
+    'Tell the guest this now, briefly, in their language. Keep the meaning exactly; add no promises, times or outcomes:',
+    `"${text.replace(/\s+/g, ' ').trim().slice(0, 600)}"`,
+  ].join('\n');
 }
 
 function normalizeGuidanceTextKey(text: string): string {
@@ -926,6 +750,13 @@ export async function connectVoice(
   let session: GeminiLiveSessionLike | null = null;
   let ready = false;
   let closed = false;
+  /** Latest resumable Gemini Live session handle (from sessionResumptionUpdate). */
+  let resumptionHandle: string | null = null;
+  let resuming = false;
+  let resumptions = 0;
+  let liveGeneration = 0;
+  // Assigned below, once the socket factory exists; referenced from the message handler.
+  let resumeSession: (reason: 'go_away' | 'closed') => Promise<boolean> = async () => false;
   let closePromise: Promise<void> | null = null;
 
   let modelTurnActive = false;
@@ -944,6 +775,8 @@ export async function connectVoice(
   const appliedGuidanceSignatures = new Set<string>();
   const appliedGuidanceTextKeys = new Set<string>();
   const deferredGuidanceQueue: Guidance[] = [];
+  /** Station lines held while the guest speaks or the model answers (flushed with guidance). */
+  const deferredStationLines: { text: string; epoch: number }[] = [];
 
   const pendingContextRequests = new Map<string, PendingContextLookup>();
   const pendingToolRequests = new Map<string, PendingToolCall>();
@@ -1087,7 +920,29 @@ export async function connectVoice(
     }
   };
 
+  const emitStationLine = (text: string): void => {
+    const directive = formatStationLineDirective(text);
+    const item: OutboundItem = {
+      kind: 'client',
+      bytes: Buffer.byteLength(directive, 'utf8'),
+      payload: {
+        turns: [{ role: 'user', parts: [{ text: directive }] }],
+        // A Station line is meant to be spoken now: complete the turn.
+        turnComplete: true,
+      },
+    };
+    if (ready && session) {
+      dispatchOutbound(item);
+    } else {
+      outboundQueue.push(item);
+    }
+  };
+
   const flushDeferredGuidance = (): void => {
+    if (!closed && deferredStationLines.length > 0) {
+      const lines = deferredStationLines.splice(0, deferredStationLines.length);
+      for (const line of lines) if (line.epoch === modeEpoch) emitStationLine(line.text);
+    }
     if (closed || deferredGuidanceQueue.length === 0) return;
     const pendingItems = deferredGuidanceQueue.splice(0, deferredGuidanceQueue.length);
     for (const guidance of pendingItems) {
@@ -1524,10 +1379,7 @@ export async function connectVoice(
       responsePayload['sources'] = speakableSources;
     }
 
-    const schedulingForTool =
-      pending.name === 'capture_case_update'
-        ? FunctionResponseScheduling.SILENT
-        : FunctionResponseScheduling.WHEN_IDLE;
+    const schedulingForTool = FunctionResponseScheduling.WHEN_IDLE;
 
     try {
       session.sendToolResponse({
@@ -1873,6 +1725,21 @@ export async function connectVoice(
     if (closed || !msg || typeof msg !== 'object') return;
 
     try {
+      const resumption = msg.sessionResumptionUpdate;
+      if (resumption && typeof resumption === 'object') {
+        const handle = typeof resumption.newHandle === 'string' ? resumption.newHandle.trim() : '';
+        if (resumption.resumable === true && handle.length > 0 && handle.length <= MAX_RESUMPTION_HANDLE_LENGTH) {
+          resumptionHandle = handle;
+        } else if (resumption.resumable === false) {
+          // The server cannot resume from this point (e.g. mid tool call); keep no stale handle.
+          resumptionHandle = null;
+        }
+      }
+      if (msg.goAway) {
+        // The server will close this socket soon: move to a resumed session before it does.
+        void resumeSession('go_away');
+      }
+
       handleToolCallCancellation(msg);
 
       const interactionStatus = extractInteractionStatus(msg);
@@ -2096,8 +1963,8 @@ export async function connectVoice(
     `Initial guest language preference: ${LANGUAGE_LABELS[language]} (${language}).`,
     hasExtendedToolCallback
       ? [
-          `Companion & concierge tools available: get_unit_context(query), ${CONTEXT_LOOKUP_TOOL_NAME}(query), get_stay_status(), get_ticket_status(), search_public_web(query, category?), inspect_public_page(url, focus?), pin_guest_card(title, body, category?, items?, url?), request_stay_action(actionType, details, preferredTime?, submitNow?), and silent note capture_case_update(...).`,
-          'Act like a warm, capable small apartment robot: combine unit/stay context with Tavily fast search for weather, nearby things to do, cafés, Sunday-open shops, or transit; pin multi-item plans or links onto the guest screen instead of reading URLs aloud; and use request_stay_action when the guest asks you to arrange late check-out, supplies, parking, extensions, or extra services. Never retry a not_found or error result.',
+          `Companion & concierge tools available: get_unit_context(query), ${CONTEXT_LOOKUP_TOOL_NAME}(query), get_stay_status(), search_public_web(query, category?), inspect_public_page(url, focus?) and pin_guest_card(title, body, category?, items?, url?). Problems and requests are never filed through a tool: Station passes every guest turn to the Arbio team itself.`,
+          'Act like a warm, capable small apartment robot: combine unit/stay context with Tavily fast search for weather, nearby things to do, cafés, Sunday-open shops, or transit; pin multi-item plans or links onto the guest screen instead of reading URLs aloud. Never retry a not_found or error result.',
           PUBLIC_WEB_LOOKUP_OVERLAY,
         ].join('\n\n')
       : hasContextLookupTool
@@ -2119,90 +1986,104 @@ export async function connectVoice(
     flushOutboundQueue();
   };
 
-  try {
-    session = await connectImpl({
-      apiKey,
-      model,
-      apiVersion,
-      config: {
-        responseModalities: [Modality.AUDIO],
-        temperature,
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName,
-            },
+  /**
+   * Opens one Gemini Live socket. Session resumption is always requested, so the server sends
+   * resumption handles; with a handle the new socket continues the same conversation state.
+   * Callbacks are bound to a socket generation so a replaced socket's late events are ignored.
+   */
+  const openLiveSession = async (handle: string | null): Promise<GeminiLiveSessionLike> => {
+    liveGeneration += 1;
+    const gen = liveGeneration;
+    const isCurrent = (): boolean => gen === liveGeneration && !closed;
+    const liveConfig: LiveConnectConfig = {
+      responseModalities: [Modality.AUDIO],
+      temperature,
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName,
           },
         },
-        // START_SENSITIVITY_HIGH ensures soft/casual laptop mic questions are never missed,
-        // while END_SENSITIVITY_LOW + an 850ms silence window lets the guest pause briefly
-        // mid-sentence without getting cut off before finishing their thought.
-        realtimeInputConfig: {
-          automaticActivityDetection: {
-            startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
-            endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
-            prefixPaddingMs: 200,
-            silenceDurationMs: 850,
-          },
+      },
+      // START_SENSITIVITY_HIGH ensures soft/casual laptop mic questions are never missed,
+      // while END_SENSITIVITY_LOW + an 850ms silence window lets the guest pause briefly
+      // mid-sentence without getting cut off before finishing their thought.
+      realtimeInputConfig: {
+        automaticActivityDetection: {
+          startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+          endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+          prefixPaddingMs: 200,
+          silenceDurationMs: 850,
         },
-        contextWindowCompression: {
-          triggerTokens: '100000',
-          slidingWindow: {
-            targetTokens: '50000',
-          },
+      },
+      contextWindowCompression: {
+        triggerTokens: '100000',
+        slidingWindow: {
+          targetTokens: '50000',
         },
-        ...(isExtendedThinkingModel
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-          : {}),
-        ...(hasExtendedToolCallback
+      },
+      ...(isExtendedThinkingModel
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {}),
+      ...(hasExtendedToolCallback
+        ? {
+            tools: [
+              {
+                functionDeclarations: buildExtendedToolDeclarations(),
+              },
+            ],
+          }
+        : hasContextLookupTool
           ? {
               tools: [
                 {
-                  functionDeclarations: buildExtendedToolDeclarations(),
+                  functionDeclarations: [
+                    {
+                      name: CONTEXT_LOOKUP_TOOL_NAME,
+                      description:
+                        'Looks up approved read-only house guide facts and instructions for the current apartment unit.',
+                      behavior: Behavior.NON_BLOCKING,
+                      parametersJsonSchema: {
+                        type: 'object',
+                        properties: {
+                          query: {
+                            type: 'string',
+                            description:
+                              'Concise search query for the specific apartment fact or instruction needed.',
+                          },
+                        },
+                        required: ['query'],
+                        additionalProperties: false,
+                      },
+                    },
+                  ],
                 },
               ],
             }
-          : hasContextLookupTool
-            ? {
-                tools: [
-                  {
-                    functionDeclarations: [
-                      {
-                        name: CONTEXT_LOOKUP_TOOL_NAME,
-                        description:
-                          'Looks up approved read-only house guide facts and instructions for the current apartment unit.',
-                        behavior: Behavior.NON_BLOCKING,
-                        parametersJsonSchema: {
-                          type: 'object',
-                          properties: {
-                            query: {
-                              type: 'string',
-                              description:
-                                'Concise search query for the specific apartment fact or instruction needed.',
-                            },
-                          },
-                          required: ['query'],
-                          additionalProperties: false,
-                        },
-                      },
-                    ],
-                  },
-                ],
-              }
-            : {}),
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        systemInstruction: {
-          parts: [{ text: systemInstructionText }],
-        },
+          : {}),
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      systemInstruction: {
+        parts: [{ text: systemInstructionText }],
       },
+    };
+    liveConfig.sessionResumption = handle ? { handle } : {};
+    return connectImpl({
+      apiKey,
+      model,
+      apiVersion,
+      config: liveConfig,
       callbacks: {
         onopen: () => {
-          markConnectionReady();
+          // During resumption `session` still names the previous socket until connect resolves.
+          // Keep input queued until the replacement is installed, then flush it exactly once.
+          if (isCurrent() && !resuming) markConnectionReady();
         },
-        onmessage: handleServerMessage,
+        onmessage: (msg: LiveServerMessage) => {
+          if (isCurrent()) handleServerMessage(msg);
+        },
         onerror: (event: unknown) => {
-          if (closed) return;
+          if (!isCurrent() || resuming) return;
           const safe = toSafeErrorPayload(
             event,
             config,
@@ -2213,25 +2094,80 @@ export async function connectVoice(
           callbacks.onError(safe);
         },
         onclose: (event: { code?: number; reason?: string } | undefined) => {
-          if (closed) return;
+          if (!isCurrent() || resuming) return;
+          const reportClosed = (): void => {
+            if (closed) return;
+            ready = false;
+            toolGeneration += 1;
+            pendingContextRequests.clear();
+            pendingToolRequests.clear();
+            deferredGuidanceQueue.length = 0;
+            const reason = sanitizeErrorMessage(
+              event?.reason || `Connection closed (${event?.code ?? 'unknown'})`,
+              config,
+              'Gemini Live connection closed'
+            );
+            emitHealth('failed', true, reason);
+            callbacks.onError({
+              code: 'VOICE_DISCONNECTED',
+              message: reason,
+            });
+          };
+          if (!canResume()) { reportClosed(); return; }
+          // An unexpected close with a resumption handle continues the same Live session.
           ready = false;
-          toolGeneration += 1;
-          pendingContextRequests.clear();
-          pendingToolRequests.clear();
-          deferredGuidanceQueue.length = 0;
-          const reason = sanitizeErrorMessage(
-            event?.reason || `Connection closed (${event?.code ?? 'unknown'})`,
-            config,
-            'Gemini Live connection closed'
-          );
-          emitHealth('failed', true, reason);
-          callbacks.onError({
-            code: 'VOICE_DISCONNECTED',
-            message: reason,
-          });
+          void resumeSession('closed').then(resumed => { if (!resumed) reportClosed(); });
         },
       },
     });
+  };
+
+  const canResume = (): boolean => !closed && !resuming && resumptionHandle !== null && resumptions < MAX_RESUMPTIONS;
+
+  /**
+   * Swaps to a resumed Live socket (GoAway or unexpected close). Outbound input is queued while
+   * swapping. Tool calls pending on the old socket cannot be answered on the new one, so they are
+   * dropped like after an interruption. Returns false when there is no usable handle.
+   */
+  resumeSession = async (reason: 'go_away' | 'closed'): Promise<boolean> => {
+    if (!canResume() || !resumptionHandle) return false;
+    resuming = true;
+    const previous = session;
+    ready = false;
+    toolGeneration += 1;
+    pendingContextRequests.clear();
+    pendingToolRequests.clear();
+    emitHealth('connecting', true, reason === 'go_away' ? 'Gemini Live asked to reconnect; resuming the session' : 'Gemini Live closed; resuming the session');
+    try {
+      const next = await openLiveSession(resumptionHandle);
+      if (closed) {
+        try { next.close(); } catch { /* already closed */ }
+        return false;
+      }
+      session = next;
+      resumptions += 1;
+      try { previous?.close(); } catch { /* the old socket may already be gone */ }
+      resuming = false;
+      markConnectionReady();
+      return true;
+    } catch {
+      if (reason === 'go_away' && !closed) {
+        // The old socket is about to close and no longer the current one: report it now so the
+        // core reconnects from scratch (restoring the transcript as context).
+        resuming = false;
+        try { previous?.close(); } catch { /* already closing */ }
+        deferredGuidanceQueue.length = 0;
+        emitHealth('failed', true, 'Gemini Live session could not be resumed');
+        callbacks.onError({ code: 'VOICE_DISCONNECTED', message: 'Gemini Live session could not be resumed' });
+      }
+      return false;
+    } finally {
+      resuming = false;
+    }
+  };
+
+  try {
+    session = await openLiveSession(null);
   } catch (err) {
     const safeMsg = sanitizeErrorMessage(
       err,
@@ -2381,6 +2317,18 @@ export async function connectVoice(
       }
 
       emitPassiveGuidance(guidance);
+    },
+
+    announce(text: string, epoch: number): void {
+      if (closed || epoch !== modeEpoch || !nonEmpty(text)) return;
+      const guestSpeechAwaitingReply =
+        inputTranscriptBuffer.trim().length > 0 || pendingSpeechEndAt !== null;
+      if (isInteractionBusy() || guestSpeechAwaitingReply || suppressCurrentTurnAudio) {
+        if (deferredStationLines.length >= MAX_DEFERRED_GUIDANCE) deferredStationLines.shift();
+        deferredStationLines.push({ text, epoch });
+        return;
+      }
+      emitStationLine(text);
     },
 
     provideContext(requestId: string, result: VoiceContextResult): void {
