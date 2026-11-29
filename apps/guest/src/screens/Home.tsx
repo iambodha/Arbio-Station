@@ -1,4 +1,5 @@
 import { StatusDot, TextLink } from '@arbio-station/ui';
+import { lazy, Suspense, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { answerQuestion, useAnswered } from '../api/answers';
 import { dayPart } from '../domain/dayPart';
@@ -10,7 +11,11 @@ import { AnswerBlock } from '../ui/AnswerBlock';
 import { ChatLine } from '../ui/ChatLine';
 import { BackupCode } from './home/BackupCode';
 
+// Talk to Station opens right here when the guest taps the mic (loaded on demand).
+const Station = lazy(() => import('./Station'));
+
 export default function Home() {
+  const [voiceHere, setVoiceHere] = useState(false);
   const t = useT();
   const nav = useNavigate();
   const { stay, reservationId, tickets } = useStay();
@@ -79,17 +84,23 @@ export default function Home() {
 
       {tickets.data?.backupCodeReady && <BackupCode />}
 
-      <ChatLine
-        placeholder={t('home.placeholder')}
-        onSubmit={(text) => go(`station?q=${encodeURIComponent(text)}`)}
-        onPhoto={() => go('issues/new')}
-        onMic={() => go('station?voice=1')}
-        suggestions={[
-          { label: t('home.chip.problem'), onClick: () => go('issues/new') },
-          ...(status !== 'departed' ? [{ label: t('home.chip.lateCheckout'), onClick: () => go('requests?kind=guest_requests_late_checkout') }] : []),
-          { label: t('home.chip.guide'), onClick: () => go('guide') },
-        ]}
-      />
+      {voiceHere ? (
+        <Suspense fallback={null}>
+          <Station embedded autoTalk />
+        </Suspense>
+      ) : (
+        <ChatLine
+          placeholder={t('home.placeholder')}
+          onSubmit={(text) => go(`station?q=${encodeURIComponent(text)}`)}
+          onPhoto={() => go('issues/new')}
+          onMic={() => setVoiceHere(true)}
+          suggestions={[
+            { label: t('home.chip.problem'), onClick: () => go('issues/new') },
+            ...(status !== 'departed' ? [{ label: t('home.chip.lateCheckout'), onClick: () => go('requests?kind=guest_requests_late_checkout') }] : []),
+            { label: t('home.chip.guide'), onClick: () => go('guide') },
+          ]}
+        />
+      )}
     </div>
   );
 }

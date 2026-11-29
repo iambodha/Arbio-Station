@@ -28,7 +28,7 @@ export type StationEvent =
   | { type: 'status'; status: SessionStatus }
   | { type: 'message'; message: ChatMessage }
   | { type: 'proposal'; proposal: TicketProposal }
-  | { type: 'notice'; notice: 'micDenied' | 'textRejected' };
+  | { type: 'notice'; notice: 'micDenied' | 'micLost' | 'textRejected' };
 
 type SocketLike = Pick<StationSocketClient, 'connect' | 'send' | 'close' | 'isOpen'>;
 type Media = {
@@ -214,7 +214,15 @@ export class StationSession {
       onFrame: (pcm) => this.sendPcm(pcm),
       onState: (state) => {
         this.micState = state;
-        if (state === 'denied' || state === 'unavailable') this.o.onEvent({ type: 'notice', notice: 'micDenied' });
+        if (state === 'denied') this.o.onEvent({ type: 'notice', notice: 'micDenied' });
+        else if (state === 'unavailable') {
+          // The browser lost the microphone (device ended or capture failed): drop this capture so
+          // the next tap acquires a fresh one, and tell the guest instead of hiding the controls.
+          const dead = this.mic;
+          this.mic = null;
+          void dead?.stop().catch(() => {});
+          this.o.onEvent({ type: 'notice', notice: 'micLost' });
+        }
       },
     });
     this.mic.setMuted(false);

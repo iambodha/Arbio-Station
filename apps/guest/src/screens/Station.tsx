@@ -28,7 +28,7 @@ export function setSessionFactory(f: SessionFactory): void {
 }
 
 /** Talk to Station: typed and push-to-talk turns in one thread, with the confirm-before-ticket card. */
-export default function Station() {
+export default function Station({ embedded = false, autoTalk = false }: { embedded?: boolean; autoTalk?: boolean } = {}) {
   const t = useT();
   const { reservationId } = useStay();
   const { token } = useAuth();
@@ -41,7 +41,7 @@ export default function Station() {
     statusRef.current = st;
     setStatusState(st);
   };
-  const [voiceMode, setVoiceMode] = useState(params.get('voice') === '1');
+  const [voiceMode, setVoiceMode] = useState(embedded || params.get('voice') === '1');
   const [talking, setTalking] = useState(false);
   const holdRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -72,11 +72,8 @@ export default function Station() {
         if (e.type === 'status') setStatus(e.status);
         else if (e.type === 'proposal') dispatch({ type: 'proposal', proposal: e.proposal });
         else if (e.type === 'notice') {
-          add(local('system', tNow(e.notice === 'micDenied' ? 'station.micDenied' : 'station.textRejected')));
-          if (e.notice === 'micDenied') {
-            setTalking(false);
-            setVoiceMode(false);
-          }
+          add(local('system', tNow(e.notice === 'micDenied' ? 'station.micDenied' : e.notice === 'micLost' ? 'station.micLost' : 'station.textRejected')));
+          if (e.notice === 'micDenied' || e.notice === 'micLost') setTalking(false);
         } else {
           add(e.message);
           const l = e.message.from === 'guest' && e.message.final ? parseLocaleCommand(e.message.text) : null; // spoken "switch to Italian"
@@ -108,6 +105,14 @@ export default function Station() {
     session.current?.setLanguage(locale);
   }, [locale]);
 
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoTalk || !live || autoStarted.current) return;
+    autoStarted.current = true;
+    talk(true);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: start once when the session is live
+  }, [autoTalk, live]);
+
   const talk = (on: boolean) => {
     if (on === talking) return;
     setTalking(on);
@@ -120,8 +125,8 @@ export default function Station() {
   };
 
   return (
-    <div className="flex flex-1 flex-col">
-      <header>
+    <div className={embedded ? 'flex flex-col' : 'flex flex-1 flex-col'}>
+      <header className={embedded ? 'sr-only' : undefined}>
         <h1 className="ark-t-display-40">{t('station.title')}</h1>
         <p className="ark-t-display-14 mt-3 text-[var(--ark-text-subtle)]">{t('station.intro')}</p>
         <p role="status" className="ark-t-mono-11uc mt-3 flex items-center gap-2 text-[var(--ark-text-subtle)]">
@@ -155,7 +160,7 @@ export default function Station() {
         </section>
       )}
 
-      <ol aria-live="polite" aria-label={t('station.thread')} className="m-0 mt-10 flex flex-1 list-none flex-col gap-6 p-0">
+      <ol aria-live="polite" aria-label={t('station.thread')} className={`m-0 flex list-none flex-col gap-6 p-0 ${embedded ? 'mt-2' : 'mt-10 flex-1'}`}>
         {thread.map((item) =>
           item.kind === 'proposal' ? (
             <li key={`p:${item.proposal.id}`}>
@@ -176,7 +181,7 @@ export default function Station() {
       <div ref={endRef} />
 
       {status.state !== 'unavailable' && (
-        <div className="sticky bottom-[calc(60px+env(safe-area-inset-bottom))] mt-8 bg-[var(--ark-background)] pt-3 pb-3 sm:bottom-0 sm:pb-6">
+        <div className={embedded ? 'mt-6' : 'sticky bottom-[calc(60px+env(safe-area-inset-bottom))] mt-8 bg-[var(--ark-background)] pt-3 pb-3 sm:bottom-0 sm:pb-6'}>
           {voiceMode && (
             <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
               <button
@@ -202,7 +207,7 @@ export default function Station() {
               </TextLink>
             </div>
           )}
-          <ChatLine placeholder={t('station.placeholder')} disabled={!live} onSubmit={send} onMic={() => setVoiceMode((v) => !v)} />
+          <ChatLine placeholder={t('station.placeholder')} disabled={!live} onSubmit={send} onMic={() => (embedded ? talk(!talking) : setVoiceMode((v) => !v))} />
         </div>
       )}
     </div>
