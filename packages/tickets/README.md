@@ -53,7 +53,7 @@ tick(now, case, data) ─> SLA / guest-update / escalation / routing events
 | Tree / ownership | `deriveNextActor`, `deriveSubticketNextActor`, `deriveBlockingChild`, `deriveChildren`, shift helpers (`src/exports/lane-a.ts`) |
 | Priority / buildings | `assessPriority`, `applyOccupancyChanges`, `reassessOnOccupancyChange`, `validateOccupancyChange`, `buildBuildingView`, `findRelocationOptions` |
 | Agent / learning | `createRulePlanner`, `validatePlannerOutput`, `mapIntent`, `intentFactCommands`, `buildDecisionCards`, `decisionToCommands`, `runDecision`, `LearningService`, `applyPolicy` (`src/exports/lane-b.ts`) |
-| Integration | `isTerminal`, `jobFromRecord`, demo script (`DEMO_BOOTSTRAP`, `DEMO_EVENT_MAP`, …) (`src/exports/integration.ts`) |
+| Integration | `isTerminal`, `jobFromRecord`, `PmsAdapter`/`createJsonPmsAdapter`, `StaffCaseInputSchema`, `NotificationAttemptSchema`, `JobPlanEventSchema`, `guestQuestionOf`, `NEVER_EXECUTABLE_ACTIONS` (`src/exports/integration.ts`) |
 | Data | `loadArbioDataSource(dir)`, `loadArbioPack`, `createArbioDataSource`, `ArbioDataSource`, `ResolvedUnit` |
 | Incidents | `assessBuildingScope`, `findIncidentCandidates`, `proposeBuildingIncident`, `sharedSystemFor` |
 | Detectors | `detectDoubleBookings`, `detectLowLockBatteries`, `detectOutOfOrderEquipment`, `detectCleaningConflicts`, `detectCleanerDayOff`, `findBackupCodeConflict` |
@@ -119,12 +119,11 @@ src/relocation  replacement units (HOW_WE_WORK §10)
 src/compensation suggested amounts
 src/service     CaseService, EventStore port
 src/simulation  situation replay harness
-src/demo        demo script for the API's /demo controls (situations.json → intake payloads)
 src/exports     lane-owned export files (lane A, lane B, integration)
 ```
 
 ## Next steps
 
-The HTTP API, Postgres event store, read models, auth and demo controls live in `apps/api`
+The HTTP API, Postgres event store, read models and auth live in `apps/api` (the situation script that replays situations.json is test-only: `test/scenarios/situation-script.ts`)
 (see its README). Open: an LLM planner behind `validatePlannerOutput`, a persisted job plan,
 and a multi-process deployment (see CONTRACT.md open questions).

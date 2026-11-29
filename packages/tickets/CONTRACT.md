@@ -319,9 +319,17 @@ AutonomySuggestionDismissed, ActionTypePromoted, LearningPolicyEvaluated`) and `
 (`GuestLinkIssued, GuestIntentReceived, OccupancyChangeRecorded, CleaningPlanChanged`: resource
 ids only), so guest links, guest-app intents and every occupancy change are in the hash chain.
 
-`GET /stream` (staff, SSE) sends id-only notices `{ streamId, seq, type, occurredAt }` after
-the read tables are updated; clients refetch what they show. `DemoReset` (stream `demo`) means
-"reload everything".
+`GET /stream` (staff, SSE) sends id-only notices `{ streamId, seq, type, occurredAt, resource,
+ticketId, conversationId }` after the read tables are updated; clients refetch what they show.
+`Last-Event-ID` replays missed notices; `reset` means "reload everything" (docs/product/CONTRACTS.md §6).
+
+v1 additions to the core: commands `OpenStaffCase` (staff-created ticket, idempotent per
+`requestId`), `RecordAttachment` → `AttachmentAdded`, `RecordNotificationAttempt` →
+`NotificationAttempted` (recipient hashed, never the address); station events `JobPlanChanged`
+(job plan persisted and replayed at boot) and `GuestLinkRevoked`; `GuestIntentReceived.details`
+(times, dates, nights). `guestQuestionOf(case, reservationId, language)` gives the guest's
+question (confirm a reported fix or a move). `PmsAdapter` / `createJsonPmsAdapter` is the
+read-only PMS port (= `ArbioDataSource`).
 
 ## Open questions
 
@@ -338,7 +346,7 @@ the read tables are updated; clients refetch what they show. `DemoReset` (stream
 11. **Cleaning duration**: median of past departure cleanings per unit vs. unit notes ("3h"). OK to trust the plan's history?
 12. **Technician estimates** ("180 EUR call-out plus hours") are not structured; who enters the amount that drives the owner-budget check?
 13. **Backup code**: the release hands over the agreed key box code (the backup key, §6.2) plus the guest's own smart-lock codes valid now; it is refused when the sources disagree (Studio 11). One person (Guest Communication) approves; there is no four-eyes rule because a lockout at night has one person on the phone. OK?
-14. **"Admin" for demo controls**: any lead (2FA). Is there a separate admin role?
+14. ~~"Admin" for demo controls~~: demo controls are removed (v1). Staff are created by the `staff:create` CLI.
 15. **Guest links** are issued by Guest Communication or a lead only, and every link is audited (`GuestLinkIssued`). Should links be sent by the platform instead of handed out?
 16. **Scaling out**: one API process (in-process write lock, SSE bus, replay cache and rate limiter). Several processes need a shared lock/bus/cache (e.g. Postgres advisory locks and LISTEN/NOTIFY).
 17. **Job plan persistence**: partner job changes are replayed after a restart; jobs created by an executed `create_job` and jobs marked finished live only in the in-memory job plan (the case events still record them). Persist the job plan?
