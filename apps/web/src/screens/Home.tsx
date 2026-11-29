@@ -1,10 +1,10 @@
 import type { GuestCase, GuestStay } from '@arbio-station/contracts';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { dayPart } from '../domain/dayPart';
 import { byUpdated, isOpen, needsAnswer } from '../domain/stage';
 import { nightOf } from '../domain/stay';
-import { isInvalidTransition, isNotImplemented, isOutcomeUnknown } from '../guest-api/errors';
+import { GuestApiError, isInvalidTransition, isNotImplemented, isOutcomeUnknown } from '../guest-api/errors';
 import { invalidateCases, useCasesQuery } from '../guest-api/queries';
 import { useReplySender } from '../guest-api/replies';
 import { formatDay, useT } from '../i18n/i18n';
@@ -16,6 +16,20 @@ import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
 
 type T = ReturnType<typeof useT>;
+
+const ON_LIME = 'text-[var(--ark-dark-100)]';
+const PILL_PRIMARY = 'ark-btn ark-btn-pill ark-focusable min-h-9 bg-[var(--ark-dark-100)] px-4 py-2 text-xs text-[var(--ark-light-100)]';
+
+/**
+ * Structured one-tap choices suitable for the Home pill.
+ * Free-text replies (`add_info`) and escalation (`request_human`) live on the issue detail page,
+ * so a case waiting on the guest (`status === 'waiting_for_you'` / `waitingOn === 'guest'`) links
+ * directly to `/s/:id/issues/:caseId` with "Answer question" instead of "TALK TO A PERSON".
+ */
+export function homeQuickReplyKinds(c: GuestCase & { waitingOn?: string | null }): GuestCase['allowedReplies'] {
+  if (c.waitingOn === 'guest') return [];
+  return c.allowedReplies.filter((k) => k !== 'add_info' && k !== 'request_human');
+}
 
 function subtitle(stay: GuestStay, now: Date, t: T): string {
   const unit = stay.unit.name;
@@ -66,7 +80,12 @@ export default function Home() {
       </div>
 
       {ask ? (
-        <CaseAnswer key={ask.caseId} c={ask} onMore={() => go(`issues/${encodeURIComponent(ask.caseId)}`)} />
+        <CaseAnswer
+          key={ask.caseId}
+          c={ask}
+          issueTo={`${base}/issues/${encodeURIComponent(ask.caseId)}`}
+          onMore={() => go(`issues/${encodeURIComponent(ask.caseId)}`)}
+        />
       ) : (
         latest && (
           <p className="ark-t-display-14 flex items-center gap-2.5 text-[var(--ark-text-subtle)] sm:justify-center">
@@ -106,21 +125,28 @@ export default function Home() {
   );
 }
 
-/** The lime pill: the case's own allowed replies (text-only replies open the issue). */
-function CaseAnswer({ c, onMore }: { c: GuestCase; onMore(): void }) {
+/** The lime pill: the case's own allowed replies (written questions link directly to the issue). */
+function CaseAnswer({ c, issueTo, onMore }: { c: GuestCase; issueTo: string; onMore(): void }) {
   const t = useT();
   const send = useReplySender(c.caseId);
   const [sentAt, setSentAt] = useState<string | null>(null);
-  // add_info needs words: it lives on the issue page ("Other options").
-  const options = c.allowedReplies.filter((k) => k !== 'add_info').map((k) => ({ id: k, label: t(`issues.reply.${k}`) }));
-  const hasMore = c.allowedReplies.includes('add_info');
+  const quickKinds = homeQuickReplyKinds(c);
+  const options = quickKinds.map((k) => ({ id: k, label: t(`issues.reply.${k}`) }));
+  const hasMore = c.allowedReplies.some((k) => !quickKinds.includes(k));
+  const prompt = c.nextStep || t('issues.yourAnswer');
 
   if (options.length === 0)
     return (
-      <p className="ark-t-display-14 flex items-center gap-2.5 sm:justify-center">
-        <StatusDot tone="lime" halo />
-        <TextLink onClick={onMore}>{c.nextStep || t('issues.yourAnswer')}</TextLink>
-      </p>
+      <div
+        role="group"
+        aria-label={prompt}
+        className={`ark-t-display-16 flex flex-col items-start gap-3 rounded-[18px] bg-lime p-4 sm:flex-row sm:items-center sm:gap-4 sm:rounded-full sm:py-2 sm:pr-2 sm:pl-6 ${ON_LIME}`}
+      >
+        <p className="flex-1">{prompt}</p>
+        <Link to={issueTo} className={PILL_PRIMARY}>
+          {t('home.answerQuestion')}
+        </Link>
+      </div>
     );
 
   const answer = (kind: string) => {
@@ -128,7 +154,10 @@ function CaseAnswer({ c, onMore }: { c: GuestCase; onMore(): void }) {
     if (!reply) return;
     // A retry of the same answer sends the same body and key: the server replays, no second reply.
     return send(reply).then(
-      () => {
+      (ack) => {
+        if (ack.processing === 'failed') {
+          throw new GuestApiError({ status: 0, type: 'timeout', operationId: 'replyToGuestCase' });
+        }
         setSentAt(c.updatedAt);
         void invalidateCases();
       },

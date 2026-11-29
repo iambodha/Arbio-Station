@@ -10,14 +10,19 @@ export const NAV: { tab: Tab; to: string }[] = [
   { tab: 'home', to: '.' }, { tab: 'issues', to: 'issues' }, { tab: 'requests', to: 'requests' },
   { tab: 'guide', to: 'guide' }, { tab: 'more', to: 'more' },
 ];
-const MORE_PAGES = ['more', 'stay', 'station', 'settings', 'emergency'];
+export const MORE_PAGES = ['more', 'stay', 'station', 'settings', 'emergency', 'history', 'device', 'roadmap'];
 
-/** Which tab a /s/:reservationId/<segment>/… path belongs to (pages under More keep More active). */
-export function useActiveTab(): Tab | null {
-  const seg = useLocation().pathname.split('/')[3] ?? '';
+/** Pure helper mapping a `/s/:reservationId/<segment>/...` pathname to its active nav tab. */
+export function activeTabForPathname(pathname: string): Tab | null {
+  const seg = pathname.split('/')[3] ?? '';
   if (seg === '') return 'home';
   if (MORE_PAGES.includes(seg)) return 'more';
   return NAV.some(n => n.tab === seg) ? (seg as Tab) : null;
+}
+
+/** Which tab a /s/:reservationId/<segment>/… path belongs to (pages under More keep More active). */
+export function useActiveTab(): Tab | null {
+  return activeTabForPathname(useLocation().pathname);
 }
 
 const THEMES: ThemePref[] = ['light', 'dark', 'system'];

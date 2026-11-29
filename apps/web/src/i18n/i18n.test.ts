@@ -1,5 +1,5 @@
-import { describe, expect, it, beforeEach } from 'vitest';
-import { AREAS, formatDate, mergeMessages, setLocale, t } from './i18n';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { AREAS, formatDate, LOCALES, mergeMessages, setLocale, t } from './i18n';
 
 describe('i18n', () => {
   beforeEach(() => setLocale('en'));
@@ -13,9 +13,51 @@ describe('i18n', () => {
     }
   });
 
+  it('includes history, device, roadmap, shell entry/notFound, station photo/voice/ai, and stay/requests keys in all locales', () => {
+    const requiredKeys = [
+      'history.title',
+      'device.title',
+      'more.history.title',
+      'more.device.title',
+      'more.roadmap.title',
+      'more.roadmap.intro',
+      'more.roadmap.1.title',
+      'more.roadmap.1.body',
+      'more.roadmap.6.title',
+      'more.roadmap.6.body',
+      'shell.entry.title',
+      'shell.notFound.bookingTitle',
+      'shell.notFound.bookingBody',
+      'station.author.ai',
+      'station.photo',
+      'station.photo.type',
+      'station.photo.size',
+      'station.photo.error',
+      'station.voice.listening',
+      'station.voice.paused',
+      'station.voice.connecting',
+      'station.voice.unavailable',
+      'stay.wifi.ended',
+      'stay.backup.notCheckedIn',
+      'stay.backup.rateLimited',
+      'requests.night.one',
+      'requests.night.other',
+    ];
+    for (const locale of LOCALES) {
+      setLocale(locale);
+      for (const key of requiredKeys) {
+        const val = t(key);
+        expect(val, `${locale}:${key}`).not.toBe('');
+        expect(val, `${locale}:${key}`).not.toBe(key);
+      }
+    }
+  });
+
   it('translates to German', () => {
     setLocale('de');
     expect(t('shell.nav.home')).toBe('Start');
+    expect(t('history.title')).toBe('Verlauf');
+    expect(t('device.title')).toBe('Station-Gerät');
   });
 
   it('falls back to English when a locale misses a key', () => {

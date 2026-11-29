@@ -6,8 +6,9 @@ import { newConversationRef, newTurnDraft, sendTurn, type TurnDraft, type TurnOu
 import { getLocale, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { Button } from '../ui/Button';
-import { NotYet, telHref } from '../ui/NotYet';
+import { hasDedicatedArbioPhone, NotYet, telHref } from '../ui/NotYet';
 import { TextLink } from '../ui/TextLink';
+import { isTurnOutcomePending } from './ReportProblem';
 
 /** What to do first in each situation (fixed safety advice, the same for every stay). */
 const SITUATIONS: [id: string, category: ProblemCategory, steps: number][] = [
@@ -35,16 +36,18 @@ export default function Emergency() {
   const [conversation] = useState(() => newConversationRef(getLocale()));
   const draft = useRef<TurnDraft | null>(null);
   const phone = stay.support.emergencyPhone;
-  const showPhone = phone !== null && phone.replace(/\D/g, '') !== '112';
+  const showPhone = hasDedicatedArbioPhone(phone);
+  const pending = isTurnOutcomePending(outcome);
+  const confirmed = outcome?.kind === 'accepted' && !pending;
   // Link only to a case id the API returned.
-  const ackCase = outcome?.kind === 'accepted' ? outcome.ack.caseIds[0] : undefined;
+  const ackCase = confirmed ? outcome.ack.caseIds[0] : undefined;
 
   const send = (d: TurnDraft) => {
     setBusy(true);
     void sendTurn(conversation, d).then((o) => {
       setBusy(false);
       setOutcome(o);
-      if (o.kind === 'accepted') void invalidateCases();
+      if (o.kind === 'accepted' && o.ack.processing !== 'failed') void invalidateCases();
       if (o.kind === 'not_available' || o.kind === 'failed') draft.current = null;
     });
   };
@@ -99,7 +102,7 @@ export default function Emergency() {
       </ul>
 
       <p className="ark-t-display-14 mt-8 text-[var(--ark-text-subtle)]">{t('report.emergency.tellHelp')}</p>
-      {outcome?.kind === 'accepted' ? (
+      {confirmed ? (
         <p role="status" className="ark-t-display-16 mt-3">
           {t('report.emergency.sent')}{' '}
           {ackCase && <TextLink to={`${base}/issues/${encodeURIComponent(ackCase)}`}>{t('report.result.open')}</TextLink>}
@@ -116,11 +119,11 @@ export default function Emergency() {
             rows={2}
             maxLength={2000}
             value={text}
-            disabled={outcome?.kind === 'pending'}
+            disabled={pending}
             onChange={(e) => setText(e.target.value)}
             className={`${INPUT} resize-y`}
           />
-          {outcome?.kind === 'pending' && (
+          {pending && (
             <p role="alert" className="ark-t-display-14">
               {t('report.emergency.pending')}
             </p>
@@ -132,7 +135,7 @@ export default function Emergency() {
           )}
           <div>
             <Button onClick={tell} disabled={busy}>
-              {busy ? t('report.sending') : outcome?.kind === 'pending' ? t('report.result.retry') : t('report.emergency.tell')}
+              {busy ? t('report.sending') : pending ? t('report.result.retry') : t('report.emergency.tell')}
             </Button>
           </div>
         </div>

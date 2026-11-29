@@ -6,6 +6,8 @@
  */
 
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export type TokenWindow = Pick<Window, 'location' | 'history'> & Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>;
+
 export const TOKEN_KEY = 'arbio.guestToken';
 /** Same shape the API accepts as a guest bearer (apps/api guestBearerOf). */
 const TOKEN_SHAPE = /^[A-Za-z0-9._-]{20,4096}$/;
@@ -20,22 +22,30 @@ const session = (): KV | null => {
   }
 };
 
-/** Takes `t` out of the fragment (`#t=…`, also `#…&t=…`) or the legacy query (`?t=…`). */
+/**
+ * Takes `t` out of the fragment (`#t=…`, also `#…&t=…`) or the legacy query (`?t=…`).
+ * Empty or malformed `#t=` fragments are stripped without shadowing a valid token or wiping storage.
+ */
 export function extractToken(href: string): { token: string | null; cleanUrl: string } {
   const url = new URL(href);
   let token: string | null = null;
-  const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
-  if (hash.has('t')) {
-    token = hash.get('t');
-    hash.delete('t');
-    const rest = hash.toString();
-    url.hash = rest ? `#${rest}` : '';
+  const rawHash = url.hash.replace(/^#/, '');
+  if (/(?:^|&)t=/.test(rawHash) || rawHash === 't') {
+    const hash = new URLSearchParams(rawHash);
+    if (hash.has('t')) {
+      const candidate = hash.get('t');
+      if (candidate && TOKEN_SHAPE.test(candidate)) token = candidate;
+      hash.delete('t');
+      const rest = hash.toString();
+      url.hash = rest ? `#${rest}` : '';
+    }
   }
   if (url.searchParams.has('t')) {
-    token ??= url.searchParams.get('t');
+    const candidate = url.searchParams.get('t');
+    if (!token && candidate && TOKEN_SHAPE.test(candidate)) token = candidate;
     url.searchParams.delete('t');
   }
-  return { token: token && TOKEN_SHAPE.test(token) ? token : null, cleanUrl: `${url.pathname}${url.search}${url.hash}` };
+  return { token, cleanUrl: `${url.pathname}${url.search}${url.hash}` };
 }
 
 /** The reservation a token is for (JWT `sub`). Not a security check: the API verifies the token. */
@@ -61,6 +71,7 @@ export function readToken(storage: KV | null = session()): string | null {
 }
 
 export function saveToken(token: string, storage: KV | null = session()): void {
+  if (!TOKEN_SHAPE.test(token)) return;
   try {
     storage?.setItem(TOKEN_KEY, token);
   } catch {
@@ -78,11 +89,11 @@ export function forgetToken(storage: KV | null = session()): void {
 }
 
 /**
- * Runs once at start-up, before the router reads the URL: stores a token from the link and
- * replaces the URL with one without it. Returns the token in use (new or stored), if any.
+ * Runs at start-up (and on hash navigation): stores a valid token from the link and replaces the
+ * URL with one without it. Empty/malformed `#t=` never overwrites an existing stored token.
  */
 export function captureToken(
-  win: Pick<Window, 'location' | 'history'> | undefined = typeof window === 'undefined' ? undefined : window,
+  win: TokenWindow | undefined = typeof window === 'undefined' ? undefined : window,
   storage: KV | null = session(),
 ): string | null {
   if (!win) return readToken(storage) ?? memory;
@@ -95,4 +106,28 @@ export function captureToken(
     return token;
   }
   return readToken(storage) ?? memory;
+}
+
+/**
+ * Listens for `hashchange` so pasting a new `/s/:id#t=<jwt>` link into an already-open tab
+ * captures the token, strips the fragment and notifies auth state without wiping valid tokens on `#t=`.
+ */
+export function listenForTokenHash(
+  onToken: (token: string) => void,
+  win: TokenWindow | undefined = typeof window === 'undefined' ? undefined : window,
+  storage: KV | null = session(),
+): () => void {
+  if (!win?.addEventListener || !win.removeEventListener) return () => undefined;
+  const handle = () => {
+    const { token, cleanUrl } = extractToken(win.location.href);
+    const current = `${win.location.pathname}${win.location.search}${win.location.hash}`;
+    if (cleanUrl !== current) win.history.replaceState(win.history.state, '', cleanUrl);
+    if (token) {
+      saveToken(token, storage);
+      memory = token;
+      onToken(token);
+    }
+  };
+  win.addEventListener('hashchange', handle);
+  return () => win.removeEventListener?.('hashchange', handle);
 }

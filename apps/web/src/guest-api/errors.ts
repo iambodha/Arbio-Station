@@ -7,6 +7,7 @@ import type { ErrorType } from '@arbio-station/contracts';
  */
 export type GuestErrorType =
   | ErrorType
+  | 'backup_code_window_closed'
   | 'network'
   | 'timeout'
   | 'invalid_response'
@@ -43,8 +44,15 @@ export const isNotImplemented = (e: unknown): boolean => {
   const a = api(e);
   return a !== null && (a.status === 501 || a.type === 'not_implemented');
 };
-/** 403 policy_denied: a person has to approve this first (e.g. backup code). */
+/** 403 policy_denied: a person has to approve this first, or stay window / policy gate refused it. */
 export const isPolicyDenied = (e: unknown): boolean => api(e)?.type === 'policy_denied';
+/** 403 of any subtype. */
+export const isForbidden = (e: unknown): boolean => api(e)?.status === 403;
+/** 429 rate_limited: too many attempts in a short window. */
+export const isRateLimited = (e: unknown): boolean => {
+  const a = api(e);
+  return a !== null && (a.status === 429 || a.type === 'rate_limited');
+};
 /** 409 invalid_transition: the resource moved on; refetch and tell the guest. */
 export const isInvalidTransition = (e: unknown): boolean => api(e)?.type === 'invalid_transition';
 /**

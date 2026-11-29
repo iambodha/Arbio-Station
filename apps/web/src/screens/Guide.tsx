@@ -3,6 +3,7 @@ import { useLocation } from 'react-router';
 import { getLocale, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { Divider } from '../ui/Divider';
+import { renderInlineMarkdown } from '../ui/InlineMarkdown';
 import { TextLink } from '../ui/TextLink';
 import { buildSections, paragraphs, searchGuide } from './guide/sections';
 
@@ -42,19 +43,19 @@ export default function Guide() {
       {shown.map((s) => (
         <section key={s.id} id={s.id} className="flex scroll-mt-20 flex-col gap-4">
           <Divider />
-          <h2 className="ark-t-display-24">{s.title}</h2>
+          <h2 className="ark-t-display-24">{renderInlineMarkdown(s.title)}</h2>
           <div className="ark-t-display-16 flex flex-col gap-4">
             {s.items.map((i) => (
               <div key={i.id} className="flex flex-col gap-1">
-                {i.title && <p>{i.title}</p>}
+                {i.title && <p>{renderInlineMarkdown(i.title)}</p>}
                 {paragraphs(i.body).map((b, n) =>
                   b.kind === 'p' ? (
                     <p key={`${n}:${b.text}`} className={i.title ? SUB : ''}>
-                      {b.text}
+                      {renderInlineMarkdown(b.text)}
                     </p>
                   ) : (
                     <p key={`${n}:${b.text}`} className={`${SUB} pl-4 -indent-4`}>
-                      – {b.text}
+                      – {renderInlineMarkdown(b.text)}
                     </p>
                   ),
                 )}

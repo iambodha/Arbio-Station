@@ -1,6 +1,6 @@
-import type { GuestBackupCodeRelease } from '@arbio-station/contracts';
+import type { GuestBackupCodeRelease, GuestStay } from '@arbio-station/contracts';
 import { useRef, useState } from 'react';
-import { isNotImplemented, isOutcomeUnknown, isPolicyDenied } from '../../guest-api/errors';
+import { GuestApiError, isForbidden, isNotImplemented, isOutcomeUnknown, isPolicyDenied, isRateLimited } from '../../guest-api/errors';
 import { revealBackupCode } from '../../guest-api/guest';
 import { newIdempotencyKey } from '../../guest-api/ids';
 import { formatDate, useT } from '../../i18n/i18n';
@@ -13,9 +13,31 @@ type State =
   | { kind: 'idle' }
   | { kind: 'busy' }
   | { kind: 'shown'; release: GuestBackupCodeRelease }
-  | { kind: 'denied' }
-  | { kind: 'not_available' }
-  | { kind: 'error' };
+  | { kind: 'failed'; messageKey: string };
+
+/** Maps backup-code reveal errors (403 window/approval/conflict/forbidden, 429 rate limit, 501, 5xx) to i18n keys. */
+export function backupCodeErrorKey(e: unknown, stage?: GuestStay['stage']): string {
+  if (isNotImplemented(e)) return 'stay.backup.notYet';
+  if (isRateLimited(e)) return 'stay.backup.rateLimited';
+  if (isForbidden(e) || isPolicyDenied(e)) {
+    const type = e instanceof GuestApiError ? e.type : '';
+    const detail = e instanceof GuestApiError ? (e.detail ?? '') : '';
+    if (type === 'backup_code_window_closed' || /window|arrival|check-in|check-out/i.test(detail)) {
+      return stage === 'post_stay' || /after check-out|ended/i.test(detail) ? 'stay.backup.windowClosed' : 'stay.backup.notCheckedIn';
+    }
+    if (/disagree|conflict/i.test(detail)) return 'stay.backup.conflict';
+    if (/no backup code/i.test(detail)) return 'stay.backup.none';
+    if (isPolicyDenied(e)) {
+      if (!/approve/i.test(detail)) {
+        if (stage === 'pre_arrival') return 'stay.backup.notCheckedIn';
+        if (stage === 'post_stay') return 'stay.backup.windowClosed';
+      }
+      return 'stay.backup.denied';
+    }
+    return 'stay.backup.forbidden';
+  }
+  return 'stay.backup.error';
+}
 
 /**
  * The policy-gated backup-code reveal. The response is the only place an access code exists in
@@ -37,17 +59,9 @@ export function BackupCode() {
         setState({ kind: 'shown', release });
       },
       (e: unknown) => {
-        if (isPolicyDenied(e)) {
-          key.current = null;
-          setState({ kind: 'denied' });
-        } else if (isNotImplemented(e)) {
-          key.current = null;
-          setState({ kind: 'not_available' });
-        } else {
-          // Unknown outcomes are safe to retry with the same key: the reveal does not change state.
-          if (!isOutcomeUnknown(e)) key.current = null;
-          setState({ kind: 'error' });
-        }
+        // Unknown outcomes are safe to retry with the same key: the reveal does not change state.
+        if (!isOutcomeUnknown(e)) key.current = null;
+        setState({ kind: 'failed', messageKey: backupCodeErrorKey(e, stay.stage) });
       },
     );
   };
@@ -89,15 +103,9 @@ export function BackupCode() {
           {state.kind === 'busy' ? t('stay.backup.showing') : t('stay.backup.show')}
         </Button>
       </div>
-      {state.kind !== 'idle' && state.kind !== 'busy' && (
+      {state.kind === 'failed' && (
         <p role="alert" className="ark-t-display-14">
-          {t(
-            state.kind === 'denied'
-              ? 'stay.backup.denied'
-              : state.kind === 'not_available'
-                ? 'stay.backup.notYet'
-                : 'stay.backup.error',
-          )}
+          {t(state.messageKey)}
         </p>
       )}
     </div>

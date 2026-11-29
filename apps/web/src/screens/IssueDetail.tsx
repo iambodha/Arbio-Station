@@ -20,6 +20,24 @@ const WHEN: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', mon
 const INPUT = 'ark-t-display-16 w-full border-b-[1.5px] border-[var(--ark-text-default)] bg-transparent py-2 outline-none placeholder:text-[var(--ark-text-subtle)]';
 const ON_LIME = 'text-[var(--ark-dark-100)]';
 
+/** Formats `timeWindow` so `until` is always visible alongside `text` when both are present. */
+export function formatTimeWindowDisplay(
+  timeWindow: NonNullable<GuestCase['timeWindow']>,
+  timeZone: string,
+  t: ReturnType<typeof useT>,
+): { prefix: string | null; timeLabel: string } {
+  const hasValidTime = Boolean(timeWindow.until && !Number.isNaN(Date.parse(timeWindow.until)));
+  const formattedUntil = hasValidTime ? formatDate(timeWindow.until, WHEN, timeZone) : '';
+  const text = timeWindow.text.trim();
+  if (!text) {
+    return { prefix: null, timeLabel: formattedUntil ? t('issues.by', { when: formattedUntil }) : timeWindow.until };
+  }
+  if (!formattedUntil || text.includes(formattedUntil)) {
+    return { prefix: null, timeLabel: text };
+  }
+  return { prefix: text, timeLabel: formattedUntil };
+}
+
 /**
  * GET /v1/guest/cases/{caseId}: exactly this id. A 404 is "not found", never another case (G-003).
  * Stages, timeline, tips and allowed replies are rendered as the server sends them.
@@ -61,6 +79,7 @@ function Detail({ d, back, stale, timeZone }: { d: GuestCaseDetail; back: ReactN
   const c = d.case;
   const replies = c.allowedReplies.length > 0 ? <Replies c={c} /> : null;
   const timeline = [...d.timeline].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const tw = c.timeWindow ? formatTimeWindowDisplay(c.timeWindow, timeZone, t) : null;
 
   return (
     <div className="flex flex-col">
@@ -72,10 +91,11 @@ function Detail({ d, back, stale, timeZone }: { d: GuestCaseDetail; back: ReactN
       {(c.nextStep || c.timeWindow) && (
         <p className="ark-t-display-16 mt-4">
           {c.nextStep}
-          {c.timeWindow && (
+          {c.timeWindow && tw && (
             <>
               {c.nextStep ? ' · ' : ''}
-              <time dateTime={c.timeWindow.until}>{c.timeWindow.text || t('issues.by', { when: formatDate(c.timeWindow.until, WHEN, timeZone) })}</time>
+              {tw.prefix ? `${tw.prefix} · ` : ''}
+              <time dateTime={c.timeWindow.until}>{tw.timeLabel}</time>
             </>
           )}
         </p>
@@ -126,8 +146,8 @@ type Phase = 'idle' | 'sending' | 'sent' | 'pending' | 'changed' | 'not_availabl
 
 /**
  * Buttons only for `case.allowedReplies`. 202 means "sent, we will update you" (never "fixed");
- * 409 invalid_transition refetches and says the case changed; a timeout says "pending" and the
- * retry sends the same request (same Idempotency-Key).
+ * `processing === 'failed'` or timeout says "pending" and the retry sends the same request
+ * (same Idempotency-Key); 409 invalid_transition refetches and says the case changed.
  */
 function Replies({ c }: { c: GuestCase }) {
   const t = useT();
@@ -145,7 +165,11 @@ function Replies({ c }: { c: GuestCase }) {
     setLast(note ? { kind, text: note } : { kind });
     setPhase('sending');
     send(kind, note).then(
-      () => {
+      (ack) => {
+        if (ack.processing === 'failed') {
+          setPhase('pending');
+          return;
+        }
         setPhase('sent');
         setSentAt(c.updatedAt);
         setAddInfo(false);
@@ -163,7 +187,7 @@ function Replies({ c }: { c: GuestCase }) {
     );
   };
   const retry = () => {
-    if (last) submit(last.kind, last.text);
+    if (last && phase !== 'sending') submit(last.kind, last.text);
   };
 
   const status = (() => {

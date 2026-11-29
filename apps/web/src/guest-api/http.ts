@@ -14,7 +14,7 @@ import { GuestApiError, type GuestErrorType } from './errors';
  * - errors are RFC 9457 problems (branch on `type`); a 401 ends guest access in this tab.
  */
 
-export const REQUEST_TIMEOUT_MS = 15_000;
+export const REQUEST_TIMEOUT_MS = 45_000;
 
 export interface RequestArgs {
   params?: Record<string, string>;
@@ -49,6 +49,7 @@ async function problemFrom(res: Response): Promise<{ type: GuestErrorType; detai
     const body = (await res.json()) as { type?: unknown; detail?: unknown; retryAfterSeconds?: unknown } | null;
     const parsed = ErrorTypeSchema.safeParse(body?.type);
     if (parsed.success) type = parsed.data;
+    else if (body?.type === 'backup_code_window_closed') type = 'backup_code_window_closed';
     if (typeof body?.detail === 'string') detail = body.detail;
     if (typeof body?.retryAfterSeconds === 'number') retryAfterSeconds = body.retryAfterSeconds;
   } catch {
@@ -89,9 +90,11 @@ export async function guestRequest<S extends z.ZodType>(operationId: string, sch
   args.signal?.addEventListener('abort', onAbort, { once: true });
   if (args.signal?.aborted) ctl.abort();
 
+  const rawApiUrl = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_URL;
+  const baseUrl = rawApiUrl === '' && typeof window !== 'undefined' ? '' : API_URL.replace(/\/$/, '');
   let res: Response;
   try {
-    res = await fetch(`${API_URL.replace(/\/$/, '')}${pathFor(operationId, args.params)}${queryString(args.query)}`, {
+    res = await fetch(`${baseUrl}${pathFor(operationId, args.params)}${queryString(args.query)}`, {
       method: op.method.toUpperCase(),
       headers,
       body,

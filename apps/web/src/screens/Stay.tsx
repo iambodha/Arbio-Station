@@ -1,10 +1,24 @@
+import type { GuestStay } from '@arbio-station/contracts';
 import { formatDay, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { CopyButton } from '../ui/CopyButton';
 import { Divider } from '../ui/Divider';
+import { renderInlineMarkdown } from '../ui/InlineMarkdown';
 import { BackupCode } from './home/BackupCode';
 
 const SUBTLE = 'text-[var(--ark-text-subtle)]';
+
+/** Show the backup-code reveal section whenever delivery is backup_code_reveal OR a backup code is available. */
+export function shouldShowBackupCode(access: GuestStay['access']): boolean {
+  return access.codeDelivery === 'backup_code_reveal' || access.backupCodeAvailable;
+}
+
+/** Dedicated empty-state copy for Wi-Fi by stay stage (never check-in step copy). */
+export function wifiEmptyMessageKey(stage: GuestStay['stage']): string {
+  if (stage === 'pre_arrival') return 'stay.wifi.later';
+  if (stage === 'post_stay') return 'stay.wifi.ended';
+  return 'stay.wifi.none';
+}
 
 /** Stay facts, check-in steps, access delivery and Wi-Fi from GET /v1/guest/stay. No door codes here. */
 export default function Stay() {
@@ -41,9 +55,9 @@ export default function Stay() {
               <li key={s.order} className="flex gap-4 border-b border-[var(--ark-divider)] py-4 first:pt-0">
                 <span className={`font-mono text-xs ${SUBTLE} mt-1`}>{s.order}</span>
                 <div>
-                  <p className="ark-t-display-16 font-medium">{s.title}</p>
-                  {s.instructions.split('\n').filter(Boolean).map((line) => (
-                    <p key={line} className={`ark-t-display-14 ${SUBTLE}`}>{line}</p>
+                  <p className="ark-t-display-16 font-medium">{renderInlineMarkdown(s.title)}</p>
+                  {s.instructions.split('\n').filter(Boolean).map((line, i) => (
+                    <p key={`${i}:${line}`} className={`ark-t-display-14 ${SUBTLE}`}>{renderInlineMarkdown(line)}</p>
                   ))}
                 </div>
               </li>
@@ -56,7 +70,7 @@ export default function Stay() {
         <h2 id="access" className="ark-t-display-24">{t('stay.access.title')}</h2>
         <p className="ark-t-display-16">{t(`stay.access.method.${stay.access.method}`)}</p>
         <p className={`ark-t-display-14 ${SUBTLE}`}>{t(`stay.access.delivery.${stay.access.codeDelivery}`)}</p>
-        {stay.access.codeDelivery === 'backup_code_reveal' && <BackupCode />}
+        {shouldShowBackupCode(stay.access) && <BackupCode />}
       </section>
 
       <Divider />
@@ -76,7 +90,7 @@ export default function Stay() {
             </div>
           ))
         ) : (
-          <p className={`ark-t-display-16 ${SUBTLE}`}>{t(stay.stage === 'pre_arrival' ? 'stay.wifi.later' : 'stay.steps.none')}</p>
+          <p className={`ark-t-display-16 ${SUBTLE}`}>{t(wifiEmptyMessageKey(stay.stage))}</p>
         )}
       </section>
     </div>

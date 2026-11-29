@@ -1,7 +1,7 @@
 import type { GuestRequest, GuestStay } from '@arbio-station/contracts';
 import { useId, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { localDate, nextDay, nightsBetween, shiftTime } from '../domain/stay';
+import { nextDay, nightsBetween, shiftTime } from '../domain/stay';
 import { isInvalidTransition, isNotImplemented, isOutcomeUnknown } from '../guest-api/errors';
 import { cancelRequest, type CreateGuestRequestBody, createRequest } from '../guest-api/guest';
 import { newIdempotencyKey, useIdempotencyKey } from '../guest-api/ids';
@@ -26,6 +26,16 @@ const FIELD = 'ark-focusable ark-t-display-18 border-b border-[var(--ark-divider
 const NOTE = 'ark-t-display-14 text-[var(--ark-text-subtle)]';
 const WHEN: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const BEFORE_LEAVING: readonly StayStage[] = ['pre_arrival', 'arrival_day', 'in_stay', 'departure_day'];
+
+/** Validates a required stay date (`extra_cleaning` / `parking`) within `[checkInDate, checkOutDate]`. */
+export function isValidStayRequestDate(date: string, checkInDate: string, checkOutDate: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= checkInDate && date <= checkOutDate;
+}
+
+/** Pluralizes night count (`1 night` vs `2 nights` across en/de/it/fr). */
+export function formatRequestNights(nights: number, t: ReturnType<typeof useT>): string {
+  return t(nights === 1 ? 'requests.night.one' : 'requests.night.other', { n: nights });
+}
 
 /**
  * What the guest may ask for, by where they are in the stay (presentation only: the server checks
@@ -152,7 +162,7 @@ function RequestRow({ r }: { r: GuestRequest }) {
   const details = [
     r.details.requestedTime,
     r.details.requestedDate ? formatDay(r.details.requestedDate) : null,
-    r.details.nights ? t('requests.nights', { n: r.details.nights }) : null,
+    r.details.nights ? formatRequestNights(r.details.nights, t) : null,
   ].filter(Boolean);
 
   return (
@@ -214,6 +224,7 @@ function RequestForm({ kind }: { kind: Kind }) {
   const id = useId();
   const { stay } = useStay();
   const keys = useIdempotencyKey();
+  const checkIn = stay.checkIn.date;
   const checkOut = stay.checkOut.date;
   const base = kind === 'late_checkout' ? stay.checkOut.time : kind === 'early_checkin' ? stay.checkIn.time : null;
   const times = base ? (kind === 'late_checkout' ? [1, 2, 3] : [-1, -2, -3]).flatMap((h) => shiftTime(base, h) ?? []) : [];
@@ -222,7 +233,8 @@ function RequestForm({ kind }: { kind: Kind }) {
   const [text, setText] = useState('');
   const [touched, setTouched] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
-  const today = localDate(new Date(), stay.timeZone);
+  const dateRequired = kind === 'extra_cleaning' || kind === 'parking';
+  const validStayDate = isValidStayRequestDate(date, checkIn, checkOut);
   const textRequired = kind === 'item_request' || kind === 'other';
   const note = text.trim().slice(0, 1000);
 
@@ -237,7 +249,7 @@ function RequestForm({ kind }: { kind: Kind }) {
       }
       case 'extra_cleaning':
       case 'parking':
-        return { kind, ...(date ? { requestedDate: date } : {}), ...(note ? { text: note } : {}) };
+        return validStayDate ? { kind, requestedDate: date, ...(note ? { text: note } : {}) } : null;
       case 'item_request':
       case 'other':
         return note ? { kind, text: note } : null;
@@ -276,7 +288,7 @@ function RequestForm({ kind }: { kind: Kind }) {
       {kind === 'extend_stay' ? (
         <label className="flex flex-col gap-1" htmlFor={`${id}-date`}>
           <span className={NOTE}>{t('requests.extend.until', { date: formatDay(checkOut) })}</span>
-          <input id={`${id}-date`} type="date" className={FIELD} min={nextDay(checkOut)} max={nextDay(checkOut, 30)} value={date} onChange={(e) => setDate(e.target.value)} />
+          <input id={`${id}-date`} type="date" required className={FIELD} min={nextDay(checkOut)} max={nextDay(checkOut, 30)} value={date} onChange={(e) => setDate(e.target.value)} />
           <span className={NOTE}>{t('requests.extend.range')}</span>
         </label>
       ) : kind === 'late_checkout' || kind === 'early_checkin' ? (
@@ -300,11 +312,26 @@ function RequestForm({ kind }: { kind: Kind }) {
         )
       ) : (
         <>
-          {(kind === 'extra_cleaning' || kind === 'parking') && (
+          {dateRequired && (
             <label className="flex flex-col gap-1" htmlFor={`${id}-date`}>
-              <span className={NOTE}>{t('requests.dateOptional')}</span>
-              <input id={`${id}-date`} type="date" className={FIELD} min={today} value={date} onChange={(e) => setDate(e.target.value)} />
+              <span className={NOTE}>{t('requests.date')}</span>
+              <input
+                id={`${id}-date`}
+                type="date"
+                required
+                className={FIELD}
+                min={checkIn}
+                max={checkOut}
+                value={date}
+                aria-invalid={touched && !validStayDate}
+                onChange={(e) => setDate(e.target.value)}
+              />
             </label>
+          )}
+          {dateRequired && touched && !validStayDate && (
+            <p role="alert" className="ark-t-display-14">
+              {t('requests.date.required')}
+            </p>
           )}
           <label className="flex flex-col gap-1" htmlFor={`${id}-text`}>
             <span className={NOTE}>{t(kind === 'item_request' ? 'requests.text.item_request' : kind === 'other' ? 'requests.text.other' : 'requests.text.optional')}</span>

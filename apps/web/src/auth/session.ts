@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { forgetToken } from './token';
+import { forgetToken, listenForTokenHash } from './token';
 
 /**
  * Whether this tab may talk to the API as a guest. `problem` explains a missing token:
@@ -52,3 +52,6 @@ export function subscribeAuth(cb: () => void): () => void {
 export function useAuth(): AuthState {
   return useSyncExternalStore(subscribeAuth, getAuth, getAuth);
 }
+
+// Keep auth updated when a guest pastes a new `#t=<jwt>` link into the same tab.
+listenForTokenHash((token) => initAuth(token));

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
+import device from './device';
 import guide from './guide';
+import history from './history';
 import home from './home';
 import issues from './issues';
 import more from './more';
@@ -27,6 +29,8 @@ export const AREAS = {
   guide,
   settings,
   more,
+  history,
+  device,
   notifications,
   station,
 } satisfies Record<string, AreaMessages>;

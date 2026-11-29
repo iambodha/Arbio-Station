@@ -13,6 +13,41 @@ import { Loading } from '../ui/Loading';
 const WHEN: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 
 /**
+ * Marks each unread notification once per `marked` Set, avoiding duplicate POST bursts when
+ * StrictMode or per-item cache updates re-run the effect while other requests are in flight.
+ */
+export function markUnreadNotificationsOnce(
+  items: readonly GuestNotification[] | null,
+  marked: Set<string>,
+  keys: Map<string, string>,
+  markRead: (id: string, idempotencyKey: string) => Promise<unknown> = markNotificationRead,
+): void {
+  const unread = (items ?? []).filter((n) => !n.readAt && !marked.has(n.id));
+  if (unread.length === 0) return;
+  for (const n of unread) {
+    marked.add(n.id);
+    const idempotencyKey = keys.get(n.id) ?? newIdempotencyKey();
+    keys.set(n.id, idempotencyKey);
+    markRead(n.id, idempotencyKey).then(
+      () => {
+        keys.delete(n.id);
+        const current = guestCache.get<GuestNotification[]>(KEYS.notifications).data;
+        if (current) {
+          guestCache.setData(
+            KEYS.notifications,
+            current.map((x) => (x.id === n.id ? { ...x, readAt: x.readAt ?? new Date().toISOString() } : x)),
+          );
+        }
+      },
+      () => {
+        // Stay eligible for retry on the next poll or panel open, reusing the same idempotencyKey.
+        marked.delete(n.id);
+      },
+    );
+  }
+}
+
+/**
  * Inside the bell sheet: GET /v1/guest/notifications, newest first. Opening the panel marks what it
  * shows as read (one POST per notification, each with its own stable key). An entry with a case
  * opens exactly that issue.
@@ -23,23 +58,11 @@ export default function NotificationsPanel({ onClose }: { onClose(): void }) {
   const navigate = useNavigate();
   const query = useNotificationsQuery();
   const items = query.data ?? null;
+  const marked = useRef<Set<string>>(new Set());
   const keys = useRef(new Map<string, string>());
 
   useEffect(() => {
-    const unread = (items ?? []).filter((n) => !n.readAt);
-    if (unread.length === 0) return;
-    for (const n of unread) {
-      const idempotencyKey = keys.current.get(n.id) ?? newIdempotencyKey();
-      keys.current.set(n.id, idempotencyKey);
-      markNotificationRead(n.id, idempotencyKey).then(
-        () => {
-          keys.current.delete(n.id);
-          const current = guestCache.get<GuestNotification[]>(KEYS.notifications).data;
-          if (current) guestCache.setData(KEYS.notifications, current.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
-        },
-        () => undefined, // stay unread; the next open or poll tries again
-      );
-    }
+    markUnreadNotificationsOnce(items, marked.current, keys.current);
   }, [items]);
 
   if (!items) return query.loading ? <Loading /> : <ErrorState message={t('notifications.error')} onRetry={() => void query.refresh()} />;

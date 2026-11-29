@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { Outlet, ScrollRestoration, createBrowserRouter, useLocation, useRouteError } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { initAuth } from './auth/session';
+import { listenForTokenHash } from './auth/token';
 import { NotYet } from './ui/NotYet';
 import Shell from './ui/Shell';
 import Entry, { Page } from './screens/Entry';
@@ -47,6 +49,7 @@ function useDocumentTitle() {
 
 function Root() {
   useDocumentTitle();
+  useEffect(() => listenForTokenHash((token) => initAuth(token)), []);
   return <><Outlet /><ScrollRestoration /></>;
 }
 

@@ -25,7 +25,7 @@ export function useReplySender(caseId: string): (kind: ReplyKind, text?: string)
       }
       const current = intent.current;
       return replyToCase(caseId, current.body, current.key).then((ack) => {
-        if (intent.current === current) intent.current = null;
+        if (ack.processing !== 'failed' && intent.current === current) intent.current = null;
         return ack;
       });
     },

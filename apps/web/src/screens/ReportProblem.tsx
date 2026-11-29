@@ -12,6 +12,12 @@ import { NotYet } from '../ui/NotYet';
 import { TextLink } from '../ui/TextLink';
 import { MAX_PHOTOS, usePhotoUploads } from './report/photos';
 
+/** True when a turn's processing has not been confirmed (timeout/5xx OR `ack.processing === 'failed'`). */
+export function isTurnOutcomePending(outcome: TurnOutcome | null): boolean {
+  if (!outcome) return false;
+  return outcome.kind === 'pending' || (outcome.kind === 'accepted' && outcome.ack.processing === 'failed');
+}
+
 /** Topics a guest can pick. Only a hint for central triage: the server decides category and priority. */
 export const REPORT_CATEGORIES: readonly [ProblemCategory, LucideIcon][] = [
   ['heating_hot_water', Thermometer],
@@ -57,13 +63,13 @@ export default function ReportProblem() {
   const [triedInput, setTriedInput] = useState('');
   const [urgency, setUrgency] = useState<Urgency>('today');
   const [tooMany, setTooMany] = useState(false);
-  const [photosTouched, setPhotosTouched] = useState(false);
   const [conversation] = useState(() => newConversationRef(getLocale()));
   const draft = useRef<TurnDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<TurnOutcome | null>(null);
   const photos = usePhotoUploads(() => ensureConversation(conversation));
   const missingText = text.trim().length === 0;
+  const hasFailedPhotos = photos.photos.some((p) => p.status === 'failed' || p.status === 'unavailable' || p.status === 'invalid');
 
   const go = (s: Step) => setStep(s);
   const back = (to: Step) => (
@@ -78,6 +84,7 @@ export default function ReportProblem() {
   const addTried = () => {
     const v = triedInput.trim().slice(0, 500);
     if (!v || tried.length >= MAX_TRIED) return;
+    draft.current = null;
     setTried((list) => [...list, v]);
     setTriedInput('');
   };
@@ -87,14 +94,15 @@ export default function ReportProblem() {
     void sendTurn(conversation, d).then((o) => {
       setBusy(false);
       setOutcome(o);
-      if (o.kind === 'accepted') void invalidateCases();
+      if (o.kind === 'accepted' && o.ack.processing !== 'failed') void invalidateCases();
       // Not stored (501 or a definite refusal): the next send may be a new, edited turn.
       if (o.kind === 'not_available' || o.kind === 'failed') draft.current = null;
     });
   };
 
   const submit = () => {
-    if (busy || !category || missingText || photos.uploading || photos.blocked) return;
+    // Photo upload failures are non-blocking: submit the guest's typed report + any uploaded attachmentIds.
+    if (busy || !category || missingText || photos.uploading) return;
     // Frozen at the first send: every retry sends the same turnId, body and Idempotency-Key.
     draft.current ??= newTurnDraft({
       text,
@@ -134,6 +142,7 @@ export default function ReportProblem() {
                   type="button"
                   aria-pressed={category === c}
                   onClick={() => {
+                    draft.current = null;
                     setCategory(c);
                     go('describe');
                   }}
@@ -170,7 +179,10 @@ export default function ReportProblem() {
               value={text}
               rows={3}
               maxLength={MAX_TEXT}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                draft.current = null;
+                setText(e.target.value);
+              }}
               placeholder={t('report.describe.placeholder')}
               aria-invalid={touched && missingText}
               aria-describedby={touched && missingText ? `${id}-text-err` : undefined}
@@ -205,7 +217,10 @@ export default function ReportProblem() {
                   <span>{x}</span>
                   <button
                     type="button"
-                    onClick={() => setTried((list) => list.filter((_, j) => j !== i))}
+                    onClick={() => {
+                      draft.current = null;
+                      setTried((list) => list.filter((_, j) => j !== i));
+                    }}
                     aria-label={t('report.tried.remove', { text: x })}
                     className="ark-focusable grid size-8 shrink-0 place-items-center rounded-full hover:bg-[var(--ark-divider)]"
                   >
@@ -272,6 +287,7 @@ export default function ReportProblem() {
                 multiple
                 className="peer sr-only"
                 onChange={(e) => {
+                  draft.current = null;
                   setTooMany(photos.add(Array.from(e.target.files ?? [])));
                   e.target.value = '';
                 }}
@@ -317,10 +333,22 @@ export default function ReportProblem() {
                       {p.status === 'invalid' && t(p.problem === 'size' ? 'report.photos.tooBig' : 'report.photos.wrongType')}
                     </span>
                   </span>
-                  {p.status === 'failed' && <TextLink onClick={() => photos.retry(p.key)}>{t('report.photos.retry')}</TextLink>}
+                  {p.status === 'failed' && (
+                    <TextLink
+                      onClick={() => {
+                        draft.current = null;
+                        photos.retry(p.key);
+                      }}
+                    >
+                      {t('report.photos.retry')}
+                    </TextLink>
+                  )}
                   <button
                     type="button"
-                    onClick={() => photos.remove(p.key)}
+                    onClick={() => {
+                      draft.current = null;
+                      photos.remove(p.key);
+                    }}
                     aria-label={t('report.photos.remove', { name: p.file.name || t('report.photos.unnamed') })}
                     className="ark-focusable grid size-8 shrink-0 place-items-center rounded-full hover:bg-[var(--ark-divider)]"
                   >
@@ -330,17 +358,16 @@ export default function ReportProblem() {
               ))}
             </ul>
           )}
-          {photosTouched && photos.blocked && (
-            <p role="alert" className="ark-t-display-14">
-              {t('report.photos.blocked')}
+          {hasFailedPhotos && (
+            <p role="status" className="ark-t-display-14 text-[var(--ark-text-subtle)]">
+              {t('report.photos.skippedWarning')}
             </p>
           )}
           <div>
             <Button
               disabled={photos.uploading}
               onClick={() => {
-                setPhotosTouched(true);
-                if (!photos.blocked && !photos.uploading) go('urgency');
+                if (!photos.uploading) go('urgency');
               }}
             >
               {photos.uploading ? t('report.photos.wait') : t('report.continue')}
@@ -362,7 +389,10 @@ export default function ReportProblem() {
                   name={`${id}-urgency`}
                   value={u}
                   checked={urgency === u}
-                  onChange={() => setUrgency(u)}
+                  onChange={() => {
+                    draft.current = null;
+                    setUrgency(u);
+                  }}
                   className="ark-focusable mt-1.5 accent-[var(--ark-text-default)]"
                 />
                 <span className="flex flex-col">
@@ -377,6 +407,11 @@ export default function ReportProblem() {
               {t('report.urgency.emergency')}
             </TextLink>
           </p>
+          {hasFailedPhotos && (
+            <p role="status" className="ark-t-display-14 text-[var(--ark-text-subtle)]">
+              {t('report.photos.skippedWarning')}
+            </p>
+          )}
           {outcome?.kind === 'failed' && (
             <p role="alert" className="ark-t-display-14">
               {t('report.error')}
@@ -395,6 +430,18 @@ export default function ReportProblem() {
 
 function Result({ outcome, base, busy, onRetry }: { outcome: TurnOutcome; base: string; busy: boolean; onRetry(): void }) {
   const t = useT();
+  if (isTurnOutcomePending(outcome))
+    return (
+      <section role="alert" className="mt-10 flex flex-col gap-3">
+        <p className="ark-t-display-24">{t('report.result.pending.title')}</p>
+        <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">{t('report.result.pending.body')}</p>
+        <div className="mt-2">
+          <Button onClick={onRetry} disabled={busy}>
+            {busy ? t('report.sending') : t('report.result.retry')}
+          </Button>
+        </div>
+      </section>
+    );
   if (outcome.kind === 'accepted') {
     // Link only to an id the API returned; otherwise say where it will show up.
     const caseId = outcome.ack.caseIds[0];
@@ -417,18 +464,6 @@ function Result({ outcome, base, busy, onRetry }: { outcome: TurnOutcome; base: 
       </section>
     );
   }
-  if (outcome.kind === 'pending')
-    return (
-      <section role="alert" className="mt-10 flex flex-col gap-3">
-        <p className="ark-t-display-24">{t('report.result.pending.title')}</p>
-        <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">{t('report.result.pending.body')}</p>
-        <div className="mt-2">
-          <Button onClick={onRetry} disabled={busy}>
-            {busy ? t('report.sending') : t('report.result.retry')}
-          </Button>
-        </div>
-      </section>
-    );
   return (
     <div className="mt-6">
       <NotYet message={t('report.result.notYet.title')} nothingSent />
