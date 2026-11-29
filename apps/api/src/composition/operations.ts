@@ -20,7 +20,6 @@ import {
   type HistoryPort,
   type IdGen,
   type IntelligenceService,
-  randomIds,
 } from '../agent/index.js';
 import type { AppDeps } from '../app.js';
 import { PACK_TENANT_ID } from '../auth/tenant.js';
@@ -28,8 +27,6 @@ import { CaseService, type CaseServiceCommand, type CaseServiceOptions } from '.
 import {
   authorizedCaseIdsFrom,
   caseAnchorsFrom,
-  catalogueToolDef,
-  createActionProposalPort,
   createCaseReadPort,
   createContextPort,
   createHistoryPort,
@@ -38,6 +35,7 @@ import { createContextService } from '../context/index.js';
 import { type AccessSecretCipher, accessSecretCipherFromEnv } from '../db/access-secrets.js';
 import { createHistoryService } from '../history/index.js';
 import { createLlmGateway, createLlmGatewayFromEnv, type LlmGateway } from '../llm/index.js';
+import { actionProposalPort, ToolService, toolInputValidator, toolOf } from '../tools/index.js';
 import { type CaseEventHub, createCaseEventHub } from './case-events.js';
 import { policyScopesFor, requestContextOf } from './context.js';
 import { createRunFrameLog, type RunFrameLog } from './run-frames.js';
@@ -57,12 +55,13 @@ export interface OperationsOptions {
   readonly ids?: IdGen;
   readonly eventId?: () => string;
   readonly tool?: CaseServiceOptions['tool'];
+  readonly policyFacts?: CaseServiceOptions['policyFacts'];
   /** Defaults to W1's context/history services on the same authorized case service. */
   readonly context?: ContextPort;
   readonly history?: HistoryPort;
   /** Vault cipher for history writes; otherwise resolved from the environment when used. */
   readonly cipher?: AccessSecretCipher;
-  /** Defaults to the shared proposal/policy port (records proposals, never executes). */
+  /** Defaults to the real ToolService proposal port (records proposals, never executes). */
   readonly actions?: ActionProposalPort;
   /** Default: Postgres (agent_runs / agent_run_frames on deps.db). */
   readonly runStore?: DurableRunStore;
@@ -84,6 +83,7 @@ export interface OperationsServices {
   /** Tenant of system jobs / service clients (never of a staff or guest request). */
   readonly systemTenantId: TenantId;
   readonly cases: CaseService;
+  readonly tools: ToolService;
   readonly events: CaseEventHub;
   readonly intelligence: IntelligenceService;
   readonly runs: RunFrameLog;
@@ -141,17 +141,19 @@ const createTranscripts = (turns: CopilotTurnStore): CopilotTranscripts => ({
 const build = (deps: AppDeps): OperationsServices => {
   const o = deps.operations ?? {};
   const systemTenantId = o.systemTenantId ?? DEFAULT_TENANT_ID;
-  const now = () => deps.clock.now().toISOString();
+  const now = () => (deps.station?.demoClock() ?? deps.clock).now().toISOString();
   const events = createCaseEventHub();
   const cases = publishingCases(
     {
       db: deps.db,
       now,
       ...(o.eventId ? { eventId: o.eventId } : {}),
-      tool: o.tool ?? catalogueToolDef,
+      tool: o.tool ?? toolOf,
+      policyFacts: o.policyFacts ?? (async (_ctx, c) => ({ regionTeam: c.owner.team })),
     },
     events,
   );
+  const tools = new ToolService(cases, now);
   const caseAnchors = caseAnchorsFrom(cases);
   const context = createContextService({
     db: deps.db,
@@ -204,12 +206,14 @@ const build = (deps: AppDeps): OperationsServices => {
     store: runs.store,
     now: () => deps.clock.now(),
     ...(o.ids ? { ids: o.ids } : {}),
-    actions: o.actions ?? createActionProposalPort({ cases, ids: o.ids ?? randomIds, now }),
+    validator: toolInputValidator,
+    actions: o.actions ?? actionProposalPort(tools),
   });
   const scopes = deps.authorization?.scopesFor ?? policyScopesFor;
   return {
     systemTenantId,
     cases,
+    tools,
     events,
     intelligence,
     runs,

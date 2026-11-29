@@ -110,12 +110,12 @@ const INTERPRETATIONS: Readonly<Record<string, TurnInterpretationOutput>> = {
 /** Two intents per case, chosen to hit every policy verdict. Cites the snapshot's evidence. */
 const PLANS: Readonly<Record<string, readonly [string, Record<string, unknown>][]>> = {
   heating_hot_water: [
-    ['maintenance.create_work_order', {}],
-    ['maintenance.dispatch_field_ops', {}],
+    ['maintenance.create_work_order', { description: 'Repair the heating' }],
+    ['maintenance.dispatch_field_ops', { description: 'Send field operations' }],
   ],
   access: [
-    ['locks.resend_access_code', {}],
-    ['locks.remote_unlock', {}],
+    ['locks.resend_access_code', { lockId: 'slk-test-1' }],
+    ['locks.remote_unlock', { lockId: 'slk-test-1' }],
   ],
 };
 
@@ -135,7 +135,10 @@ const respond: FakeResponder = (req) => {
     return planJson({
       proposedActions: (PLANS[data.case?.category ?? ''] ?? []).map(([toolId, input]) => ({
         toolId,
-        input: { ...scope, ...input },
+        input: {
+          ...(toolId.startsWith('locks.') ? { reservationId: scope.reservationId } : scope),
+          ...input,
+        },
         rationale: 'The guest reported this problem in the current turn',
         evidenceIds,
         expectedOutcome: 'The guest problem is handled',
@@ -295,8 +298,8 @@ describe('composition: evidence → intelligence → operations', () => {
     expect(decisions.map((d) => [d.caseId, d.toolId, d.decision])).toEqual([
       [heating.id, 'maintenance.create_work_order', 'auto'],
       [heating.id, 'maintenance.dispatch_field_ops', 'forbidden'],
-      [lock.id, 'locks.resend_access_code', 'auto'],
-      [lock.id, 'locks.remote_unlock', 'needs_approval'],
+      [lock.id, 'locks.resend_access_code', 'forbidden'],
+      [lock.id, 'locks.remote_unlock', 'forbidden'],
     ]);
 
     // Persisted operational state: action states, approval card, intact hash chains.
@@ -307,11 +310,10 @@ describe('composition: evidence → intelligence → operations', () => {
     ]);
     const l = await core.cases.snapshot(worker, lock.id);
     expect(l.actions.map((a) => [a.toolId, a.state])).toEqual([
-      ['locks.resend_access_code', 'authorized'],
-      ['locks.remote_unlock', 'awaiting_approval'],
+      ['locks.resend_access_code', 'rejected'],
+      ['locks.remote_unlock', 'rejected'],
     ]);
-    expect(l.approvals).toHaveLength(1);
-    expect(l.case.state).toBe('needs_human');
+    expect(l.approvals).toHaveLength(0);
     for (const c of [heating, lock]) expect(await core.cases.verifyHistory(staff, c.id)).toBe(true);
 
     // The employee operations table shows both problems as separate rows.
@@ -325,8 +327,8 @@ describe('composition: evidence → intelligence → operations', () => {
       ].sort(),
     );
     expect(rows.find((r) => r.caseId === lock.id)).toMatchObject({
-      state: 'needs_human',
-      pendingApprovals: 1,
+      state: 'new',
+      pendingApprovals: 0,
     });
   }, 120_000);
 

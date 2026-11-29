@@ -2,7 +2,7 @@
 
 export type RuntimeMode = 'simulation' | 'sandbox' | 'live';
 export type Priority = 'P1' | 'P2' | 'P3';
-export type CaseState = 'new' | 'investigating' | 'executing' | 'waiting' | 'needs_human' | 'verifying' | 'resolved' | 'failed' | 'cancelled';
+export type CaseState = 'new' | 'investigating' | 'executing' | 'waiting' | 'needs_human' | 'verifying' | 'resolved' | 'failed' | 'cancelled' | 'provider_pending';
 export const TERMINAL_STATES: readonly CaseState[] = ['resolved', 'failed', 'cancelled'];
 export type AiState = 'investigating' | 'acting' | 'waiting_external' | 'needs_human' | 'verifying' | 'paused' | 'done';
 export type NeedsHumanReason = 'low_confidence' | 'policy' | 'security' | 'safety' | 'repeated_failure' | 'conflicting_evidence' | 'guest_request' | 'provider_outage';

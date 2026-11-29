@@ -20,6 +20,7 @@ import {
   ProblemSchema,
   type RequestContext,
   ResolutionSchema,
+  ToolReceiptSchema,
   WaitingOnSchema,
 } from '@arbio-station/contracts-core';
 import { z } from 'zod';
@@ -96,6 +97,13 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
     executionId: z.string(),
     adapterId: z.string(),
     adapterMode: z.enum(['simulated', 'sandbox', 'live']),
+    retryAuthorized: z.boolean().optional(),
+    continuingAttempt: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('cancel_action'),
+    actionId: z.string(),
+    reason: z.string().min(1).max(1000),
   }),
   z.strictObject({
     type: z.literal('confirm_action'),
@@ -112,7 +120,14 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
     actionId: z.string(),
     reason: z.enum(['timeout', 'connection_lost', 'ambiguous_response', 'provider_pending']),
   }),
+  z.strictObject({
+    type: z.literal('pending_action'),
+    actionId: z.string(),
+    receipt: ToolReceiptSchema,
+  }),
   z.strictObject({ type: z.literal('add_note'), note: CaseNoteSchema }),
+  z.strictObject({ type: z.literal('set_next_event'), nextEvent: NextEventSchema }),
+  z.strictObject({ type: z.literal('assign_followup'), staffId: z.string().min(1) }),
 ]);
 export type OperationsCommand = z.input<typeof OperationsCommandSchema>;
 
@@ -634,8 +649,14 @@ export const decideCase = (
         'Human-only actions cannot be run by a worker',
       );
       // Unknown attempts require provider reconciliation, never blind retries.
-      requireOperation(a.state === 'authorized', 'Only a newly authorized action may start');
-      changeAction(a, 'executing');
+      requireOperation(
+        a.state === 'authorized' ||
+          (a.state === 'failed' && cmd.retryAuthorized === true) ||
+          (a.state === 'executing' && cmd.continuingAttempt === true),
+        'Only an authorized action or explicitly authorized failed retry may start',
+      );
+      if (a.state !== 'executing') changeAction(a, 'executing');
+      a.failure = null;
       a.attempts++;
       a.lastExecutionId = cmd.executionId;
       s.executionAttempts = {
@@ -651,6 +672,25 @@ export const decideCase = (
         adapterMode: cmd.adapterMode,
         idempotencyKey: a.idempotencyKey,
         jobId: null,
+      });
+      break;
+    }
+    case 'pending_action': {
+      const a = actionOf(cmd.actionId);
+      const attempt = s.executionAttempts?.[a.id];
+      requireOperation(
+        cmd.receipt.status === 'accepted' &&
+          attempt?.adapterId === cmd.receipt.adapterId &&
+          attempt.adapterMode === cmd.receipt.adapterMode,
+        'Pending receipt must match the execution adapter',
+      );
+      changeAction(a, 'provider_pending');
+      finishExecution();
+      emit('action.provider_pending', {
+        actionId: a.id,
+        caseId,
+        executionId: a.lastExecutionId,
+        receipt: cmd.receipt,
       });
       break;
     }
@@ -687,6 +727,32 @@ export const decideCase = (
         executionId: a.lastExecutionId,
         proof: cmd.proof,
       });
+      if (
+        cmd.proof.kind === 'receipt' &&
+        ['comms.send_guest_message', 'comms.share_self_help_tip'].includes(a.toolId) &&
+        typeof a.input.reservationId === 'string' &&
+        ['sms', 'whatsapp', 'email', 'ota_message'].includes(String(a.input.channel))
+      ) {
+        const channel = a.input.channel;
+        emit('guest.notified', {
+          caseId,
+          reservationId: a.input.reservationId as string,
+          channel: channel as 'sms' | 'whatsapp' | 'email' | 'ota_message',
+          receipt: cmd.proof.receipt,
+        });
+      }
+      break;
+    }
+    case 'cancel_action': {
+      const a = actionOf(cmd.actionId);
+      requireOperation(
+        ['proposed', 'awaiting_approval', 'authorized', 'failed'].includes(a.state),
+        'An executing or uncertain action cannot be cancelled',
+      );
+      changeAction(a, 'cancelled');
+      const card = s.approvals.find((c) => c.approvalId === a.approvalId);
+      if (card?.status === 'pending') card.status = 'cancelled';
+      emit('action.cancelled', { actionId: a.id, caseId, reason: cmd.reason });
       break;
     }
     case 'fail_action': {
@@ -715,6 +781,21 @@ export const decideCase = (
         reason: cmd.reason,
         reconcileAt: null,
       });
+      break;
+    }
+    case 'set_next_event':
+      requireOperation(
+        request.actor.kind === 'system',
+        'Only the scheduler updates expected events',
+      );
+      s.case.nextEvent = cmd.nextEvent;
+      emit('case.updated', { caseId, changed: ['nextEvent'] });
+      break;
+    case 'assign_followup': {
+      requireOperation(request.actor.kind === 'system', 'Only the scheduler assigns reminders');
+      const previous = { ...s.case.owner };
+      s.case.owner.assigneeStaffId = cmd.staffId;
+      emit('case.assigned', { caseId, owner: s.case.owner, previous });
       break;
     }
     case 'add_note':

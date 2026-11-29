@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { CaseEventSchema } from '../src/domain/events.js';
 import { upcastLegacyCase } from '../src/operations/legacy.js';
+import { decideCase } from '../src/operations/model.js';
 import { executionProof } from './execution-proof.js';
 import { bot, makeWorld, openAnna, run, sophie, system } from './fixtures.js';
 
@@ -92,5 +93,55 @@ describe('legacy replay upcasting', () => {
     expect(upcastLegacyCase(await world.service.history(c.id), ctx)?.actions[0]?.proof).toEqual(
       executionProof(sophie),
     );
+  });
+});
+
+describe('scheduler case commands', () => {
+  it('audits reminder assignment and provider ETA without escalating the case', async () => {
+    const world = await makeWorld();
+    const c = await openAnna(world);
+    const snapshot = upcastLegacyCase(await world.service.history(c.id), ctx);
+    if (!snapshot) throw new Error('missing case');
+    const now = '2026-11-28T10:00:00.000Z';
+    let seq = 0;
+    const decision = { request: ctx, now, eventId: () => `evt_${String(++seq).padStart(8, '0')}` };
+    const assigned = decideCase(
+      snapshot,
+      snapshot.case.id,
+      { type: 'assign_followup', staffId: 'sophie.wendt' },
+      decision,
+    );
+    const next = assigned.at(-1)?.snapshot;
+    if (!next) throw new Error('missing assignment');
+    expect(assigned[0]?.event.type).toBe('case.assigned');
+    expect(next.case.owner.assigneeStaffId).toBe('sophie.wendt');
+    expect(next.case.state).toBe(snapshot.case.state);
+    expect(next.case.escalation).toEqual(snapshot.case.escalation);
+    const eta = {
+      kind: 'provider_callback' as const,
+      dueAt: '2026-11-28T16:00:00.000Z',
+      description: 'Expected provider arrival',
+      followupId: null,
+    };
+    const updated = decideCase(
+      next,
+      next.case.id,
+      { type: 'set_next_event', nextEvent: eta },
+      decision,
+    );
+    expect(updated.at(-1)?.snapshot.case.nextEvent).toEqual(eta);
+    expect(updated[0]?.event.type).toBe('case.updated');
+    const external: RequestContext = {
+      ...ctx,
+      actor: { kind: 'external', name: 'vendor', keyId: null, partyKind: 'vendor' },
+    };
+    expect(() =>
+      decideCase(
+        next,
+        next.case.id,
+        { type: 'assign_followup', staffId: 'sophie.wendt' },
+        { ...decision, request: external },
+      ),
+    ).toThrow('Only the scheduler');
   });
 });

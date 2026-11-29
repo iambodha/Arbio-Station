@@ -11,6 +11,8 @@ import {
 } from './auth/provision.js';
 import { createRuntime } from './bootstrap.js';
 import { EnvError, loadEnv } from './env.js';
+import { enqueue } from './jobs/queue.js';
+import { executionOf, executionTenant } from './jobs/runtime.js';
 import { redactString } from './logging/redact.js';
 
 /**
@@ -51,25 +53,36 @@ const main = async (): Promise<void> => {
     });
   });
 
-  // Time-based rules (handover escalation, shift-end prompts, guest updates) once a minute.
-  // In demo mode business time is the simulated clock, moved only by /demo/advance.
-  const ticker = env.demoMode
+  // Development uses the same durable worker as production's separate worker process.
+  const execution = executionOf(deps);
+  execution.adapters(executionTenant());
+  await enqueue(
+    deps.db,
+    executionTenant(),
+    'detector_sweep',
+    'detector:bootstrap',
+    {},
+    execution.now(),
+  );
+  await enqueue(
+    deps.db,
+    executionTenant(),
+    'legacy_timers',
+    'timers:bootstrap',
+    {},
+    execution.now(),
+  );
+  const stopWorker = env.isProduction
     ? null
-    : setInterval(() => {
-        deps.station
-          ?.current()
-          .tick()
-          .catch((error: unknown) =>
-            logger.error('tick failed', {
-              errorName: error instanceof Error ? error.name : 'unknown',
-            }),
-          );
-      }, 60_000);
+    : execution.runner.start(() =>
+        logger.error('worker iteration failed', { code: 'worker_iteration_failed' }),
+      );
 
   const shutdown = () => {
-    if (ticker) clearInterval(ticker);
     server.close();
-    void database.close().finally(() => process.exit(0));
+    void (stopWorker?.() ?? Promise.resolve())
+      .then(() => database.close())
+      .finally(() => process.exit(0));
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

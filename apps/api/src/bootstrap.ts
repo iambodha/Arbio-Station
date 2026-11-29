@@ -2,8 +2,10 @@ import { type Clock, loadArbioDataSource, systemClock } from '@arbio-station/tic
 import type { AppDeps } from './app.js';
 import { createAuth } from './auth/better-auth.js';
 import { checkOutLookupFrom, createGuestTokens } from './auth/guest-token.js';
+import { policyScopesFor } from './composition/context.js';
 import { createDatabase, type Database } from './db/client.js';
 import type { Env } from './env.js';
+import { intakeClients, serviceVerifier } from './intake/hmac.js';
 import { createLogger, type Logger } from './logging/logger.js';
 import { DEFAULT_DATA_DIR } from './paths.js';
 import { createStationHolder } from './station/runtime.js';
@@ -40,6 +42,7 @@ export const createRuntime = async (
     logger,
     clock,
   });
+  const clients = intakeClients();
   const deps: AppDeps = {
     env,
     db: database.db,
@@ -56,6 +59,13 @@ export const createRuntime = async (
       clock: { now: () => (station.demoClock() ?? clock).now() },
       checkOutOf: (reservationId) => checkOutLookupFrom(station.current().data)(reservationId),
     }),
+    authorization: {
+      verifyService: serviceVerifier(database.db, clients, () => clock.now().toISOString()),
+      scopesFor: (principal) =>
+        principal.kind === 'service'
+          ? (clients.find((c) => c.clientId === principal.clientId)?.scopes ?? [])
+          : policyScopesFor(principal),
+    },
   };
   return { database, deps };
 };

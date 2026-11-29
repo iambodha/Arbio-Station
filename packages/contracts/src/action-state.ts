@@ -8,6 +8,7 @@ import { component } from './registry.js';
  *   action.execution_confirmed | action.execution_failed | action.execution_unknown
  *
  * `confirmed` needs an ExecutionProof (adapter receipt or explicit human assertion).
+ * `provider_pending` is a provider-accepted request awaiting a callback, never a completed effect.
  * `unknown` (timeout / connection lost after the request left) is NEVER success: the job
  * reconciles with the provider before any retry (A-011).
  */
@@ -17,6 +18,7 @@ export const ACTION_STATES = [
   'authorized',
   'rejected',
   'executing',
+  'provider_pending',
   'confirmed',
   'failed',
   'unknown',
@@ -34,8 +36,9 @@ export const ACTION_TRANSITIONS: Readonly<Record<ActionState, readonly ActionSta
   proposed: ['awaiting_approval', 'authorized', 'rejected', 'cancelled'],
   awaiting_approval: ['authorized', 'rejected', 'cancelled'],
   authorized: ['executing', 'cancelled'],
-  executing: ['confirmed', 'failed', 'unknown'],
-  unknown: ['confirmed', 'failed', 'executing'],
+  executing: ['provider_pending', 'confirmed', 'failed', 'unknown'],
+  provider_pending: ['confirmed', 'failed', 'unknown'],
+  unknown: ['provider_pending', 'confirmed', 'failed', 'executing'],
   failed: ['executing', 'cancelled'],
   confirmed: [],
   rejected: [],

@@ -51,6 +51,7 @@ import { properties, reservations, units } from './db/evidence-schema.js';
 import { createHistoryService, type HistoryService } from './history/index.js';
 import type { LlmGateway } from './llm/index.js';
 import { scopesFor } from './policy/index.js';
+import { actionProposalPort, ToolService, toolInputValidator, toolOf } from './tools/index.js';
 
 /**
  * Composition root of the case core: the real W1 evidence services (context + history) and the
@@ -647,7 +648,8 @@ export const composeCaseCore = (deps: CompositionDeps): Composition => {
   const nowDate = deps.now ?? (() => new Date());
   const now = () => nowDate().toISOString();
   const ids = deps.ids ?? randomIds;
-  const cases = new CaseService({ ...deps.cases, db: deps.db, now, tool: catalogueToolDef });
+  const cases = new CaseService({ ...deps.cases, db: deps.db, now, tool: toolOf });
+  const tools = new ToolService(cases, now);
   const caseAnchors = caseAnchorsFrom(cases);
   const context = createContextService({
     db: deps.db,
@@ -672,19 +674,36 @@ export const composeCaseCore = (deps: CompositionDeps): Composition => {
     },
     now,
   );
+  const realActions = actionProposalPort(tools);
+  const actions: ActionProposalPort = {
+    async propose(ctx, proposal) {
+      const result = await realActions.propose(ctx, proposal);
+      if (deps.onDecision) {
+        const { action } = await tools.find(workerContext(ctx), result.actionId);
+        deps.onDecision({
+          actionId: action.id,
+          caseId: action.caseId,
+          toolId: action.toolId,
+          decision:
+            action.state === 'authorized'
+              ? 'auto'
+              : action.state === 'awaiting_approval'
+                ? 'needs_approval'
+                : 'forbidden',
+        });
+      }
+      return result;
+    },
+  };
   const ports = {
     cases: createCaseReadPort(deps.db, cases),
     context: createContextPort(deps.db, context, cases),
     history: createHistoryPort(history),
-    actions: createActionProposalPort({
-      cases,
-      ids,
-      now,
-      ...(deps.onDecision ? { onDecision: deps.onDecision } : {}),
-    }),
+    actions,
   };
   const intelligence = createIntelligenceService({
     ...ports,
+    validator: toolInputValidator,
     ...(deps.gateway ? { gateway: deps.gateway } : {}),
     ids,
     now: nowDate,

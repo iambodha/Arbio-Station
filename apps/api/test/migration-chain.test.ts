@@ -31,7 +31,7 @@ const tables = async (client: PGlite) =>
 const tmp = mkdtempSync(join(tmpdir(), 'arbio-migrations-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-describe('Drizzle migration chain (W3a cases + W1 evidence + live routes)', () => {
+describe('Drizzle migration chain (W3a cases + W1 evidence + live routes + W3b execution)', () => {
   it('is one ordered chain: files, journal idx/when and snapshot prevIds agree', () => {
     const files = readdirSync(MIGRATIONS_FOLDER).filter((f) => f.endsWith('.sql'));
     expect(files).toEqual(journal.entries.map((e) => `${e.tag}.sql`));
@@ -51,6 +51,8 @@ describe('Drizzle migration chain (W3a cases + W1 evidence + live routes)', () =
       '0011_agent_runs',
       '0012_staff_tenant',
       '0013_idempotency_keys',
+      '0014_execution',
+      '0015_execution_review',
     ]);
   });
 
@@ -144,6 +146,13 @@ describe('Drizzle migration chain (W3a cases + W1 evidence + live routes)', () =
           'agent_run_frames',
           'agent_copilot_turns',
           'idempotency_keys',
+          'jobs',
+          'adapter_effects',
+          'execution_intake',
+          'intake_signatures',
+          'intake_rate_limits',
+          'case_actions',
+          'detector_conditions',
         ]),
       );
     } finally {

@@ -104,8 +104,7 @@ export class VerificationService {
           (a) => a.id === claim.actionId && a.problemId === problemId,
         );
         if (
-          !a ||
-          a.state !== 'confirmed' ||
+          a?.state !== 'confirmed' ||
           a.proof?.kind !== 'receipt' ||
           a.proof.receipt.status !== 'completed'
         )

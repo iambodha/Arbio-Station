@@ -214,3 +214,9 @@ and Monday 160 EUR (scenario mapping only).
 | Approval expiry follows capability policy; expiry cancels the action, with rejection or takeover still available. Four-eyes partial votes never mean approval. | Blueprint A-019; W3a review M-1/m-4 |
 | Learning cannot widen action authority. Structured tool arguments, receipts and fingerprint labels retain their values; only known free text is redacted. | Blueprint A-023/A-011; W3a review B-2 |
 | Active object and location remain correlation candidates regardless of age; changed symptoms require clarification. Voice intake uses explicit stable problem keys. | Blueprint A-014/A-015; W3a review M-2/m-5 |
+
+Staff follow-up reminders assign their scheduling staff member within the existing responsible team and add an internal timeline note; they do not imply operational failure. Source: W3b-fix1 brief item 7. Implementation: `src/operations/model.ts` (`assign_followup`), API JobRunner.
+
+Trusted scheduler callbacks may update the next expected event (including vendor ETA) without changing the case state; `case.updated` audits that change. Source: W3b-fix1 brief items 1 and 2. Implementation: `src/operations/model.ts` (`set_next_event`).
+
+Provider accepted receipts move an action to `provider_pending` and wait for a callback; they cannot confirm an effect or enqueue automatic reconciliation. Receipt adapter identity must match the active execution. Source: W3b-fix1 brief item 2.

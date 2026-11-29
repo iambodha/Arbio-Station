@@ -39,7 +39,7 @@ import {
 import { chainHash, GENESIS_HASH } from '../store/canonical-json.js';
 import { type VerificationClaim, VerificationService } from '../verification/index.js';
 import { guestCaseOf, operationsRowOf, timelineItemOf } from './projections.js';
-import { caseHistory, caseProblems, caseSnapshots, caseWorkOutbox } from './schema.js';
+import { caseActions, caseHistory, caseProblems, caseSnapshots, caseWorkOutbox } from './schema.js';
 
 export interface CaseServiceOptions {
   readonly db: Db;
@@ -229,7 +229,7 @@ export class CaseService {
           ? 'actions:operate'
           : command.type === 'decide_approval'
             ? 'approvals:decide'
-            : command.type === 'propose_action'
+            : command.type === 'propose_action' || command.type === 'authorize_action'
               ? 'actions:propose'
               : command.type === 'confirm_action' && command.proof.kind === 'human_assertion'
                 ? 'actions:assert'
@@ -415,6 +415,16 @@ export class CaseService {
             .returning({ id: caseSnapshots.caseId });
       if (!updated.length)
         throw new OperationsError('precondition_failed', 'Case version changed during write');
+      for (const action of final.actions)
+        await tx
+          .insert(caseActions)
+          .values({
+            tenantId: ctx.tenantId,
+            actionId: action.id,
+            caseId,
+            providerKey: action.idempotencyKey,
+          })
+          .onConflictDoNothing();
       for (const p of final.problems) {
         if (previous?.case.problemIds.includes(p.id)) {
           const changed = await tx
@@ -510,6 +520,63 @@ export class CaseService {
       eventIds: ctx.actor.kind === 'guest' ? [] : records.map((r) => r.event.id),
       events: ctx.actor.kind === 'guest' ? [] : records.map((r) => r.event),
     };
+  }
+
+  async actionHistory(ctx: RequestContext, caseId: string) {
+    await this.snapshot(ctx, caseId);
+    return this.options.db
+      .select()
+      .from(caseHistory)
+      .where(and(eq(caseHistory.tenantId, ctx.tenantId), eq(caseHistory.caseId, caseId)))
+      .orderBy(caseHistory.seq);
+  }
+  async actionCases(ctx: RequestContext, caseId?: string) {
+    ensureScope(ctx, 'actions:read');
+    const rows = await this.options.db
+      .selectDistinct({ caseId: caseActions.caseId })
+      .from(caseActions)
+      .innerJoin(
+        caseSnapshots,
+        and(
+          eq(caseActions.tenantId, caseSnapshots.tenantId),
+          eq(caseActions.caseId, caseSnapshots.caseId),
+        ),
+      )
+      .where(
+        and(
+          eq(caseActions.tenantId, ctx.tenantId),
+          caseId ? eq(caseActions.caseId, caseId) : undefined,
+          ctx.actor.kind === 'staff' && !isElevated(ctx)
+            ? eq(caseSnapshots.team, ctx.actor.team)
+            : undefined,
+        ),
+      );
+    return Promise.all(rows.map((row) => this.snapshot(ctx, row.caseId)));
+  }
+
+  /** Action identity is resolved without scanning tenant snapshots. */
+  async findAction(ctx: RequestContext, value: string, byProviderKey = false) {
+    const [row] = await this.options.db
+      .select()
+      .from(caseActions)
+      .where(
+        and(
+          eq(caseActions.tenantId, ctx.tenantId),
+          byProviderKey ? eq(caseActions.providerKey, value) : eq(caseActions.actionId, value),
+        ),
+      )
+      .limit(1);
+    if (!row) throw new OperationsError('not_found', 'Action not found');
+    try {
+      const snapshot = await this.snapshot(ctx, row.caseId);
+      const action = snapshot.actions.find((a) => a.id === row.actionId);
+      if (!action) throw new OperationsError('not_found', 'Action not found');
+      return { snapshot, action };
+    } catch (error) {
+      if (error instanceof OperationsError && error.code === 'forbidden')
+        throw new OperationsError('not_found', 'Action not found');
+      throw error;
+    }
   }
 
   async operationsRows(ctx: RequestContext, query: OperationsQuery = {}) {

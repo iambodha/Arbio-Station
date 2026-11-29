@@ -17,7 +17,9 @@
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "worker": "tsx --conditions=source --env-file-if-exists=.env src/worker.ts",
+    "worker:start": "node --require @aikidosec/firewall/instrument --env-file-if-exists=.env dist/worker.js"
   },
   "engines": {
     "node": ">=22.7"

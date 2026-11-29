@@ -14,6 +14,7 @@ export default defineConfig({
     './src/db/evidence-schema.ts',
     './src/agent/schema.ts',
     './src/http/idempotency-schema.ts',
+    './src/jobs/schema.ts',
   ],
   out: './drizzle',
   strict: true,

@@ -6,13 +6,21 @@ import { scopesFor } from '../../src/policy/index.js';
 
 export const NOW = '2026-11-28T10:00:00.000Z';
 
+/** Test tenants for case tables, which reference tenants (0010). Ids are fixed test constants. */
+export const seedTenants = async (database: Database, ids: readonly string[]): Promise<void> => {
+  for (const id of ids) {
+    await database.exec(`
+      insert into tenants (id, slug, name, default_timezone, default_language, source_lineage)
+        values ('${id}', '${id}', 'Fixture tenant ${id}', 'Europe/Berlin', 'de', '{}'::jsonb)
+      on conflict (id) do nothing;
+    `);
+  }
+};
+
 /** Migrated test DB with the fixture tenant (case tables reference tenants, 0010). */
 export const createCasesTestDatabase = async (): Promise<Database> => {
   const database = await createTestDatabase();
-  await database.exec(`
-    insert into tenants (id, slug, name, default_timezone, default_language, source_lineage)
-      values ('ten_00000001', 'fixture', 'Fixture tenant', 'Europe/Berlin', 'de', '{}'::jsonb);
-  `);
+  await seedTenants(database, ['ten_00000001']);
   return database;
 };
 const defaultActor = {

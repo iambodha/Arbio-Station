@@ -9,7 +9,7 @@ import {
   TWO_FACTOR_CHALLENGE_COOKIE,
   TwoFactorVerifiedSchema,
 } from '@arbio-station/contracts';
-import { systemClock } from '@arbio-station/tickets';
+import { type ArbioDataSource, systemClock } from '@arbio-station/tickets';
 import type { Express } from 'express';
 import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -66,7 +66,7 @@ const skeletonOps = specOps.filter((o) => !o.path.startsWith('/v1/auth/'));
 
 /** A syntactically valid sample value per path parameter. */
 const SAMPLE: Readonly<Record<string, string>> = {
-  adapterId: 'pms.arbio_pack',
+  adapterId: 'pms.simulator',
   conversationId: 'cnv_01jdq7m3k2a9x8c7v6b5n4m3k2',
   attachmentId: 'att_01jdq7m3k2a9x8c7v6b5n4m3k2',
   caseId: 'cas_01jdq7m3k2a9x8c7v6b5n4m3k2',
@@ -193,6 +193,7 @@ describe('/v1 = docs/api/openapi.yaml', () => {
   beforeAll(async () => {
     const env = loadEnv(testEnvVars());
     t = await createTestApp({
+      pack: {} as ArbioDataSource,
       // A guest token for any reservation (the routes are skeletons; nothing is looked up).
       guestTokens: createGuestTokens({
         secret: env.guestTokenSecret,
@@ -273,6 +274,9 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     const wrong: string[] = [];
     for (const o of skeletonOps) {
       const expected = LIVE_STATUS[o.operationId];
+      const executionModule = ['tools', 'jobs', 'integrations', 'intake'].includes(
+        o.operation.module,
+      );
       const abort = new AbortController();
       const res = await send(o, credentialsFor(o), abort.signal);
       const type = res.headers.get('content-type') ?? '';
@@ -297,12 +301,14 @@ describe('/v1 = docs/api/openapi.yaml', () => {
                 body.type === PROBLEM_OF_STATUS[expected] &&
                 body.operationId === o.operationId &&
                 typeof body.requestId === 'string')
-          : res.status === 501 &&
-            problem &&
-            body.type === 'not_implemented' &&
-            body.status === 501 &&
-            body.operationId === o.operationId &&
-            typeof body.requestId === 'string';
+          : executionModule
+            ? res.status !== 501
+            : res.status === 501 &&
+              problem &&
+              body.type === 'not_implemented' &&
+              body.status === 501 &&
+              body.operationId === o.operationId &&
+              typeof body.requestId === 'string';
       if (!ok) wrong.push(`${o.method} ${o.path} → ${res.status} ${JSON.stringify(body)}`);
     }
     expect(wrong).toEqual([]);

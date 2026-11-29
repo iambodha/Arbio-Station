@@ -4,13 +4,13 @@ import type { z } from 'zod';
 
 export type RuntimeMode = 'simulation' | 'sandbox' | 'live';
 export type Priority = 'P1' | 'P2' | 'P3' | 'urgent' | 'high' | 'medium' | 'low';
-export type CaseState = 'new' | 'investigating' | 'executing' | 'waiting' | 'needs_human' | 'verifying' | 'resolved' | 'failed' | 'cancelled';
+export type CaseState = 'new' | 'investigating' | 'executing' | 'waiting' | 'needs_human' | 'verifying' | 'resolved' | 'failed' | 'cancelled' | 'provider_pending';
 export const TERMINAL_STATES: readonly CaseState[] = ['resolved', 'failed', 'cancelled'];
 export type AiState = 'investigating' | 'acting' | 'waiting_external' | 'needs_human' | 'verifying' | 'paused' | 'done' | 'working' | 'waiting_on_tool' | 'awaiting_approval' | 'idle' | 'paused_by_human' | 'degraded' | 'unknown';
 export type NeedsHumanReason = 'low_confidence' | 'policy' | 'security' | 'safety' | 'repeated_failure' | 'conflicting_evidence' | 'guest_request' | 'provider_outage' | 'budget_exhausted';
 export type WaitingOn = 'guest' | 'vendor' | 'staff' | 'system' | 'external_party' | 'owner' | 'provider' | 'internal_team' | 'timer' | null;
 export type Channel = 'voice' | 'chat' | 'whatsapp' | 'email' | 'phone' | 'iot' | 'system' | 'staff_copilot' | 'web' | 'web_chat' | 'ota_message' | 'sms' | 'other' | null;
-export type ActionLifecycle = 'proposed' | 'authorized' | 'executing' | 'confirmed' | 'failed' | 'unknown' | 'awaiting_approval' | 'rejected' | 'cancelled';
+export type ActionLifecycle = 'proposed' | 'authorized' | 'executing' | 'confirmed' | 'failed' | 'unknown' | 'awaiting_approval' | 'rejected' | 'cancelled' | 'provider_pending';
 export interface Actor { id: string; name: string; initials: string; session?: z.infer<typeof MeSchema> }
 
 export interface OperationsRow {
@@ -39,7 +39,7 @@ export type Decision = 'approve' | 'modify' | 'reject';
 export interface ApprovalCard {
   id: string; caseId: string; title: string; policyReason: string; impact: string; cost: string | null; eta: string | null;
   riskIfSkipped: string; evidenceIds: string[]; rationale: string; alternatives: string[]; expiresAt: string | null;
-  runtimeMode: RuntimeMode; status: 'open' | 'approved' | 'rejected' | 'superseded' | 'expired' | 'modified' | 'taken_over' | 'cancelled';
+  runtimeMode: RuntimeMode; status: 'open' | 'approved' | 'rejected' | 'superseded' | 'expired' | 'modified' | 'taken_over' | 'cancelled' | 'provider_pending';
   canTakeOver?: boolean; actionId?: string; actionInput?: Record<string, unknown>; preview?: string; requiredApprover?: string;
   allowedDecisions: Decision[]; editableFields: EditableField[]; outcome: string | null; lifecycle: ActionLifecycle;
 }

@@ -1,4 +1,5 @@
 import { type ErrorType, errorTitle, type ProblemDetails } from '@arbio-station/contracts';
+import { OperationsError } from '@arbio-station/tickets';
 import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'express';
 import { ZodError, z } from 'zod';
 import { requestPath } from './http/request.js';
@@ -189,6 +190,24 @@ export const createErrorHandler =
       return;
     }
     const v1 = isV1Path(requestPath(req));
+    if (error instanceof OperationsError && v1) {
+      const status =
+        error.code === 'not_found'
+          ? 404
+          : error.code === 'forbidden'
+            ? 403
+            : error.code === 'precondition_failed'
+              ? 412
+              : error.code === 'invalid_transition'
+                ? 409
+                : 400;
+      return problemResponse(
+        req,
+        res,
+        error.code === 'precondition_failed' ? 'version_conflict' : error.code,
+        { status, detail: error.message },
+      );
+    }
     if (error instanceof ApiError) {
       if (!v1) return errorResponse(res, error);
       return problemResponse(req, res, PROBLEM_TYPE_OF[error.code], {

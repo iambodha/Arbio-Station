@@ -137,9 +137,11 @@ describe('action lifecycle (A-008, A-011)', () => {
     expect(Object.keys(ACTION_TRANSITIONS).sort()).toEqual([...ACTION_STATES].sort());
   });
 
-  it('reaches confirmed only from executing or unknown (a receipt follows a request)', () => {
+  it('reaches confirmed only after an executing, pending or unknown provider request', () => {
     for (const s of ACTION_STATES) {
-      expect(canTransitionAction(s, 'confirmed'), s).toBe(s === 'executing' || s === 'unknown');
+      expect(canTransitionAction(s, 'confirmed'), s).toBe(
+        s === 'executing' || s === 'provider_pending' || s === 'unknown',
+      );
     }
   });
 
