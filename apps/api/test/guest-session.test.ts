@@ -114,6 +114,43 @@ describe('POST /guest/sessions (booking reference + last name)', () => {
     }
   });
 
+  const spread = async (n: number) => {
+    const t2 = await createStationApp();
+    const send = fromIp(t2);
+    for (let i = 0; i < n; i++) {
+      expect(
+        (await send(`ip${i}`, { bookingRef: 'HM5XXWHBJE', lastName: `wrong${i}` })).status,
+      ).toBe(401);
+    }
+    return { t2, send };
+  };
+
+  it('30 failures over 30 IPs close the reference for everyone, then it reopens', async () => {
+    const { t2, send } = await spread(30);
+    try {
+      const closed = await send('fresh', { bookingRef: 'HM5XXWHBJE', lastName: 'Whitfield' });
+      expect(closed.status).toBe(429);
+      expect(JSON.stringify(await closed.json())).toContain('guest link');
+      t2.clock.advanceMinutes(61);
+      expect(
+        (await send('fresh', { bookingRef: 'HM5XXWHBJE', lastName: 'Whitfield' })).status,
+      ).toBe(201);
+    } finally {
+      await t2.close();
+    }
+  });
+
+  it('29 failures over many IPs still let the right guest in', async () => {
+    const { t2, send } = await spread(29);
+    try {
+      expect(
+        (await send('fresh', { bookingRef: 'HM5XXWHBJE', lastName: 'Whitfield' })).status,
+      ).toBe(201);
+    } finally {
+      await t2.close();
+    }
+  });
+
   it('a burst from one IP across references hits the IP limit (429)', async () => {
     const t2 = await createStationApp();
     try {

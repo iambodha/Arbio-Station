@@ -371,6 +371,19 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
         });
       }
     }
+    // Distributed guessing: failures per reference over every IP. Past the ceiling the
+    // reference is closed to everyone (correct attempts too) until the window passes.
+    const failKey = `guest-session:ref-fail:${ref}`;
+    const closed = limiter.peek(failKey, limits.guestSessionRefFail);
+    if (closed.blocked) {
+      logger.warn('guest sign-in closed for reference', { refHash: ref });
+      throw new ApiError(
+        429,
+        'RATE_LIMITED',
+        'Too many attempts for this booking. Please use the guest link from the Arbio team instead.',
+        { 'Retry-After': String(closed.retryAfterSeconds) },
+      );
+    }
     const data = station?.current().data ?? deps.pack;
     let issued: Awaited<ReturnType<GuestTokens['issue']>> | undefined;
     for (const id of data ? matchReservations(data, bookingRef, lastName) : []) {
@@ -387,6 +400,7 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       }
     }
     logger.info('guest sign-in attempt', { refHash: ref, success: issued !== undefined });
+    if (!issued) limiter.consume(failKey, limits.guestSessionRefFail);
     if (!issued) throw new ApiError(401, 'UNAUTHENTICATED', 'We could not find that booking');
     await recordIntake(deps.station?.db() ?? db, {
       key: `guest-token:${issued.jti}`,

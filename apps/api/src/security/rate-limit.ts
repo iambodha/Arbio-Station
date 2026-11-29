@@ -22,6 +22,8 @@ export interface RateLimitDecision {
 
 export interface RateLimiter {
   consume(key: string, rule: RateLimitRule): RateLimitDecision;
+  /** Read-only: has `key` already used up `rule` in its current window? (counts nothing) */
+  peek(key: string, rule: RateLimitRule): { blocked: boolean; retryAfterSeconds: number };
 }
 
 /** Defaults (per client IP). Login is the tightest: 5 attempts per minute. */
@@ -36,6 +38,8 @@ export const RATE_LIMITS = {
   guestToken: { windowMs: 60_000, max: 20 },
   /** POST /guest/sessions: booking reference + last name, per IP and per reference. */
   guestSession: { windowMs: 15 * 60_000, max: 5 },
+  /** POST /guest/sessions: failed attempts per reference across ALL IPs (distributed guessing). */
+  guestSessionRefFail: { windowMs: 60 * 60_000, max: 30 },
 } as const satisfies Record<string, RateLimitRule>;
 
 const MAX_KEYS = 50_000;
@@ -47,6 +51,17 @@ export const createMemoryRateLimiter = (clock: Clock): RateLimiter => {
     for (const [k, w] of windows) if (now - w.start >= w.windowMs) windows.delete(k);
   };
   return {
+    peek: (key, rule) => {
+      const now = clock.now().getTime();
+      const w = windows.get(key);
+      if (!w || now - w.start >= w.windowMs || w.count < rule.max) {
+        return { blocked: false, retryAfterSeconds: 0 };
+      }
+      return {
+        blocked: true,
+        retryAfterSeconds: Math.max(1, Math.ceil((w.start + w.windowMs - now) / 1000)),
+      };
+    },
     consume: (key, rule) => {
       const now = clock.now().getTime();
       if (windows.size > MAX_KEYS) prune(now);
