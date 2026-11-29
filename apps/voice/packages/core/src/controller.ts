@@ -104,6 +104,12 @@ export class SessionController {
     };
   }
 
+  /** Updates authoritative unit/reservation scope resolved from the central API before voice connects. */
+  setSessionScope(id: string, scope: { unitId?: string; reservationId?: string }, role: Role = 'guest'): SessionSnapshot {
+    this.store.setScope(id, scope);
+    return this.snapshot(id, role);
+  }
+
   authenticate(id: string, token: unknown): Role | null { return this.store.authenticate(id, token); }
 
   runtime(id: string): SessionRuntime {

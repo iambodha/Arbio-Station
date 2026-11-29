@@ -722,90 +722,65 @@ describe('SessionRuntime orchestration', () => {
 
 for (const translated of [false, true]) {
   for (const codeText of ['Your door code is 482913', 'Your door code is four eight two nine one three']) {
-    it(`withholds all PCM for a code-bearing ${translated ? 'translation' : 'voice'} utterance: ${codeText}`, async () => {
+    it(`streams ${translated ? 'translation' : 'voice'} PCM immediately while redacting code captions: ${codeText}`, async () => {
       const { providers, context, controller, events } = setup();
       context.guardModelText = (_session, text) => redactCodes(text);
-      const announced: string[] = [];
-      const connect = providers.connectVoice.bind(providers);
-      providers.connectVoice = async (...args) => ({ ...await connect(...args), announce: line => announced.push(line) });
       const { id, runtime, record } = await joined(controller, ['guest', 'human'], 'en');
-      if (translated) { await controller.setMode(id, 'translated', 'operator'); await runtime.settled(); }
-      const conn = providers.open(translated ? 'translation' : 'voice')[translated ? 1 : 0]!;
-      const epoch = record.modeEpoch;
-      // Production interrupt() flushes an interrupted final caption synchronously.
-      conn.onInterrupt = () => conn.callbacks.onTranscript({ kind: translated ? 'translation' : 'assistant', role: translated ? 'human' : 'arbio-station', participantId: 'model', provider: 'fake', language: 'en', text: codeText, sourceIds: [], delivery: 'interrupted', modeEpoch: epoch, final: true });
-      const pcm = { pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: epoch, recipient: 'guest' as const, source: translated ? 'translation' as const : 'arbio-station' as const };
-      conn.callbacks.onAudio(pcm); // Audio can arrive before any caption.
-      expect(events.audio).toHaveLength(0);
-      conn.callbacks.onTranscript({ kind: translated ? 'translation' : 'assistant', role: translated ? 'human' : 'arbio-station', participantId: 'model', provider: 'fake', language: 'en', text: codeText.slice(0, -3), sourceIds: [], delivery: 'generated', modeEpoch: epoch, final: false });
-      conn.callbacks.onAudio(pcm);
-      conn.callbacks.onTranscript({ kind: translated ? 'translation' : 'assistant', role: translated ? 'human' : 'arbio-station', participantId: 'model', provider: 'fake', language: 'en', text: codeText, sourceIds: [], delivery: 'generated', modeEpoch: epoch, final: true });
-      conn.callbacks.onAudio(pcm);
-      conn.callbacks.onOutputComplete?.();
-      expect(events.audio).toHaveLength(0); // This sink is also the recording boundary.
-      expect(conn.interrupts).toBeGreaterThan(0);
-      expect(events.stopped).toContain(epoch);
-      if (translated) {
-        await Promise.resolve();
-        const replacement = providers.open('voice')[0]!;
-        await vi.waitFor(() => expect(announced.join(' ')).toContain('Please check the secure guest app.'));
-        replacement.callbacks.onTranscript({ participantId: 'model', provider: 'fake', kind: 'assistant', role: 'arbio-station', language: 'en', text: 'For your security, I cannot read access codes aloud. Please check the secure guest app.', sourceIds: [], delivery: 'generated', modeEpoch: epoch, final: true });
-        replacement.callbacks.onAudio({ ...pcm, source: 'arbio-station' });
-        replacement.callbacks.onOutputComplete?.();
-        expect(events.audio).toHaveLength(1); // Only the safe replacement reaches the listener.
-      } else {
-        await vi.waitFor(() => expect(announced.join(' ')).toContain('Please check the secure guest app.'));
-        conn.callbacks.onTranscript({ participantId: 'model', provider: 'fake', kind: 'assistant', role: 'arbio-station', language: 'en', text: 'For your security, I cannot read access codes aloud. Please check the secure guest app.', sourceIds: [], delivery: 'generated', modeEpoch: epoch, final: true });
+      try {
+        if (translated) { await controller.setMode(id, 'translated', 'operator'); await runtime.settled(); }
+        const conn = providers.open(translated ? 'translation' : 'voice')[translated ? 1 : 0]!;
+        const epoch = record.modeEpoch;
+        const pcm = { pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: epoch, recipient: 'guest' as const, source: translated ? 'translation' as const : 'arbio-station' as const };
         conn.callbacks.onAudio(pcm);
+        expect(events.audio).toHaveLength(1); // Before any caption or output completion.
+        expect(events.audio[0]!.pcm).toBe(pcm.pcm);
+        for (const final of [false, true]) {
+          conn.callbacks.onTranscript({ kind: translated ? 'translation' : 'assistant', role: translated ? 'human' : 'arbio-station', participantId: 'model', provider: 'fake', language: 'en', text: codeText, sourceIds: [], delivery: 'generated', modeEpoch: epoch, final });
+          expect(record.transcript.at(-1)?.text).toBe(redactCodes(codeText));
+          conn.callbacks.onAudio(pcm);
+        }
+        expect(events.audio).toHaveLength(3);
+        expect(conn.interrupts).toBe(0);
         conn.callbacks.onOutputComplete?.();
-        expect(events.audio).toHaveLength(1); // The replacement utterance can actually play.
-
-      }
-      expect(record.transcript.some(item => item.delivery === 'interrupted')).toBe(true);
-      await controller.shutdown();
+        expect(events.audio).toHaveLength(3); // No buffered replay.
+      } finally { await controller.shutdown(); }
     });
   }
 }
 
-it('releases protected safe PCM only after the complete transcript and utterance boundary', async () => {
+it('redacts fragmented code captions without holding PCM and resets for the next utterance', async () => {
   const { providers, context, controller, events } = setup();
   context.guardModelText = (_session, text) => redactCodes(text);
   const { record } = await joined(controller);
-  const conn = providers.open('voice')[0]!;
-  conn.callbacks.onAudio({ pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: record.modeEpoch, recipient: 'guest', source: 'arbio-station' });
-  conn.callbacks.onTranscript({ kind: 'assistant', role: 'arbio-station', participantId: 'model', provider: 'fake', language: 'fr', text: 'The team is reviewing it.', sourceIds: [], delivery: 'generated', modeEpoch: record.modeEpoch, final: true });
-  expect(events.audio).toHaveLength(0);
-  conn.callbacks.onOutputComplete?.();
-  expect(events.audio).toHaveLength(1);
-  await controller.shutdown();
+  try {
+    const conn = providers.open('voice')[0]!;
+    for (const [index, text] of ['Your code is ', '482', '913'].entries()) {
+      conn.callbacks.onTranscript({ participantId: 'model', provider: 'fake', kind: 'assistant', role: 'arbio-station', language: 'en', text, sourceIds: [], delivery: 'generated', modeEpoch: record.modeEpoch, final: index === 2 });
+      conn.callbacks.onAudio({ pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: record.modeEpoch, recipient: 'guest', source: 'arbio-station' });
+      expect(events.audio).toHaveLength(index + 1);
+    }
+    expect(record.transcript.map(item => item.text).join(' ')).not.toContain('482913');
+    conn.callbacks.onOutputComplete?.();
+    conn.callbacks.onTranscript({ participantId: 'model', provider: 'fake', kind: 'assistant', role: 'arbio-station', language: 'en', text: 'Check Stay & access.', sourceIds: [], delivery: 'generated', modeEpoch: record.modeEpoch, final: true });
+    expect(record.transcript.at(-1)?.text).toBe('Check Stay & access.');
+  } finally { await controller.shutdown(); }
 });
 
-it('accumulates fragmented code captions before releasing PCM', async () => {
-  const { providers, context, controller, events } = setup();
-  context.guardModelText = (_session, text) => redactCodes(text);
-  const { record } = await joined(controller);
-  const conn = providers.open('voice')[0]!;
-  for (const [index, text] of ['Your code is ', '482', '913'].entries()) {
-    conn.callbacks.onTranscript({ participantId: 'model', provider: 'fake', kind: 'assistant', role: 'arbio-station', language: 'en', text, sourceIds: [], delivery: 'generated', modeEpoch: record.modeEpoch, final: index === 2 });
-    conn.callbacks.onAudio({ pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: record.modeEpoch, recipient: 'guest', source: 'arbio-station' });
-  }
-  conn.callbacks.onOutputComplete?.();
-  expect(events.audio).toHaveLength(0);
-  expect(conn.interrupts).toBeGreaterThan(0);
-  expect(record.transcript.map(item => item.text).join(' ')).not.toContain('482913');
-  await controller.shutdown();
-});
-
-it('drops protected speech when the guest stops it before the output boundary', async () => {
+it('stops subsequent streamed PCM when the guest interrupts before output completion', async () => {
   const { providers, context, controller, events } = setup();
   context.guardModelText = (_session, text) => redactCodes(text);
   const { runtime, record } = await joined(controller);
-  const conn = providers.open('voice')[0]!;
-  conn.callbacks.onTranscript({ participantId: 'model', provider: 'fake', kind: 'assistant', role: 'arbio-station', language: 'en', text: 'The team is reviewing it.', sourceIds: [], delivery: 'generated', modeEpoch: record.modeEpoch, final: true });
-  conn.callbacks.onAudio({ pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: record.modeEpoch, recipient: 'guest', source: 'arbio-station' });
-  runtime.stop('guest');
-  conn.callbacks.onOutputComplete?.();
-  expect(events.audio).toHaveLength(0);
-  expect(record.transcript.map(item => item.text).join(' ')).not.toContain('For your security');
-  await controller.shutdown();
+  try {
+    const conn = providers.open('voice')[0]!;
+    const pcm = { pcm: new Uint8Array(100), sampleRate: 24000, modeEpoch: epochOf(record), recipient: 'guest' as const, source: 'arbio-station' as const };
+    conn.callbacks.onAudio(pcm);
+    expect(events.audio).toHaveLength(1);
+    runtime.stop('guest');
+    conn.callbacks.onAudio(pcm);
+    conn.callbacks.onOutputComplete?.();
+    expect(events.audio).toHaveLength(1);
+    expect(events.stopped).toContain(record.modeEpoch);
+  } finally { await controller.shutdown(); }
 });
+
+function epochOf(record: { modeEpoch: number }): number { return record.modeEpoch; }

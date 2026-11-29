@@ -50,7 +50,8 @@ type SlotKind = 'voice' | 'stt' | 'translation';
 interface Slot<T> {
   key: string; kind: SlotKind; role: SourceRole; participantId: string; epoch: number; gen: number; conn: T | null; closed: boolean;
   connectedAt?: number;
-  protectedOutput?: { text: string; final: boolean; blocked: boolean; denied?: boolean; bytes: number; audio: OutboundAudio[] };
+  /** Accumulate caption deltas for text redaction; never gate native audio. */
+  outputCaption?: string;
   /** Set by a participant stop: this generation's output stream is halted (see LIMITS.stopSuppressMs). */
   haltStartedAt?: number;
   haltUntil?: number;
@@ -60,7 +61,6 @@ interface Slot<T> {
 
 const other = (role: SourceRole): SourceRole => (role === 'guest' ? 'human' : 'guest');
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-const CODE_WITHHELD_LINE = 'For your security, I cannot read access codes aloud. Please check the secure guest app.';
 const LABEL: Record<SourceRole, string> = { guest: 'guest', human: 'human' };
 
 const providerItemSchema = z.object({
@@ -345,7 +345,6 @@ export class SessionRuntime {
 
   private voice: Slot<VoiceConnection> | null = null;
   private readonly stt = new Map<SourceRole, Slot<TranscriptionConnection>>();
-  private readonly protectedSpeeches = new Map<() => void, SourceRole>();
   private readonly translators = new Map<SourceRole, Slot<TranslationConnection>>();
   private readonly health = new Map<string, ProviderHealth>();
   private readonly resourceGaps = new Map<string, string>();
@@ -543,7 +542,7 @@ export class SessionRuntime {
     return {
       onTranscript: item => { try { this.onProviderTranscript(slot, item); } catch { this.warn('Dropped malformed provider transcript.'); } },
       onAudio: audio => { try { this.onProviderAudio(slot, audio); } catch { this.warn('Dropped malformed provider audio.'); } },
-      onOutputComplete: () => this.completeProtectedOutput(slot),
+      onOutputComplete: () => { if (this.isLive(slot)) delete slot.outputCaption; },
       onHealth: health => {
         if (!this.isLive(slot)) return;
         try {
@@ -878,7 +877,6 @@ export class SessionRuntime {
   private interruptOutputs(recipients: SourceRole[], slots: Slot<unknown>[], onlySlotPartials: boolean): void {
     const record = this.record();
     if (!record || record.status !== 'active') return;
-    for (const [cancel, recipient] of this.protectedSpeeches) if (recipients.includes(recipient)) cancel();
     const affected = (item: { kind: string; recipient?: string }): boolean =>
       (item.kind === 'assistant' || item.kind === 'translation') && recipients.includes(item.recipient as SourceRole);
     const gens = new Set(slots.map(slot => `${slot.gen}:`));
@@ -892,7 +890,6 @@ export class SessionRuntime {
       }
     }
     for (const slot of slots) {
-      if (slot.protectedOutput) { slot.protectedOutput.blocked = true; slot.protectedOutput.denied = false; slot.protectedOutput.audio = []; }
       // No further audio may be labelled with the slot's latest item. Its delivery is not
       // rewritten here: in-flight items were handled above, and a final item's real playback
       // outcome is reported by the recipient client (or by the provider's interrupted flush).
@@ -920,7 +917,6 @@ export class SessionRuntime {
   private teardown(finalise: boolean, actor: EventActor, reason: string): Promise<void> {
     if (this.endPromise) return this.endPromise;
     this.ended = true;
-    for (const cancel of this.protectedSpeeches.keys()) cancel();
     this.supervisorPending = null;
     this.replyOwed = false;
     this.clearMissedVadTimer();
@@ -1133,16 +1129,13 @@ export class SessionRuntime {
     if (generated && (item.modeEpoch !== slot.epoch || slot.epoch !== record.modeEpoch)) { this.stats.staleOutputsDropped += 1; return; }
 
     if (generated && (item.kind === 'assistant' || item.kind === 'translation') && this.context.guardModelText) {
-      const state = slot.protectedOutput ??= { text: '', final: false, blocked: false, bytes: 0, audio: [] };
       // Providers normally send cumulative captions; also handle delta-only chunks.
-      state.text = item.text.startsWith(state.text) ? item.text : state.text + item.text;
-      state.final = item.final;
-      if (state.text.length > LIMITS.maxTextLength || this.guardText(state.text) !== state.text) this.blockProtectedOutput(slot);
-      state.text = state.text.slice(0, LIMITS.maxTextLength);
+      const previous = slot.outputCaption ?? '';
+      slot.outputCaption = (item.text.startsWith(previous) ? item.text : previous + item.text).slice(0, LIMITS.maxTextLength);
     }
     let entry: NewTranscriptItem;
     // Model output and recognised speech pass the code guard before they reach the transcript.
-    const common = { text: this.guardText(generated ? slot.protectedOutput?.text ?? item.text : item.text), final: item.final, sourceIds: [] as string[], provider: safe(item.provider ?? slot.kind, 80) };
+    const common = { text: this.guardText(generated ? slot.outputCaption ?? item.text : item.text), final: item.final, sourceIds: [] as string[], provider: safe(item.provider ?? slot.kind, 80) };
     if (slot.kind === 'stt' || (slot.kind === 'voice' && item.kind === 'original')) {
       if (item.kind !== 'original') return;
       if (slot.kind === 'voice' && this.stt.get('guest')?.conn) return; // dedicated STT is authoritative
@@ -1176,7 +1169,7 @@ export class SessionRuntime {
     if (item.endMs !== undefined) entry.endMs = item.endMs;
     const output = entry.kind === 'assistant' || entry.kind === 'translation';
     // A provider may only weaken a delivery claim (its own interrupted flush), never strengthen it.
-    const providerInterrupted = output && (item.delivery === 'interrupted' || slot.protectedOutput?.blocked === true);
+    const providerInterrupted = output && item.delivery === 'interrupted';
     if (providerInterrupted) entry.delivery = 'interrupted';
 
     const key = `${slot.gen}:${entry.kind}:${entry.role}`;
@@ -1214,13 +1207,6 @@ export class SessionRuntime {
         else this.suppressedItems.add(created.id);
       }
     }
-    if (output && slot.protectedOutput?.blocked) {
-      entry.delivery = 'interrupted';
-      if (committedId) {
-        this.suppressedItems.add(committedId);
-        this.store.setDelivery(this.sessionId, committedId, 'interrupted', 'system');
-      }
-    }
     if (finalTranscriptItem) this.emitSpeechTrace(finalTranscriptItem);
     if (committedId && providerInterrupted) {
       // The interrupted turn is over: later audio must not be labelled (and dropped) as part of it.
@@ -1229,11 +1215,7 @@ export class SessionRuntime {
       const mapped = this.slotItems.get(slot.gen);
       if (mapped !== undefined && this.suppressedItems.has(mapped)) this.slotItems.delete(slot.gen);
     } else if (committedId && output) this.slotItems.set(slot.gen, committedId);
-    if (output && slot.kind === 'translation' && entry.final && this.context.guardModelText && item.delivery !== 'interrupted') {
-      const denied = slot.protectedOutput?.blocked;
-      delete slot.protectedOutput;
-      if (!denied) void this.speakGuardedLine(entry.text, entry.recipient as SourceRole, slot.epoch);
-    }
+    if (output && entry.final) delete slot.outputCaption;
     if (entry.final && entry.kind === 'original' && entry.role === 'guest' && committedId && entry.text.trim()) {
       this.requestGuidance({ role: 'guest', text: entry.text, triggerItemId: committedId, reply: false });
       if (record.mode === 'ai' && entry.provider === 'gradium-stt') {
@@ -1303,18 +1285,7 @@ export class SessionRuntime {
       if (record.mode !== 'translated' || audio.recipient !== other(slot.role)) return;
       recipient = other(slot.role); source = 'translation';
     }
-    // Native duplex translation has no per-utterance PCM boundary. Speak only guarded
-    // final text using a separate speech connection; never release its original PCM.
-    if (this.context.guardModelText && slot.kind === 'translation') return;
-    if (this.context.guardModelText) {
-      const state = slot.protectedOutput ??= { text: '', final: false, blocked: false, bytes: 0, audio: [] };
-      if (state.blocked) return;
-      state.bytes += audio.pcm.byteLength;
-      // Fail closed on an absent boundary or unbounded utterance.
-      if (state.bytes > 8_000_000) { this.blockProtectedOutput(slot); return; }
-      state.audio.push({ ...audio, pcm: audio.pcm.slice(), recipient, source });
-      return;
-    }
+    // Native PCM streams immediately. The code guard applies only to text surfaces.
     this.forwardProviderAudio(slot, { ...audio, recipient, source });
   }
 
@@ -1347,85 +1318,6 @@ export class SessionRuntime {
     }
     this.stats.outboundAudio += 1;
     this.sink.audio(this.sessionId, out);
-  }
-
-  private blockProtectedOutput(slot: Slot<unknown>): void {
-    const state = slot.protectedOutput;
-    if (!state || state.blocked) return;
-    state.blocked = true;
-    state.denied = true;
-    state.audio = [];
-    const recipient = slot.kind === 'voice' ? 'guest' : other(slot.role);
-    this.sink.stopped(this.sessionId, slot.epoch, [recipient]);
-    try { (slot.conn as VoiceConnection | null)?.interrupt(); } catch { /* PCM remains blocked */ }
-    if (slot.kind === 'translation') {
-      this.store.appendTranscript(this.sessionId, {
-        participantId: 'arbio-station', role: 'arbio-station', kind: 'translation', language: 'en', text: CODE_WITHHELD_LINE,
-        sourceIds: [], delivery: 'generated', recipient, provider: 'code-guard', modeEpoch: slot.epoch, final: true,
-      });
-      void this.speakGuardedLine(CODE_WITHHELD_LINE, recipient, slot.epoch);
-    }
-  }
-
-  private completeProtectedOutput(slot: Slot<unknown>): void {
-    if (!this.isLive(slot)) return;
-    const state = slot.protectedOutput;
-    if (!state) return;
-    delete slot.protectedOutput;
-    if (!state.blocked && state.final && state.text.trim()) {
-      for (const audio of state.audio) this.forwardProviderAudio(slot, audio);
-    } else if (slot.kind === 'voice' && (state.denied || (!state.blocked && state.audio.length))) {
-      // Only this safe text is sent to the replacement speaker, never rejected PCM.
-      this.stationLine(CODE_WITHHELD_LINE);
-    }
-  }
-
-  private async speakGuardedLine(line: string, recipient: SourceRole, epoch: number): Promise<void> {
-    const record = this.record();
-    if (this.ended || !record || record.status !== 'active' || record.modeEpoch !== epoch) return;
-    // A newer translated line replaces any still-generating speech for this recipient.
-    for (const [cancel, target] of this.protectedSpeeches) if (target === recipient) cancel();
-    const safeLine = this.guardText(line);
-    let text = '';
-    let final = false;
-    let rejected = false;
-    let bytes = 0;
-    const audio: OutboundAudio[] = [];
-    let connection: VoiceConnection | undefined;
-    let finished = false;
-    const finish = () => { finished = true; clearTimeout(timer); this.protectedSpeeches.delete(finish); void connection?.close().catch(() => undefined); };
-    this.protectedSpeeches.set(finish, recipient);
-    const timer = setTimeout(finish, 30_000);
-    timer.unref?.();
-    try {
-      connection = await this.providers.connectVoice(recipient === 'guest' ? record.language : record.humanLanguage, epoch, {
-        onTranscript: item => {
-          if (item.kind !== 'assistant' || finished) return;
-          text = item.text.startsWith(text) ? item.text : text + item.text;
-          final = item.final;
-          if (this.guardText(text) !== text) { rejected = true; audio.length = 0; }
-        },
-        onAudio: frame => {
-          if (finished || rejected || !(frame.pcm instanceof Uint8Array) || frame.modeEpoch !== epoch || ![16000, 24000, 48000].includes(frame.sampleRate)) return;
-          bytes += frame.pcm.byteLength;
-          if (bytes > 8_000_000) { rejected = true; audio.length = 0; return; }
-          audio.push({ ...frame, pcm: frame.pcm.slice(), recipient, source: 'translation' });
-        },
-        onOutputComplete: () => {
-          const current = this.record();
-          if (!finished && !rejected && final && text.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase() === safeLine.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase() && current?.status === 'active' && current.modeEpoch === epoch && current.mode === 'translated') {
-            for (const frame of audio) this.sink.audio(this.sessionId, frame);
-          }
-          finish();
-        },
-        onHealth: () => undefined,
-        onError: () => finish(),
-        onInterrupted: () => { rejected = true; audio.length = 0; },
-      });
-      if (finished) { await connection.close(); return; }
-      if (connection.announce) connection.announce(safeLine, epoch);
-      else connection.sendText(`Read this message verbatim: ${safeLine}`);
-    } catch { finish(); this.warn('Guarded translation speech unavailable.'); }
   }
 
   private onProviderError(slot: Slot<unknown>, error: { code: string; message: string }): void {

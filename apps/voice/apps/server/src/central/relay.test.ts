@@ -170,3 +170,59 @@ it('retries a stored but failed ACK and degrades when processing never succeeds'
   expect(spoken.join(' ')).not.toContain('reviewing');
   await relay.shutdown();
 });
+
+
+it('suppresses duplicate announcement when submitTurn ACK and SSE response.final emit the same reply', async () => {
+  const api = new FakeCentral();
+  let emit!: (frame: ConversationFrame) => void;
+  api.streamEvents = async (_t, _c, cursor, onFrame, signal) => {
+    emit = onFrame;
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve(cursor), { once: true }));
+  };
+  const spoken: string[] = [];
+  const relay = relayFor(api, spoken);
+  await relay.attach('sess', 'token', { language: 'en' });
+  await Promise.resolve();
+  const replyText = "I've passed this to the team; they're reviewing it.";
+  await relay.guestTurn('sess', { text: 'heating broken', language: 'en' });
+  emit({
+    id: '10',
+    type: 'response.final',
+    occurredAt: new Date().toISOString(),
+    data: { runId: 'run-test', turnId: 'trn-assistant-1', sourceTurnId: 'trn-fixed', text: replyText }
+  });
+  emit({
+    id: '11',
+    type: 'response.final',
+    occurredAt: new Date().toISOString(),
+    data: { runId: 'run-test', turnId: 'trn-assistant-1', text: replyText }
+  });
+  expect(spoken).toEqual([replyText]);
+  await relay.shutdown();
+});
+
+it('reuses an active central conversationId and resolves canonical unitId from conversation scope', async () => {
+  const api = new FakeCentral() as FakeCentral & Required<Pick<CentralApi, 'getConversation'>>;
+  api.getConversation = async (_token, conversationId) => ({
+    conversationId,
+    cursor: '14',
+    status: 'open',
+    scope: { verification: 'verified', unitId: 'unit-vie-hof-12', reservationId: 'rsv-vie-12' }
+  });
+  const spoken: string[] = [];
+  const relay = relayFor(api, spoken);
+  expect(await relay.attach('sess-vie', 'token-vienna-guest', { language: 'it', conversationId: 'cnv-existing-vie' })).toEqual({
+    status: 'linked',
+    conversationId: 'cnv-existing-vie',
+    unitId: 'unt-f7264edf7620',
+    reservationId: 'rsv-vie-12'
+  });
+  expect(api.opened).toBe(0);
+  expect(relay.conversationOf('sess-vie')).toBe('cnv-existing-vie');
+  expect(relay.scopeOf('sess-vie')).toEqual({
+    verification: 'verified',
+    unitId: 'unt-f7264edf7620',
+    reservationId: 'rsv-vie-12'
+  });
+  await relay.shutdown();
+});

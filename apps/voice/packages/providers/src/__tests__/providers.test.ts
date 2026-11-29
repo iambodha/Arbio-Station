@@ -1031,6 +1031,8 @@ describe('Gradium Original STT adapter (connectTranscription)', () => {
     });
 
     socket.serverSend({ type: 'end_text', stop_s: 1.95 });
+    expect(rec.transcripts.every((item) => !item.final)).toBe(true);
+    socket.serverSend({ type: 'flushed' });
     expect(rec.transcripts.at(-1)).toMatchObject({
       text: "Bonjour, l'eau est froide",
       startMs: 400,
@@ -1195,7 +1197,7 @@ describe('Gradium Original STT adapter (connectTranscription)', () => {
 });
 
 describe('Gradium Native S2S Speech Translation adapter (connectTranslation)', () => {
-  it('requires an explicit Italian voice and accepts the configured override', async () => {
+  it('supports Italian target language out of the box and accepts a configured Italian voice override', async () => {
     const options = {
       sourceLanguage: 'en', targetLanguage: 'it', sourceRole: 'human', participantId: 'human-en', modeEpoch: 8,
     } as const;
@@ -1204,15 +1206,20 @@ describe('Gradium Native S2S Speech Translation adapter (connectTranslation)', (
       queueMicrotask(() => ws.serverOpen());
       return ws;
     });
-    await expect(connectTranslation(makeConfig(), options, createCallbackRecorder().callbacks, {
+    const defaultTx = await connectTranslation(makeConfig(), options, createCallbackRecorder().callbacks, {
       createWebSocket,
-    })).rejects.toMatchObject({ code: 'TRANSLATION_INVALID_OPTIONS' });
-    expect(createWebSocket).not.toHaveBeenCalled();
+    });
+    expect(createWebSocket.mock.results[0]!.value.sent[0]).toMatchObject({
+      voice_id: GRADIUM_TARGET_VOICES.it,
+      json_config: { target_language: 'it' },
+    });
+    await defaultTx.close();
+
     const tx = await connectTranslation(
       { ...makeConfig(), gradiumVoices: { it: 'configured_italian_voice' } },
       options, createCallbackRecorder().callbacks, { createWebSocket },
     );
-    expect(createWebSocket.mock.results[0]!.value.sent[0]).toMatchObject({
+    expect(createWebSocket.mock.results[1]!.value.sent[0]).toMatchObject({
       voice_id: 'configured_italian_voice', json_config: { target_language: 'it' },
     });
     await tx.close();
@@ -1303,6 +1310,7 @@ describe('Gradium Native S2S Speech Translation adapter (connectTranslation)', (
       en: 'vjFyp2BcCyTlUmYb',
       de: 'KTGOT2zKx4qk7BbF',
       fr: 'm8gFF1h4OyN25fRO',
+      it: 'm8gFF1h4OyN25fRO',
     });
 
     // Direction independence: g2hWs has NOT even sent `ready` yet (stalled), while h2gWs streams freely!

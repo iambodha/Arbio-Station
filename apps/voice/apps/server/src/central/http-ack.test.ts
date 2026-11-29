@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it, vi } from 'vitest';
-import { createCentralApi } from './client';
+import { createCentralApi, DEFAULT_CENTRAL_TIMEOUT_MS } from './client';
 import { CentralRelay } from './relay';
 
 // Exercise the real HTTP adapter and relay together, with a delayed durable ACK.
@@ -42,7 +42,8 @@ describe('central turn HTTP acknowledgement boundary', () => {
     await relay.shutdown();
   });
 
-  it('refuses an HTTP 200 as a durable turn acknowledgement', async () => {
+  it('refuses an HTTP 200 as a durable turn acknowledgement and uses a 45s default timeout', async () => {
+    expect(DEFAULT_CENTRAL_TIMEOUT_MS).toBe(45_000);
     const api = createCentralApi({ baseUrl: 'http://central.test', fetch: async () => Response.json({ accepted: true }) });
     await expect(api.submitTurn('guest-token', 'cnv-test', {
       schemaVersion: 1, turnId: 'trn-1', revision: 1, speaker: 'guest',

@@ -58,13 +58,24 @@ export class CentralError extends Error {
   }
 }
 
+export interface CentralConversationScope {
+  readonly verification?: 'verified' | 'unverified' | 'staff';
+  readonly reservationId?: string | null;
+  readonly unitId?: string | null;
+  readonly propertyId?: string | null;
+}
+
 export interface OpenedConversation {
   readonly conversationId: string;
   readonly cursor: string;
+  readonly status?: string;
   readonly unitId?: string | null;
   readonly reservationId?: string | null;
   readonly verification?: 'verified' | 'unverified' | 'staff';
+  readonly scope?: CentralConversationScope;
 }
+
+export type CentralOpenedConversation = OpenedConversation;
 
 export interface CentralApi {
   openConversation(
@@ -76,6 +87,8 @@ export interface CentralApi {
       readonly clientRef?: string;
     },
   ): Promise<OpenedConversation>;
+  getConversation?(guestToken: string, conversationId: string): Promise<OpenedConversation>;
+  getGuestStay?(guestToken: string): Promise<Record<string, unknown> | null>;
   submitTurn(guestToken: string, conversationId: string, body: SubmitTurnBody): Promise<TurnAck>;
   endConversation(guestToken: string, conversationId: string, reason: string): Promise<void>;
   /**
@@ -99,12 +112,32 @@ export interface CentralApiOptions {
   readonly timeoutMs?: number;
 }
 
+export const DEFAULT_CENTRAL_TIMEOUT_MS = 45_000;
+
 const ORIGINLESS = { accept: 'application/json' } as const;
+
+function buildOpenedConversation(
+  conversationId: string,
+  cursor: string,
+  status?: string,
+  rawScope?: CentralConversationScope | null,
+): OpenedConversation {
+  const scope = rawScope ?? undefined;
+  return {
+    conversationId,
+    cursor,
+    ...(status ? { status } : {}),
+    ...(typeof scope?.unitId === 'string' && scope.unitId ? { unitId: scope.unitId } : {}),
+    ...(typeof scope?.reservationId === 'string' && scope.reservationId ? { reservationId: scope.reservationId } : {}),
+    ...(scope?.verification ? { verification: scope.verification } : {}),
+    ...(scope ? { scope } : {}),
+  };
+}
 
 export function createCentralApi(options: CentralApiOptions): CentralApi {
   const base = options.baseUrl.replace(/\/+$/, '');
   const doFetch = options.fetch ?? fetch;
-  const timeoutMs = options.timeoutMs ?? 20_000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CENTRAL_TIMEOUT_MS;
 
   const call = async <T>(
     guestToken: string,
@@ -148,14 +181,7 @@ export function createCentralApi(options: CentralApiOptions): CentralApi {
   return {
     async openConversation(guestToken, body) {
       const created = await call<{
-        conversation: {
-          id: string;
-          scope?: {
-            verification?: 'verified' | 'unverified' | 'staff';
-            unitId?: string | null;
-            reservationId?: string | null;
-          } | null;
-        };
+        conversation: { id: string; status?: string; scope?: CentralConversationScope | null };
         eventsCursor: string;
       }>(
         guestToken,
@@ -165,14 +191,49 @@ export function createCentralApi(options: CentralApiOptions): CentralApi {
         `open:${body.provider?.sessionRef ?? body.clientRef ?? Date.now()}`,
         201,
       );
-      const scope = created.conversation.scope ?? undefined;
-      return {
-        conversationId: created.conversation.id,
-        cursor: created.eventsCursor,
-        ...(typeof scope?.unitId === 'string' && scope.unitId ? { unitId: scope.unitId } : {}),
-        ...(typeof scope?.reservationId === 'string' && scope.reservationId ? { reservationId: scope.reservationId } : {}),
-        ...(scope?.verification ? { verification: scope.verification } : {}),
-      };
+      return buildOpenedConversation(
+        created.conversation.id,
+        created.eventsCursor,
+        created.conversation.status,
+        created.conversation.scope,
+      );
+    },
+    async getConversation(guestToken, conversationId) {
+      const encoded = encodeURIComponent(conversationId);
+      try {
+        const statusRes = await call<{
+          conversation: { id: string; status?: string; scope?: CentralConversationScope | null };
+          cursor?: string;
+        }>(guestToken, 'GET', `/v1/conversations/${encoded}/status`, undefined, null, 200);
+        return buildOpenedConversation(
+          statusRes.conversation.id,
+          typeof statusRes.cursor === 'string' ? statusRes.cursor : '0',
+          statusRes.conversation.status,
+          statusRes.conversation.scope,
+        );
+      } catch (error) {
+        if (!(error instanceof CentralError) || error.status !== 404) throw error;
+      }
+      const conv = await call<{ id: string; status?: string; scope?: CentralConversationScope | null }>(
+        guestToken,
+        'GET',
+        `/v1/conversations/${encoded}`,
+        undefined,
+        null,
+        200,
+      );
+      return buildOpenedConversation(conv.id, '0', conv.status, conv.scope);
+    },
+    async getGuestStay(guestToken) {
+      const stay = await call<Record<string, unknown>>(
+        guestToken,
+        'GET',
+        '/v1/guest/stay',
+        undefined,
+        null,
+        200,
+      );
+      return typeof stay === 'object' && stay !== null ? stay : null;
     },
     submitTurn(guestToken, conversationId, body) {
       return call<TurnAck>(

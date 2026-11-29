@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import type { ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-station/voice-contracts';
+import * as contextModule from '@arbio-station/context';
+import type { ServerEvent, SessionCreated, SessionSnapshot, VoiceContextResult, VoiceToolResult } from '@arbio-station/voice-contracts';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64, wifiSource, type FakeProviders } from '../../../packages/core/src/testing/fakes';
 import { createArbioStationServer, type ArbioStationServer } from './app';
@@ -9,6 +13,7 @@ import { CentralError, type CentralApi } from './central/client';
 import { CentralRelay } from './central/relay';
 import type { PacingClock } from './socket';
 import { capabilitiesFrom, GRADIUM_S2S_MODEL, loadServerConfig, providerConfigFrom } from './config';
+import { bindContext } from './wiring';
 
 const ORIGIN = 'http://localhost:5173';
 const running: ArbioStationServer[] = [];
@@ -947,5 +952,272 @@ describe('configuration', () => {
     expect(capabilitiesFrom(providerConfigFrom({ GOOGLE_API_KEY: 'dummy-google' }, config, undefined)).translation).toBe(false);
     expect(() => providerConfigFrom({ GEMINI_LIVE_MODEL: 'bad model/../x' }, config, undefined)).toThrow(/invalid format/);
     expect(providerConfigFrom({ GEMINI_SUPERVISOR_MODEL: 'dummy-supervisor-1' }, config, undefined).supervisorModel).toBe('dummy-supervisor-1');
+  });
+});
+
+describe('cross-unit grounding, Italian language, and VOICE_EXTENDED_TOOLS wiring', () => {
+  it('resolves Vienna Hofgarten Top 12 vs Berlin Kastanienhof 3B scope before Gemini Live connects and never leaks kastanienhof-3b', async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), 'arbio-voice-unit-grounding-'));
+    try {
+      const providers = createFakeProviders();
+      const capturedContexts: VoiceContextResult[] = [];
+      const capturedTools: VoiceToolResult[] = [];
+      const baseConnectVoice = providers.connectVoice.bind(providers);
+      providers.connectVoice = async (language, modeEpoch, callbacks) => {
+        const inner = await baseConnectVoice(language, modeEpoch, callbacks);
+        return {
+          ...inner,
+          provideContext: (_id, result) => { capturedContexts.push(result); },
+          provideToolResult: (_id, result) => { capturedTools.push(result); }
+        };
+      };
+      const context = await bindContext(contextModule, {
+        dataDir: join(tmpDir, 'context'),
+        voiceExtendedTools: true,
+        tavilyApiKey: 'tvly-test-dummy-key',
+        resolveStayStatus: async ({ sessionId }) => central.stayOf(sessionId)
+      });
+      // Default controller unit is kastanienhof-3b (production default) — Vienna guest must NEVER get it!
+      const controller = new SessionController({
+        providers,
+        context,
+        persistence: new MemoryPersistence(),
+        unitId: 'kastanienhof-3b',
+        webOrigin: ORIGIN
+      });
+      const fakeCentralApi: CentralApi = {
+        async openConversation(token) {
+          if (token.includes('vienna')) {
+            return {
+              conversationId: 'cnv-vienna-12',
+              cursor: '0',
+              scope: { verification: 'verified', unitId: 'hofgarten-top-12', reservationId: 'rsv-vie-12' }
+            };
+          }
+          if (token.includes('berlin-slug')) {
+            return {
+              conversationId: 'cnv-berlin-3b',
+              cursor: '0',
+              scope: { verification: 'verified', unitId: 'unit-ber-kas-3b', reservationId: 'rsv-ber-3b' }
+            };
+          }
+          return {
+            conversationId: 'cnv-unverified',
+            cursor: '0',
+            scope: { verification: 'unverified', unitId: null, reservationId: null }
+          };
+        },
+        async getConversation(_token, conversationId) {
+          return {
+            conversationId,
+            cursor: '5',
+            status: 'open',
+            scope: { verification: 'verified', unitId: 'unit-vie-hof-12', reservationId: 'rsv-vie-existing' }
+          };
+        },
+        async getGuestStay(token) {
+          if (token.includes('vienna')) {
+            return {
+              reservationId: 'rsv-vie-12',
+              stage: 'in_stay',
+              checkIn: '15:00',
+              checkOut: '10:00',
+              property: { name: 'Hofgarten Residenz', city: 'Wien' },
+              unit: { name: 'Hofgarten Penthouse', floorInfo: 'Top 12' },
+              wifi: { ssid: 'Hofgarten-PH', password: 'SECRET-NEVER-SPEAK-9999' }
+            };
+          }
+          return null;
+        },
+        async submitTurn(_token, conversationId, body) {
+          return {
+            accepted: true,
+            conversationId,
+            turnId: body.turnId,
+            revision: body.revision,
+            duplicate: false,
+            runId: null,
+            caseIds: [],
+            problemIds: [],
+            nextCursor: '1',
+            acknowledgement: null
+          };
+        },
+        async endConversation() {},
+        async streamEvents(_token, _conversationId, cursor, _onFrame, signal) {
+          return new Promise(resolve => signal.addEventListener('abort', () => resolve(cursor), { once: true }));
+        }
+      };
+      const central = new CentralRelay({
+        api: fakeCentralApi,
+        speaker: { say: (sessionId, text) => { controller.stationLine(sessionId, text); } },
+        sleep: async () => {}
+      });
+
+      const port = await freePort();
+      const app = createArbioStationServer({
+        controller,
+        central,
+        allowedOrigins: [ORIGIN],
+        allowedHosts: [`127.0.0.1:${port}`],
+        authTimeoutMs: 500
+      });
+      running.push(app);
+      await new Promise<void>(resolve => app.server.listen(port, '127.0.0.1', () => resolve()));
+
+      // 1. Vienna guest with Italian ('it'), Authorization Bearer header, and existing conversationId
+      const vieRes = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          authorization: 'Bearer guest_token_vienna_italiano_12345'
+        },
+        body: JSON.stringify({
+          language: 'it',
+          humanLanguage: 'de',
+          conversationId: 'cnv-existing-vienna',
+          unitId: 'Hofgarten Penthouse'
+        })
+      });
+      expect(vieRes.status).toBe(201);
+      const vieCreated = await vieRes.json() as {
+        session: SessionSnapshot;
+        tokens: { guest: string };
+        conversationId?: string;
+      };
+      expect(vieCreated.session.language).toBe('it');
+      expect(vieCreated.session.unitId).toBe('unt-f7264edf7620');
+      expect(vieCreated.session.reservationId).toBe('rsv-vie-existing');
+      expect(vieCreated.conversationId).toBe('cnv-existing-vienna');
+
+      const guestWs = await connect(port, vieCreated.session.id, vieCreated.tokens.guest);
+      await controller.runtime(vieCreated.session.id).settled();
+      const voiceConn = providers.open('voice')[0]!;
+      expect(voiceConn.options.language).toBe('it');
+
+      // Trigger get_house_context BEFORE any guest turn — must return Vienna Hofgarten (10:00 / Hofgarten-PH), NEVER Kastanienhof!
+      voiceConn.callbacks.onContextRequest?.({ id: 'ctx-vie-1', query: 'wifi router checkout time' });
+      await settle(60);
+      const houseResult = capturedContexts.at(-1);
+      expect(houseResult?.status).toBe('ok');
+      const combinedVie = JSON.stringify(houseResult?.sources ?? []);
+      expect(combinedVie).toMatch(/Hofgarten-PH|10:00/);
+      expect(combinedVie).not.toMatch(/Kastanienhof|10435/i);
+
+      // Extended tool get_stay_status works via wired executeVoiceTool and omits raw Wi-Fi password!
+      voiceConn.callbacks.onToolRequest?.({ id: 'tool-stay-1', name: 'get_stay_status', args: {} });
+      await settle(60);
+      const stayToolResult = capturedTools.at(-1);
+      expect(stayToolResult).toMatchObject({
+        status: 'ok',
+        data: expect.objectContaining({
+          propertyName: 'Hofgarten Residenz',
+          city: 'Wien',
+          checkOut: '10:00',
+          wifiNetworkName: 'Hofgarten-PH'
+        })
+      });
+      expect(JSON.stringify(stayToolResult)).not.toContain('SECRET-NEVER-SPEAK-9999');
+
+      // Extended tool pin_guest_card pins a companion card cleanly
+      voiceConn.callbacks.onToolRequest?.({
+        id: 'tool-pin-1',
+        name: 'pin_guest_card',
+        args: { title: 'Naschmarkt Cafés', body: '5 minutes walk from Hofgartengasse 12.', category: 'places' }
+      });
+      await guestWs.waitFor('snapshot', e => e.session.cards.some(c => c.title === 'Naschmarkt Cafés'));
+      guestWs.close();
+
+      // 2. Berlin guest with slug alias unit-ber-kas-3b resolves to kastanienhof-3b
+      const berRes = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN },
+        body: JSON.stringify({ guestToken: 'guest_token_berlin-slug_12345', language: 'de' })
+      });
+      expect(berRes.status).toBe(201);
+      const berCreated = await berRes.json() as { session: SessionSnapshot };
+      expect(berCreated.session.unitId).toBe('kastanienhof-3b');
+
+      // 3. Unverified guest token is rejected (401) and creates no session even if body claims kastanienhof-3b
+      const sessionsBeforeUnverified = controller.store.all().length;
+      const unvRes = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN },
+        body: JSON.stringify({ guestToken: 'guest_token_unverified_12345', unitId: 'kastanienhof-3b' })
+      });
+      expect(unvRes.status).toBe(401);
+      expect(controller.store.all()).toHaveLength(sessionsBeforeUnverified);
+      expect(await context.repository.search('wifi checkout', 'unverified-stay')).toEqual([]);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wires search_public_web and inspect_public_page in bindContext with unit neighborhood anchoring', async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), 'arbio-voice-tavily-wiring-'));
+    try {
+      const seenSearches: Array<{ query: string; country?: string }> = [];
+      const seenExtracts: Array<{ url: string; focusQuery?: string }> = [];
+      const context = await bindContext(
+        {
+          ...contextModule,
+          async searchPublicWeb(_cfg, query, opts) {
+            seenSearches.push({ query, ...(opts?.country ? { country: opts.country } : {}) });
+            return [{
+              id: 'tavily-cafe-1',
+              title: 'Café Savoy Wien',
+              unitId: 'public-web',
+              version: 'tavily-fast-v1',
+              excerpt: 'Classic Viennese coffee house on Linke Wienzeile near Naschmarkt.',
+              kind: 'web',
+              maySpeak: true,
+              mayDisplay: true,
+              url: 'https://example.com/savoy'
+            }];
+          },
+          async extractPublicPage(_cfg, url, opts) {
+            seenExtracts.push({ url, ...(opts?.focusQuery ? { focusQuery: opts.focusQuery } : {}) });
+            return [{
+              id: 'tavily-ext-1',
+              title: 'Café Savoy Opening Hours',
+              unitId: 'public-web',
+              version: 'tavily-extract-v1',
+              excerpt: 'Open Monday to Saturday 08:00 to 23:00.',
+              kind: 'web',
+              maySpeak: true,
+              mayDisplay: true,
+              url
+            }];
+          }
+        },
+        {
+          dataDir: join(tmpDir, 'context'),
+          voiceExtendedTools: true,
+          tavilyApiKey: 'tvly-test-key'
+        }
+      );
+
+      expect(context.executeVoiceTool).toBeTypeOf('function');
+      const webRes = await context.executeVoiceTool!({
+        sessionId: 'sess-1',
+        unitId: 'hofgarten-top-12',
+        request: { id: 'call-web-1', name: 'search_public_web', args: { query: 'best coffee house open morning', category: 'places' } }
+      });
+      expect(webRes.status).toBe('ok');
+      expect(seenSearches[0]?.query).toContain('Margareten 1050 Wien');
+      expect(seenSearches[0]?.country).toBe('austria');
+      expect(webRes.cards?.[0]?.title).toBe('Café Savoy Wien');
+
+      const pageRes = await context.executeVoiceTool!({
+        sessionId: 'sess-1',
+        unitId: 'hofgarten-top-12',
+        request: { id: 'call-page-1', name: 'inspect_public_page', args: { url: 'https://example.com/savoy', focus: 'opening hours' } }
+      });
+      expect(pageRes.status).toBe('ok');
+      expect(seenExtracts[0]).toEqual({ url: 'https://example.com/savoy', focusQuery: 'opening hours' });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

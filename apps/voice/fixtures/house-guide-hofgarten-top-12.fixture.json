@@ -1,0 +1,130 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC HOFGARTEN PENTHOUSE TOP 12 FIXTURE — guest-safe apartment guide for Hofgartengasse 12, 1050 Wien; no staff-private contacts or access codes",
+  "documents": [
+    {
+      "id": "fixture-house-guide-hofgarten-top-12-v1",
+      "title": "SYNTHETIC house guide — Hofgarten Residenz Penthouse Top 12",
+      "unitId": "unt-f7264edf7620",
+      "version": "fixture-house-guide/2026-11-hofgarten-top-12-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-hofgarten-top-12-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-and-apartment-identity",
+          "page": 1,
+          "heading": {
+            "en": "Welcome to Hofgarten Penthouse Top 12",
+            "de": "Willkommen im Hofgarten Penthouse Top 12",
+            "fr": "Bienvenue au Hofgarten Penthouse Top 12",
+            "it": "Benvenuti a Hofgarten Penthouse Top 12"
+          },
+          "text": {
+            "en": "Welcome to Hofgarten Residenz Penthouse Top 12 at Hofgartengasse 12, 1050 Wien (Margareten, near Naschmarkt). The 96 m² attic-floor (DG, 5th floor) penthouse has two bedrooms, two bathrooms, a living room, a kitchen and a roof terrace; take the lift to the 4th floor and walk up one final flight of stairs.",
+            "de": "Willkommen im Hofgarten Residenz Penthouse Top 12 in der Hofgartengasse 12, 1050 Wien (Margareten, nahe Naschmarkt). Das 96 m² große Dachgeschoss-Penthouse (5. Stock) hat zwei Schlafzimmer, zwei Badezimmer, Wohnzimmer, Küche und Dachterrasse; nimm den Aufzug bis in den 4. Stock und gehe eine Treppe hinauf.",
+            "fr": "Bienvenue au Hofgarten Residenz Penthouse Top 12, Hofgartengasse 12, 1050 Vienne (Margareten, près du Naschmarkt). Ce penthouse de 96 m² au dernier étage comprend deux chambres, deux salles de bain, un salon, une cuisine et un toit-terrasse; prenez l'ascenseur jusqu'au 4e étage puis montez un étage à pied.",
+            "it": "Benvenuti a Hofgarten Residenz Penthouse Top 12 in Hofgartengasse 12, 1050 Vienna (Margareten, vicino al Naschmarkt). L'attico di 96 m² all'ultimo piano dispone di due camere da letto, due bagni, soggiorno, cucina e terrazza panoramica; prendete l'ascensore fino al 4° piano e salite una rampa di scale."
+          },
+          "keywords": ["welcome", "hofgarten", "penthouse", "top 12", "vienna", "wien", "1050", "address", "lift", "elevator", "aufzug", "ascenseur", "ascensore", "layout"]
+        },
+        {
+          "id": "checkin-checkout-and-access",
+          "page": 1,
+          "heading": {
+            "en": "Check-in, check-out and smart-lock access",
+            "de": "Check-in, Check-out und Smart-Lock-Zugang",
+            "fr": "Arrivée, départ et serrure connectée",
+            "it": "Check-in, check-out e accesso smart lock"
+          },
+          "text": {
+            "en": "Standard check-in at Hofgarten Residenz is from 15:00 and standard check-out is by 10:00. Apartment Top 12 uses a smart-lock keypad next to the apartment door; check Stay & access in the Arbio app for your personal entry instructions. A backup key box is in the courtyard bike room on the left if the keypad ever fails — contact support for assistance.",
+            "de": "Der reguläre Check-in in der Hofgarten Residenz ist ab 15:00 Uhr und der Check-out bis 10:00 Uhr. Apartment Top 12 nutzt ein Smart-Lock-Tastenfeld neben der Wohnungstür; deine persönlichen Zugangsdaten findest du unter Stay & access in der Arbio-App. Falls das Tastenfeld ausfällt, gibt es im Fahrradraum im Innenhof links eine Ersatz-Schlüsselbox — wende dich dafür an den Support.",
+            "fr": "L'arrivée standard à Hofgarten Residenz se fait à partir de 15h00 et le départ standard avant 10h00. L'appartement Top 12 dispose d'un clavier connecté près de la porte; consultez Stay & access dans l'application Arbio pour vos instructions d'accès. Une boîte à clés de secours se trouve dans le local à vélos de la cour si nécessaire.",
+            "it": "Il check-in standard a Hofgarten Residenz è dalle 15:00 e il check-out standard è entro le 10:00. L'appartamento Top 12 utilizza un tastierino smart lock accanto alla porta; controlla Stay & access nell'app Arbio per i dettagli di accesso. Nel deposito bici del cortile è presente una cassetta di emergenza su assistenza del supporto."
+          },
+          "keywords": ["check-in", "checkin", "checkout", "check-out", "10:00", "15:00", "departure", "abreise", "départ", "partenza", "keypad", "smart lock", "door", "key box"]
+        },
+        {
+          "id": "wifi-network-and-router",
+          "page": 2,
+          "heading": {
+            "en": "Wi-Fi network and router location",
+            "de": "WLAN-Netzwerk und Router-Standort",
+            "fr": "Réseau Wi-Fi et emplacement du routeur",
+            "it": "Rete Wi-Fi e posizione del router"
+          },
+          "text": {
+            "en": "The apartment Wi-Fi network name (SSID) is Hofgarten-PH and the router is in the living room. For security, check Stay & access in the Arbio app to view and copy the Wi-Fi password.",
+            "de": "Der WLAN-Netzwerkname (SSID) lautet Hofgarten-PH; der Router steht im Wohnzimmer. Aus Sicherheitsgründen findest du das WLAN-Passwort zum Kopieren unter Stay & access in der Arbio-App.",
+            "fr": "Le nom du réseau Wi-Fi (SSID) est Hofgarten-PH et le routeur se trouve dans le salon. Consultez Stay & access dans l'application Arbio pour voir et copier le mot de passe Wi-Fi.",
+            "it": "Il nome della rete Wi-Fi (SSID) è Hofgarten-PH e il router si trova in soggiorno. Apri Stay & access nell'app Arbio per visualizzare e copiare la password Wi-Fi."
+          },
+          "keywords": ["wifi", "wi-fi", "wlan", "internet", "router", "hofgarten-ph", "password", "passwort", "mot de passe", "rete"]
+        },
+        {
+          "id": "heating-and-air-conditioning",
+          "page": 2,
+          "heading": {
+            "en": "Floor heating, Daikin air conditioning and fuse box",
+            "de": "Fußbodenheizung, Daikin-Klimaanlage und Sicherungskasten",
+            "fr": "Chauffage au sol, climatisation Daikin et tableau électrique",
+            "it": "Riscaldamento a pavimento, aria condizionata Daikin e quadro elettrico"
+          },
+          "text": {
+            "en": "Top 12 has underfloor heating as well as Daikin split air-conditioning units in the living room and Bedroom 1. The Daikin remote controls are kept in the drawer of the TV board; use the Mode button to switch between heating and cooling. The apartment fuse box is next to the entrance door.",
+            "de": "Top 12 verfügt über Fußbodenheizung sowie Daikin-Split-Klimageräte im Wohnzimmer und in Schlafzimmer 1. Die Fernbedienungen liegen in der Schublade des TV-Boards; mit der Mode-Taste wechselst du zwischen Heizen und Kühlen. Der Sicherungskasten befindet sich neben der Eingangstür.",
+            "fr": "Le Top 12 dispose d'un chauffage au sol ainsi que d'unités de climatisation Daikin dans le salon et la chambre 1. Les télécommandes sont dans le tiroir du meuble TV (bouton Mode pour chauffer ou refroidir). Le tableau électrique se trouve près de la porte d'entrée.",
+            "it": "Il Top 12 è dotato di riscaldamento a pavimento e climatizzatori split Daikin in soggiorno e nella camera 1. I telecomandi sono nel cassetto del mobile TV (tasto Mode per caldo o freddo). Il quadro elettrico è accanto alla porta d'ingresso."
+          },
+          "keywords": ["heating", "air conditioning", "ac", "daikin", "remote", "cooling", "floor heating", "klimaanlage", "heizung", "fußbodenheizung", "fuse box", "sicherungskasten", "riscaldamento", "aria condizionata"]
+        },
+        {
+          "id": "terrace-quiet-hours-and-house-rules",
+          "page": 3,
+          "heading": {
+            "en": "Roof terrace, quiet hours and no-pets policy",
+            "de": "Dachterrasse, Nachtruhe und Haustierregeln",
+            "fr": "Toit-terrasse, heures de calme et animaux",
+            "it": "Terrazza, orari di silenzio e animali domestici"
+          },
+          "text": {
+            "en": "Roof terrace furniture is stored away from November to March for winter weather protection. Strict building quiet hours apply from 22:00 to 06:00 — parties, events and loud outdoor sound are strictly prohibited out of respect for downstairs neighbours. Smoking and pets are not allowed in Top 12.",
+            "de": "Die Möbel der Dachterrasse sind von November bis März wettergeschützt eingelagert. Im gesamten Haus gilt strikte Nachtruhe von 22:00 bis 06:00 Uhr — Partys und laute Musik sind aus Rücksicht auf die Nachbarn untersagt. Rauchen und Haustiere sind in Top 12 nicht gestattet.",
+            "fr": "Le mobilier du toit-terrasse est rangé de novembre à mars. Les heures de calme strictes s'appliquent de 22h00 à 06h00; les fêtes et le bruit sur la terrasse sont interdits. Il est interdit de fumer et les animaux ne sont pas admis dans le Top 12.",
+            "it": "Gli arredi della terrazza panoramica sono riposti da novembre a marzo. Il silenzio notturno è obbligatorio dalle 22:00 alle 06:00; feste e musica alta sono vietate. Non è consentito fumare né portare animali domestici nel Top 12."
+          },
+          "keywords": ["terrace", "roof terrace", "dachterrasse", "terrazza", "quiet hours", "nachtruhe", "party", "pets", "dogs", "haustiere", "smoking", "winter"]
+        },
+        {
+          "id": "laundry-waste-and-luggage",
+          "page": 3,
+          "heading": {
+            "en": "Washer-dryer, waste bins and luggage lockers",
+            "de": "Waschtrockner, Mülltonnen und Gepäckschließfächer",
+            "fr": "Lave-linge séchant, poubelles et consignes à bagages",
+            "it": "Lavasciuga, rifiuti e deposito bagagli"
+          },
+          "text": {
+            "en": "A washer-dryer is located in Bathroom 2, and a Marshall Bluetooth speaker is in the living room. Household waste bins are in the ground-floor courtyard. Luggage cannot be left inside the stairwell or building before check-in or after check-out; public luggage lockers are available at Wien Hauptbahnhof, Wien Westbahnhof and near Naschmarkt.",
+            "de": "Ein Waschtrockner steht in Badezimmer 2, ein Marshall-Bluetooth-Lautsprecher im Wohnzimmer. Die Mülltonnen befinden sich im Innenhof im Erdgeschoss. Gepäck kann nicht im Haus abgestellt werden; öffentliche Schließfächer gibt es am Wien Hauptbahnhof, Wien Westbahnhof und nahe Naschmarkt.",
+            "fr": "Un lave-linge séchant se trouve dans la salle de bain 2 et une enceinte Bluetooth Marshall dans le salon. Les poubelles sont dans la cour. Les bagages ne peuvent pas être laissés dans l'immeuble; des consignes publiques existent à Wien Hauptbahnhof, Wien Westbahnhof et près du Naschmarkt.",
+            "it": "Una lavasciuga è disponibile nel bagno 2 e una cassa Bluetooth Marshall in soggiorno. I bidoni dei rifiuti sono nel cortile. Non è possibile lasciare bagagli nell'edificio; armadietti pubblici sono disponibili a Wien Hauptbahnhof, Wien Westbahnhof e vicino al Naschmarkt."
+          },
+          "keywords": ["laundry", "washer", "dryer", "washing machine", "waschtrockner", "lavasciuga", "trash", "rubbish", "müll", "luggage", "bags", "gepäck", "bagagli", "speaker"]
+        }
+      ]
+    }
+  ]
+}

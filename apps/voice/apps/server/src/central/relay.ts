@@ -1,6 +1,14 @@
 import { randomBytes } from 'node:crypto';
+import { resolveCanonicalUnitId, resolveUnitIdFromGuestStay } from '../../../../packages/context/src/units.js';
 import { redactCodes } from '../arbio/codeGuard.js';
-import { type CentralApi, CentralError, type ConversationFrame, type SubmitTurnBody, type TurnAck } from './client.js';
+import {
+  type CentralApi,
+  CentralError,
+  type ConversationFrame,
+  type OpenedConversation,
+  type SubmitTurnBody,
+  type TurnAck,
+} from './client.js';
 
 /**
  * Voice as a pure interface (W4, S2 contract): every FINAL guest turn goes to the central
@@ -58,12 +66,20 @@ export type AttachResult =
   | { readonly status: 'rejected' }
   | { readonly status: 'unavailable' };
 
+export interface ResolvedCentralScope {
+  readonly verification: 'verified' | 'unverified' | 'staff' | null;
+  readonly unitId: string | null;
+  readonly reservationId: string | null;
+}
+
 interface Link {
   readonly sessionId: string;
   readonly guestToken: string;
   readonly conversationId: string;
   readonly unitId: string | null;
   readonly reservationId: string | null;
+  scope: ResolvedCentralScope;
+  stayCache: Record<string, unknown> | null | undefined;
   language: string;
   cursor: string;
   readonly stream: AbortController;
@@ -72,6 +88,15 @@ interface Link {
   readonly caseIds: Set<string>;
   ended: boolean;
   readonly pendingTurns: Map<string, ConversationFrame[]>;
+  readonly ackTextByTurn: Map<string, string>;
+  readonly ackTextByRun: Map<string, string>;
+  readonly seenFrameIds: Set<string>;
+  readonly seenAssistantTurnIds: Set<string>;
+  lastSpokenNorm: string | null;
+}
+
+function normalizeSpokenLine(text: string): string {
+  return redactCodes(text).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 const LINES: Readonly<Record<string, { pending: string; degraded: string }>> = {
@@ -130,42 +155,98 @@ export class CentralRelay {
   }
 
   /**
-   * Opens the central conversation for a voice session with the guest's token. `rejected`: the
-   * API refused the credential (the session must not continue as that guest); `unavailable`:
-   * the API could not be reached (the caller decides; no turn is ever claimed as submitted).
+   * Opens (or re-attaches to) the central conversation for a voice session with the guest's token.
+   * `rejected`: the API refused the credential or returned an unverified caller (the session must
+   * not continue as that guest); `unavailable`: the API could not be reached.
    */
   async attach(
     sessionId: string,
     guestToken: string,
-    options: { readonly language: string; readonly channel?: 'voice' | 'web_chat' },
+    options: {
+      readonly language: string;
+      readonly channel?: 'voice' | 'web_chat';
+      readonly conversationId?: string;
+    },
   ): Promise<AttachResult> {
-    const existing = this.#links.get(sessionId);
-    if (existing) {
+    const existingLink = this.#links.get(sessionId);
+    if (existingLink) {
       return {
         status: 'linked',
-        conversationId: existing.conversationId,
-        unitId: existing.unitId,
-        reservationId: existing.reservationId,
+        conversationId: existingLink.conversationId,
+        unitId: existingLink.unitId,
+        reservationId: existingLink.reservationId,
       };
     }
     try {
-      const opened = await this.#api.openConversation(guestToken, {
-        channel: options.channel ?? 'voice',
-        language: options.language,
-        provider: { name: 'arbio_voice', sessionRef: sessionId },
-      });
-      if (opened.verification === 'unverified') {
+      let opened: OpenedConversation | null = null;
+      if (options.conversationId && this.#api.getConversation) {
+        try {
+          const existingConv = await this.#api.getConversation(guestToken, options.conversationId);
+          if (existingConv.status !== 'ended') {
+            opened = existingConv;
+          }
+        } catch (error) {
+          if (error instanceof CentralError && (error.status === 401 || error.status === 403)) {
+            throw error;
+          }
+          if (!(error instanceof CentralError && (error.status === 404 || error.status === 409))) {
+            throw error;
+          }
+        }
+      }
+      if (!opened) {
+        opened = await this.#api.openConversation(guestToken, {
+          channel: options.channel ?? 'voice',
+          language: options.language,
+          provider: { name: 'arbio_voice', sessionRef: sessionId },
+        });
+      }
+
+      let verification: ResolvedCentralScope['verification'] =
+        opened.verification ?? opened.scope?.verification ?? null;
+      if (verification === 'unverified') {
         await this.#api.endConversation(guestToken, opened.conversationId, 'unverified_caller').catch(() => undefined);
         return { status: 'rejected' };
       }
-      const unitId = typeof opened.unitId === 'string' && opened.unitId ? opened.unitId : null;
-      const reservationId = typeof opened.reservationId === 'string' && opened.reservationId ? opened.reservationId : null;
+
+      const rawUnit = opened.unitId ?? opened.scope?.unitId;
+      const rawReservation = opened.reservationId ?? opened.scope?.reservationId;
+      let unitId =
+        typeof rawUnit === 'string' && rawUnit.trim()
+          ? resolveCanonicalUnitId(rawUnit.trim())
+          : null;
+      let reservationId =
+        typeof rawReservation === 'string' && rawReservation.trim()
+          ? rawReservation.trim()
+          : null;
+      let stayCache: Record<string, unknown> | null | undefined = undefined;
+
+      if (!unitId && this.#api.getGuestStay) {
+        try {
+          stayCache = await this.#api.getGuestStay(guestToken);
+          const stayUnit = resolveUnitIdFromGuestStay(stayCache);
+          if (stayUnit) unitId = resolveCanonicalUnitId(stayUnit);
+          if (
+            !reservationId &&
+            typeof stayCache?.['reservationId'] === 'string' &&
+            stayCache['reservationId'].trim()
+          ) {
+            reservationId = stayCache['reservationId'].trim();
+          }
+          if (!verification && stayCache) verification = 'verified';
+        } catch {
+          stayCache = null;
+        }
+      }
+
       const link: Link = {
         sessionId,
         guestToken,
         conversationId: opened.conversationId,
         unitId,
         reservationId,
+        scope: { verification, unitId, reservationId },
+        stayCache,
         language: options.language,
         cursor: opened.cursor,
         stream: new AbortController(),
@@ -173,6 +254,11 @@ export class CentralRelay {
         caseIds: new Set(),
         ended: false,
         pendingTurns: new Map(),
+        ackTextByTurn: new Map(),
+        ackTextByRun: new Map(),
+        seenFrameIds: new Set(),
+        seenAssistantTurnIds: new Set(),
+        lastSpokenNorm: null,
       };
       this.#links.set(sessionId, link);
       void this.#follow(link);
@@ -191,6 +277,29 @@ export class CentralRelay {
 
   linked(sessionId: string): boolean {
     return this.#links.has(sessionId);
+  }
+
+  /** Authoritative reservation/unit scope resolved from the guest's central credential. */
+  scopeOf(sessionId: string): ResolvedCentralScope | null {
+    return this.#links.get(sessionId)?.scope ?? null;
+  }
+
+  /** Fetches (and caches per session) guest-safe stay metadata from `/v1/guest/stay` when available. */
+  async stayOf(sessionId: string): Promise<Record<string, unknown> | null> {
+    const link = this.#links.get(sessionId);
+    if (!link || link.ended) return null;
+    if (link.stayCache !== undefined) return link.stayCache;
+    if (!this.#api.getGuestStay) {
+      link.stayCache = null;
+      return null;
+    }
+    try {
+      link.stayCache = await this.#api.getGuestStay(link.guestToken);
+      return link.stayCache;
+    } catch {
+      link.stayCache = null;
+      return null;
+    }
   }
 
   /** The central conversation id of a session (operator/staff linking; never shown to guests). */
@@ -281,14 +390,19 @@ export class CentralRelay {
 
   #say(link: Link, text: string): void {
     if (link.ended) return;
+    const redacted = redactCodes(text);
+    const norm = normalizeSpokenLine(redacted);
+    if (!norm || link.lastSpokenNorm === norm) return;
+    link.lastSpokenNorm = norm;
     try {
-      this.#speaker.say(link.sessionId, redactCodes(text));
+      this.#speaker.say(link.sessionId, redacted);
     } catch {
       this.#warn('station line not delivered');
     }
   }
 
   async #submit(link: Link, body: SubmitTurnBody): Promise<void> {
+    link.lastSpokenNorm = null;
     let ack: TurnAck | null = null;
     let toldPending = false;
     for (let attempt = 0; ; attempt++) {
@@ -304,6 +418,7 @@ export class CentralRelay {
         const retryable = error instanceof CentralError && error.retryable;
         if (!retryable || attempt >= this.#delays.length) {
           this.#warn(`central turn not accepted (${error instanceof CentralError ? `${error.status ?? 'network'} ${error.type}` : 'error'})`);
+          link.pendingTurns.delete(body.turnId);
           // Honest: nothing was confirmed. 409 closed / 404 gone mean the session is over.
           if (!(error instanceof CentralError && (error.status === 409 || error.status === 404)))
             this.#say(link, relayLine('degraded', link.language));
@@ -317,7 +432,14 @@ export class CentralRelay {
       }
     }
     for (const caseId of ack.caseIds) link.caseIds.add(caseId);
-    if (ack.acknowledgement?.text) this.#say(link, ack.acknowledgement.text);
+    if (ack.acknowledgement?.text) {
+      const ackNorm = normalizeSpokenLine(ack.acknowledgement.text);
+      if (ackNorm) {
+        link.ackTextByTurn.set(body.turnId, ackNorm);
+        if (ack.runId) link.ackTextByRun.set(ack.runId, ackNorm);
+      }
+      this.#say(link, ack.acknowledgement.text);
+    }
     const held = link.pendingTurns.get(body.turnId) ?? [];
     link.pendingTurns.delete(body.turnId);
     for (const frame of held) this.#onFrame(link, frame);
@@ -354,24 +476,42 @@ export class CentralRelay {
       const held = source ? link.pendingTurns.get(source) : undefined;
       if (held) { if (held.length < 100) held.push(frame); return; }
     }
+    if (frame.id) {
+      if (link.seenFrameIds.has(frame.id)) return;
+      link.seenFrameIds.add(frame.id);
+    }
+    const alreadySpokenByAck = (line: string): boolean => {
+      const norm = normalizeSpokenLine(line);
+      if (!norm) return true;
+      const sourceTurnId = text('sourceTurnId');
+      if (sourceTurnId && link.ackTextByTurn.get(sourceTurnId) === norm) return true;
+      const runId = text('runId');
+      if (runId && link.ackTextByRun.get(runId) === norm) return true;
+      return false;
+    };
     switch (frame.type) {
       case 'case.linked':
         if (text('caseId')) link.caseIds.add(text('caseId')!);
         return;
       // Confirmed, guest-safe updates from asynchronous central work.
       case 'response.final': {
+        const assistantTurnId = text('turnId');
+        if (assistantTurnId) {
+          if (link.seenAssistantTurnIds.has(assistantTurnId)) return;
+          link.seenAssistantTurnIds.add(assistantTurnId);
+        }
         const line = text('text');
-        if (line) this.#say(link, line);
+        if (line && !alreadySpokenByAck(line)) this.#say(link, line);
         return;
       }
       case 'handoff.required': {
         const line = text('guestMessage');
-        if (line) this.#say(link, line);
+        if (line && !alreadySpokenByAck(line)) this.#say(link, line);
         return;
       }
       case 'run.failed': {
         const line = text('guestMessage');
-        if (line) this.#say(link, line);
+        if (line && !alreadySpokenByAck(line)) this.#say(link, line);
         return;
       }
       case 'conversation.ended':

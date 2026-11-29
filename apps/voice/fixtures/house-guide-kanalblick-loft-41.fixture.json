@@ -1,0 +1,62 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC KANALBLICK LOFT 4.1 FIXTURE — guest-safe apartment guide for Am Kanalbogen 7, 12047 Berlin; no staff-private contacts or access codes",
+  "documents": [
+    {
+      "id": "fixture-house-guide-kanalblick-loft-41-v1",
+      "title": "SYNTHETIC house guide — Kanalblick Loft 4.1",
+      "unitId": "unt-01c572fed84c",
+      "version": "fixture-house-guide/2026-11-kanalblick-loft-41-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-kanalblick-loft-41-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-checkin-checkout-and-parking",
+          "page": 1,
+          "heading": {
+            "en": "Welcome, check-in, 11:00 check-out and optional garage",
+            "de": "Willkommen, Check-in, Check-out um 11:00 Uhr und Tiefgarage",
+            "fr": "Bienvenue, arrivée, départ à 11h00 et garage optionnel",
+            "it": "Benvenuti, check-in, check-out alle 11:00 e garage opzionale"
+          },
+          "text": {
+            "en": "Welcome to Kanalblick Loft 4.1 on the 4th floor (left of the lift) at Am Kanalbogen 7, 12047 Berlin-Neukölln. Check-in is from 15:00 via the key box instructions in Stay & access in the Arbio app, and standard check-out is by 11:00. If you booked optional garage space no. 17, enter via Kanalgasse using the remote in the kitchen drawer left of the stove (leave the remote in the flat on departure).",
+            "de": "Willkommen im Kanalblick Loft 4.1 im 4. Stock (links vom Aufzug) am Kanalbogen 7, 12047 Berlin-Neukölln. Check-in ab 15:00 Uhr gemäß Schlüsselbox-Anleitung unter Stay & access in der Arbio-App, Check-out bis 11:00 Uhr. Bei gebuchtem Tiefgaragenplatz Nr. 17 erfolgt die Einfahrt über die Kanalgasse mit dem Handsender aus der Küchenschublade links neben dem Herd.",
+            "fr": "Bienvenue au Kanalblick Loft 4.1 au 4e étage (à gauche de l'ascenseur), Am Kanalbogen 7, 12047 Berlin-Neukölln. Arrivée dès 15h00 (voir Stay & access dans l'application Arbio) et départ avant 11h00. Si la place de garage n° 17 est réservée, l'entrée se fait par Kanalgasse avec la télécommande du tiroir gauche de la cuisine.",
+            "it": "Benvenuti a Kanalblick Loft 4.1 al 4° piano (a sinistra dell'ascensore) in Am Kanalbogen 7, 12047 Berlino-Neukölln. Check-in dalle 15:00 (vedi Stay & access nell'app Arbio) e check-out entro le 11:00. Se avete prenotato il posto auto n. 17 in garage, l'ingresso è da Kanalgasse con il telecomando nel cassetto della cucina a sinistra dei fornelli."
+          },
+          "keywords": ["kanalblick", "loft", "4.1", "berlin", "12047", "check-in", "checkout", "check-out", "11:00", "parking", "garage", "17", "lift"]
+        },
+        {
+          "id": "wifi-heating-and-appliances",
+          "page": 2,
+          "heading": {
+            "en": "Wi-Fi, floor heating, laundry status and basement trash",
+            "de": "WLAN, Fußbodenheizung, Wäschestatus und Müllraum im Keller",
+            "fr": "Wi-Fi, chauffage au sol, buanderie et local poubelles",
+            "it": "Wi-Fi, riscaldamento a pavimento, lavanderia e rifiuti"
+          },
+          "text": {
+            "en": "The Wi-Fi network is Kanalblick-41; both the router and the fuse box are inside the hallway cupboard (check Stay & access in the Arbio app for the Wi-Fi password). The loft has district floor heating, a Bosch dishwasher in the kitchen, extra towels in Bedroom 2's wardrobe, and waste bins in the basement. In the bathroom, the Miele dryer is operational while the Miele washing machine is temporarily out of service awaiting a replacement part.",
+            "de": "Das WLAN heißt Kanalblick-41; Router und Sicherungskasten befinden sich im Flurschrank (Passwort unter Stay & access in der Arbio-App). Das Loft hat Fernwärme-Fußbodenheizung, eine Bosch-Spülmaschine, Ersatzhandtücher im Schrank von Schlafzimmer 2 und Mülltonnen im Keller. Im Bad ist der Miele-Trockner betriebsbereit; die Miele-Waschmaschine wartet derzeit auf ein Ersatzteil.",
+            "fr": "Le réseau Wi-Fi est Kanalblick-41; le routeur et le tableau électrique sont dans le placard du couloir (mot de passe dans Stay & access). Chauffage au sol urbain, lave-vaisselle Bosch, serviettes supplémentaires dans l'armoire de la chambre 2 et poubelles au sous-sol. Le sèche-linge Miele fonctionne, tandis que le lave-linge attend une pièce de rechange.",
+            "it": "La rete Wi-Fi è Kanalblick-41; router e quadro elettrico sono nell'armadio del corridoio (password in Stay & access). Riscaldamento a pavimento, lavastoviglie Bosch, asciugamani extra nell'armadio della camera 2 e bidoni dei rifiuti nel seminterrato. In bagno l'asciugatrice Miele è funzionante mentre la lavatrice è temporaneamente fuori servizio in attesa di un ricambio."
+          },
+          "keywords": ["wifi", "wlan", "kanalblick-41", "heating", "floor heating", "washing machine", "dryer", "miele", "dishwasher", "towels", "trash", "basement", "fuse box"]
+        }
+      ]
+    }
+  ]
+}

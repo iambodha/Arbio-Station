@@ -1,0 +1,62 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC HOFGARTEN FAMILY 7 FIXTURE — guest-safe apartment guide for Hofgartengasse 12 Top 7, 1050 Wien; no staff-private contacts or access codes",
+  "documents": [
+    {
+      "id": "fixture-house-guide-hofgarten-top-7-v1",
+      "title": "SYNTHETIC house guide — Hofgarten Residenz Family Top 7",
+      "unitId": "unt-7c8c5824772c",
+      "version": "fixture-house-guide/2026-11-hofgarten-top-7-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-hofgarten-top-7-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-checkin-and-checkout",
+          "page": 1,
+          "heading": {
+            "en": "Welcome, check-in and 10:00 check-out",
+            "de": "Willkommen, Check-in und Check-out um 10:00 Uhr",
+            "fr": "Bienvenue, arrivée et départ à 10h00",
+            "it": "Benvenuti, check-in e check-out alle 10:00"
+          },
+          "text": {
+            "en": "Welcome to Hofgarten Family 7 (Top 7, 2nd floor facing the quiet courtyard) at Hofgartengasse 12, 1050 Wien. Check-in starts at 15:00 via the smart-lock keypad next to the door (see Stay & access in the Arbio app for your personal entry details) and check-out is by 10:00. Luggage cannot be stored in the building.",
+            "de": "Willkommen im Hofgarten Family 7 (Top 7, 2. Stock zum ruhigen Innenhof) in der Hofgartengasse 12, 1050 Wien. Check-in ist ab 15:00 Uhr über das Smart-Lock-Tastenfeld neben der Tür (Details unter Stay & access in der Arbio-App), Check-out bis 10:00 Uhr. Gepäck kann nicht im Gebäude gelagert werden.",
+            "fr": "Bienvenue à Hofgarten Family 7 (Top 7, 2e étage côté cour) au Hofgartengasse 12, 1050 Vienne. L'arrivée se fait dès 15h00 via le clavier connecté (voir Stay & access dans l'application Arbio) et le départ avant 10h00. Aucun dépôt de bagages n'est possible dans l'immeuble.",
+            "it": "Benvenuti a Hofgarten Family 7 (Top 7, 2° piano sul cortile interno) in Hofgartengasse 12, 1050 Vienna. Il check-in è dalle 15:00 tramite tastierino smart lock (vedi Stay & access nell'app Arbio) e il check-out è entro le 10:00. Non è possibile depositare bagagli nell'edificio."
+          },
+          "keywords": ["hofgarten", "family 7", "top 7", "vienna", "wien", "check-in", "checkout", "check-out", "10:00", "15:00", "luggage"]
+        },
+        {
+          "id": "wifi-heating-and-amenities",
+          "page": 2,
+          "heading": {
+            "en": "Wi-Fi, heating, laundry and family/pet amenities",
+            "de": "WLAN, Heizung, Wäsche sowie Familien- und Haustierausstattung",
+            "fr": "Wi-Fi, chauffage, linge et équipements famille/animaux",
+            "it": "Wi-Fi, riscaldamento, lavatrice e dotazioni famiglia/animali"
+          },
+          "text": {
+            "en": "The Wi-Fi network is Hofgarten-Top7 (router and fuse box in the hallway; check Stay & access in the Arbio app for the password). Heating runs on the building gas central heating system. A washing machine is in the bathroom, trash bins are in the courtyard, and a baby cot plus dog bowl and blanket are stored in the hallway storage room. One dog is welcome when registered (EUR 40 per-stay pet fee); quiet hours are 22:00 to 06:00.",
+            "de": "Das WLAN heißt Hofgarten-Top7 (Router und Sicherungskasten im Flur; Passwort unter Stay & access in der Arbio-App). Geheizt wird über die zentrale Hausheizung. Eine Waschmaschine steht im Bad, Mülltonnen im Hof, und Babybett sowie Hundenapf und Decke befinden sich im Abstellraum im Flur. Ein registrierter Hund ist erlaubt (40 EUR Gebühr pro Aufenthalt); Nachtruhe gilt von 22:00 bis 06:00 Uhr.",
+            "fr": "Le réseau Wi-Fi est Hofgarten-Top7 (routeur et tableau électrique dans le couloir; mot de passe dans Stay & access). Chauffage central au gaz, lave-linge dans la salle de bain, poubelles dans la cour, lit bébé et gamelle/couverture pour chien dans le débarras. Un chien enregistré est accepté (supplément de 40 EUR par séjour); calme de 22h00 à 06h00.",
+            "it": "La rete Wi-Fi è Hofgarten-Top7 (router e quadro elettrico in corridoio; password in Stay & access). Riscaldamento centralizzato a gas, lavatrice in bagno, rifiuti in cortile, lettino baby e ciotola/coperta per cani nel ripostiglio. È ammesso un cane registrato (supplemento 40 EUR per soggiorno); silenzio dalle 22:00 alle 06:00."
+          },
+          "keywords": ["wifi", "wlan", "hofgarten-top7", "heating", "heizung", "washing machine", "baby cot", "dog", "pet", "haustier", "quiet hours", "fuse box"]
+        }
+      ]
+    }
+  ]
+}

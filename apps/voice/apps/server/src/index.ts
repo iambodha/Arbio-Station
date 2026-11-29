@@ -35,7 +35,13 @@ async function main(): Promise<void> {
   const config = loadServerConfig(process.env);
   const providerConfig = providerConfigFrom(process.env, config, readVonagePrivateKey(config.vonagePrivateKeyPath));
   const providers = bindProviders(providersModule, providerConfig);
-  const contextOptions: { dataDir: string; qontextApiKey?: string; qontextApiUrl?: string } = { dataDir: join(config.dataDir, 'context') };
+  let central: CentralRelay | undefined;
+  const contextOptions: Parameters<typeof bindContext>[1] = {
+    dataDir: join(config.dataDir, 'context'),
+    ...(config.voiceExtendedTools ? { voiceExtendedTools: true } : {}),
+    ...(providerConfig.tavilyApiKey ? { tavilyApiKey: providerConfig.tavilyApiKey } : {}),
+    resolveStayStatus: ({ sessionId }) => (central ? central.stayOf(sessionId) : Promise.resolve(null))
+  };
   if (providerConfig.qontextApiKey) contextOptions.qontextApiKey = providerConfig.qontextApiKey;
   if (providerConfig.qontextApiUrl) contextOptions.qontextApiUrl = providerConfig.qontextApiUrl;
   const baseContext = await bindContext(contextModule, contextOptions);
@@ -53,7 +59,7 @@ async function main(): Promise<void> {
   controller.startSweeper();
 
   const centralUrl = centralUrlOf(process.env.ARBIO_API_URL);
-  const central = centralUrl
+  central = centralUrl
     ? new CentralRelay({
         api: createCentralApi({ baseUrl: centralUrl }),
         speaker: { say: (sessionId, text) => { controller.stationLine(sessionId, text); } },

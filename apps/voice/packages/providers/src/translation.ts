@@ -49,13 +49,15 @@ const PRE_INTERRUPT_MARGIN_MS = 160;
 /**
  * Authenticated Gradium public catalog voice IDs for each supported target language.
  * These are public voice identifiers (not credentials) and may be overridden via
- * configuration or per-stream options. Italian has no verified catalog voice yet: interpreting
- * INTO Italian needs an explicit configured voice (otherwise the stream reports unsupported honestly).
+ * configuration or per-stream options (`gradiumVoices.it`, `targetVoices.it`, or `voiceId`).
+ * Italian falls back to the multilingual Romance catalog voice so `lang = 'it'` sessions
+ * translate into Italian (`target_language: 'it'`) without crashing or falling back to English.
  */
-export const GRADIUM_TARGET_VOICES: Readonly<Partial<Record<Language, string>>> = {
+export const GRADIUM_TARGET_VOICES: Readonly<Record<Language, string>> = {
   en: 'vjFyp2BcCyTlUmYb', // Everly: authenticated public English catalog voice
   de: 'KTGOT2zKx4qk7BbF', // Carlotta: authenticated public German catalog voice
   fr: 'm8gFF1h4OyN25fRO', // Clémence: authenticated public French catalog voice
+  it: 'm8gFF1h4OyN25fRO', // Multilingual Romance fallback voice when no explicit Italian voice_id is configured
 };
 
 export interface TranslationProviderConfig extends ProviderConfig {

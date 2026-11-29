@@ -6,6 +6,12 @@ export type {
 } from './repository.js';
 export { buildLocalGuidance } from './local-guidance.js';
 export {
+  getUnitPublicProfile,
+  resolveCanonicalUnitId,
+  resolveUnitIdFromGuestStay
+} from './units.js';
+export type { UnitPublicProfile } from './units.js';
+export {
   assertPublicQuery,
   clearTavilyCache,
   extractPublicPage,

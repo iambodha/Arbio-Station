@@ -1,0 +1,62 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC STADTBAHN STUDIO TOP 14 FIXTURE — guest-safe studio guide for Stadtbahngasse 3/14, 1150 Wien; no staff-private owner contacts or access codes",
+  "documents": [
+    {
+      "id": "fixture-house-guide-stadtbahn-studio-14-v1",
+      "title": "SYNTHETIC house guide — Stadtbahnbogen Studio Top 14",
+      "unitId": "unt-cab3955b7c25",
+      "version": "fixture-house-guide/2026-11-stadtbahn-studio-14-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-stadtbahn-studio-14-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-access-and-checkout",
+          "page": 1,
+          "heading": {
+            "en": "Welcome, key pickup and 10:00 check-out",
+            "de": "Willkommen, Schlüsselabholung und Check-out um 10:00 Uhr",
+            "fr": "Bienvenue, retrait des clés et départ à 10h00",
+            "it": "Benvenuti, ritiro chiavi e check-out alle 10:00"
+          },
+          "text": {
+            "en": "Welcome to Stadtbahn Studio Top 14 at Stadtbahngasse 3/14, 1150 Wien (3rd floor, no lift, a few minutes from Wien Westbahnhof). Check-in starts at 15:00 using the KeyPoint key locker instructions in Stay & access in the Arbio app. Check-out is by 10:00 — leave the keys on the kitchen table and pull the apartment door shut firmly.",
+            "de": "Willkommen im Stadtbahn Studio Top 14 in der Stadtbahngasse 3/14, 1150 Wien (3. Stock ohne Aufzug, nahe Wien Westbahnhof). Check-in ist ab 15:00 Uhr gemäß den KeyPoint-Abholhinweisen unter Stay & access in der Arbio-App. Check-out ist bis 10:00 Uhr — lege die Schlüssel auf den Küchentisch und ziehe die Wohnungstür fest ins Schloss.",
+            "fr": "Bienvenue au Stadtbahn Studio Top 14, Stadtbahngasse 3/14, 1150 Vienne (3e étage sans ascenseur, près de Wien Westbahnhof). Arrivée dès 15h00 selon les instructions KeyPoint dans Stay & access de l'application Arbio. Départ avant 10h00 en laissant les clés sur la table de la cuisine.",
+            "it": "Benvenuti a Stadtbahn Studio Top 14 in Stadtbahngasse 3/14, 1150 Vienna (3° piano senza ascensore, vicino a Wien Westbahnhof). Check-in dalle 15:00 seguendo le istruzioni KeyPoint in Stay & access nell'app Arbio. Check-out entro le 10:00 lasciando le chiavi sul tavolo della cucina."
+          },
+          "keywords": ["stadtbahn", "top 14", "westbahnhof", "vienna", "wien", "1150", "check-in", "checkout", "check-out", "10:00", "keys", "no lift"]
+        },
+        {
+          "id": "wifi-electric-heating-and-boiler",
+          "page": 2,
+          "heading": {
+            "en": "Wi-Fi, electric heating, 80 L shower boiler and local essentials",
+            "de": "WLAN, Elektroheizung, 80-Liter-Warmwasserboiler und Umgebung",
+            "fr": "Wi-Fi, chauffage électrique, ballon d'eau chaude 80 L et quartier",
+            "it": "Wi-Fi, riscaldamento elettrico, boiler doccia da 80 L e servizi vicini"
+          },
+          "text": {
+            "en": "The Wi-Fi network is placed on the router under the TV (SSID shown in Stay & access in the Arbio app alongside the password). The studio uses electric night-storage heaters and an 80-litre electric hot-water boiler in the shower room — allow recovery time after long showers. The fuse box is next to the entrance door, trash bins are in the courtyard, and a Sunday-open supermarket and luggage lockers are 6 minutes away at Wien Westbahnhof.",
+            "de": "Der WLAN-Router befindet sich unter dem Fernseher (Netzwerkname und Passwort stehen unter Stay & access in der Arbio-App). Das Studio nutzt elektrische Nachtspeicheröfen und einen 80-Liter-Elektroboiler im Duschbad. Der Sicherungskasten ist neben der Eingangstür, Mülltonnen stehen im Innenhof, und am Wien Westbahnhof (6 Gehminuten) gibt es Schließfächer und einen sonntags geöffneten Supermarkt.",
+            "fr": "Le routeur Wi-Fi est sous la télévision (identifiants dans Stay & access de l'application Arbio). Le studio dispose de radiateurs électriques à accumulation et d'un chauffe-eau électrique de 80 litres dans la salle d'eau. Tableau électrique près de l'entrée, poubelles dans la cour, consignes et supermarché ouvert le dimanche à Wien Westbahnhof (6 minutes à pied).",
+            "it": "Il router Wi-Fi si trova sotto la TV (credenziali in Stay & access nell'app Arbio). Il monolocale dispone di stufe elettriche ad accumulo e di uno scaldabagno elettrico da 80 litri nel bagno doccia. Quadro elettrico vicino alla porta, rifiuti nel cortile, armadietti bagagli e supermercato aperto la domenica a Wien Westbahnhof (6 minuti a piedi)."
+          },
+          "keywords": ["wifi", "wlan", "router", "heating", "boiler", "hot water", "shower", "80l", "fuse box", "supermarket", "sunday", "westbahnhof", "luggage"]
+        }
+      ]
+    }
+  ]
+}

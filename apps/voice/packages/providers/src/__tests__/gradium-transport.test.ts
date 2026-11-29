@@ -152,6 +152,116 @@ describe('Gradium S2S & STT transport backpressure recovery, timer lifecycle, an
     vi.useRealTimers();
   });
 
+  it.each(['silence', 'VAD flush'] as const)(
+    'keeps multiword alignment chunks in one guest turn until %s',
+    async (boundary) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const rec = createCallbackRecorder();
+      let ws!: FakeGradiumWebSocket;
+      const stt = await connectTranscription(
+        makeGradiumOnlyConfig(),
+        { language: 'en', role: 'guest', participantId: 'p-guest-1', modeEpoch: 4 },
+        rec.callbacks,
+        {
+          createWebSocket: (url, headers) => {
+            ws = new FakeGradiumWebSocket(url, headers);
+            queueMicrotask(() => ws.serverOpen());
+            return ws;
+          },
+        }
+      );
+      ws.serverSend({ type: 'ready' });
+      ws.serverSend({ type: 'text', text: 'the heating in', start_s: 0.1 });
+      ws.serverSend({ type: 'end_text', stop_s: 0.8 });
+      expect(rec.transcripts.filter((item) => item.final)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(700);
+      ws.serverSend({
+        type: 'text', text: "my apartment is not working and it's freezing", start_s: 0.9,
+      });
+      // New text cancels the earlier alignment's timer, even before its own end_text.
+      await vi.advanceTimersByTimeAsync(500);
+      expect(rec.transcripts.filter((item) => item.final)).toHaveLength(0);
+      ws.serverSend({ type: 'end_text', stop_s: 3.5 });
+      await vi.advanceTimersByTimeAsync(1_099);
+      expect(rec.transcripts.filter((item) => item.final)).toHaveLength(0);
+
+      if (boundary === 'silence') {
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        // 4 steps (320ms) is a natural breathing pause and MUST NOT chop the sentence!
+        for (let i = 0; i < 9; i++) {
+          ws.serverSend({ type: 'step', vad: [{ inactivity_prob: 0.9 }] });
+        }
+        expect(ws.sent.find((message) => message.type === 'flush')).toBeUndefined();
+        // 10th step (800ms) triggers the VAD inactivity flush.
+        ws.serverSend({ type: 'step', vad: [{ inactivity_prob: 0.9 }] });
+        const flush = ws.sent.find((message) => message.type === 'flush');
+        expect(flush).toMatchObject({ type: 'flush', flush_id: 1 });
+        ws.serverSend({ type: 'flushed', flush_id: flush!.flush_id });
+      }
+      expect(rec.transcripts.filter((item) => item.final)).toEqual([
+        expect.objectContaining({
+          text: "the heating in my apartment is not working and it's freezing",
+          startMs: 100, endMs: 3_500, final: true,
+        }),
+      ]);
+      await vi.advanceTimersByTimeAsync(1_100);
+      const closing = stt.close();
+      ws.serverSend({ type: 'end_of_stream' });
+      await closing;
+      expect(rec.transcripts.filter((item) => item.final)).toHaveLength(1);
+    }
+  );
+
+  it('finalizes punctuated sentences immediately at end_text without waiting for silence and clears pendingSegmentFlushId on empty flushed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const rec = createCallbackRecorder();
+    let ws!: FakeGradiumWebSocket;
+    const stt = await connectTranscription(
+      makeGradiumOnlyConfig(),
+      { language: 'it', role: 'guest', participantId: 'p-guest-it', modeEpoch: 4 },
+      rec.callbacks,
+      {
+        createWebSocket: (url, headers) => {
+          ws = new FakeGradiumWebSocket(url, headers);
+          queueMicrotask(() => ws.serverOpen());
+          return ws;
+        },
+      }
+    );
+    expect(ws.sent[0]).toMatchObject({
+      type: 'setup',
+      json_config: { language: 'it' },
+    });
+    ws.serverSend({ type: 'ready' });
+    ws.serverSend({ type: 'text', text: 'Il riscaldamento non funziona', start_s: 0.1 });
+    for (let i = 0; i < 10; i++) {
+      ws.serverSend({ type: 'step', vad: [{ inactivity_prob: 0.9 }] });
+    }
+    expect(ws.sent.filter((m) => m.type === 'flush')).toHaveLength(1);
+    // Punctuated completion arrives before `flushed`, clearing segmentText; `flushed` then arrives with empty segmentText.
+    ws.serverSend({ type: 'text', text: '.', start_s: 1.4 });
+    ws.serverSend({ type: 'end_text', stop_s: 1.5 });
+    ws.serverSend({ type: 'flushed', flush_id: 1 });
+
+    // Subsequent utterance MUST still be able to issue a second VAD flush (not wedged on pendingSegmentFlushId)!
+    ws.serverSend({ type: 'text', text: 'serve assistenza', start_s: 2.0 });
+    for (let i = 0; i < 10; i++) {
+      ws.serverSend({ type: 'step', vad: [{ inactivity_prob: 0.9 }] });
+    }
+    expect(ws.sent.filter((m) => m.type === 'flush')).toHaveLength(2);
+    ws.serverSend({ type: 'flushed', flush_id: 2 });
+
+    expect(rec.transcripts.filter((item) => item.final)).toEqual([
+      expect.objectContaining({ text: 'Il riscaldamento non funziona.', language: 'it', endMs: 1_500 }),
+      expect.objectContaining({ text: 'serve assistenza', language: 'it' }),
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+    const closing = stt.close();
+    ws.serverSend({ type: 'end_of_stream' });
+    await closing;
+  });
+
   it('drains queued S2S translation audio during speaker silence once socket congestion clears without duplicate timers', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
@@ -276,6 +386,7 @@ describe('Gradium S2S & STT transport backpressure recovery, timer lifecycle, an
     // Fallback STT segment timestamps (when server omits start_s/stop_s) match socket-written 160ms
     socket.serverSend({ type: 'text', text: 'Warm water' });
     socket.serverSend({ type: 'end_text' });
+    await vi.advanceTimersByTimeAsync(1_100);
     expect(rec.transcripts.at(-1)).toMatchObject({
       text: 'Warm water',
       startMs: 160,

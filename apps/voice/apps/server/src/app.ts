@@ -7,9 +7,11 @@ import { z } from 'zod';
 import {
   createSessionSchema,
   modeSchema,
+  unitIdParamSchema,
   type DocumentDisclosure,
   type Role
 } from '@arbio-station/voice-contracts';
+import { resolveCanonicalUnitId } from '@arbio-station/context';
 import { can, isSafeId, parseBearer, randomId, SessionError, type Permission, type SessionController } from '@arbio-station/core';
 import { clientKey, hostGuard, originAllowed, originGuard, rateLimit, RateLimiter, type OriginPolicy } from './guards';
 import { type PacingClock, SocketHub } from './socket';
@@ -164,8 +166,29 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   app.post('/api/sessions', rateLimit(creation, 'create'), async (req, res) => {
     // Session creation requires an exact browser origin whenever Origin is present.
     if (req.headers.origin !== undefined && !originAllowed(req, policy, true)) { res.status(403).json({ error: 'origin_not_allowed' }); return; }
-    // `guestToken` is taken out before the strict schema; it is never logged or stored by voice.
-    const { guestToken: rawGuestToken, ...sessionBody } = (req.body ?? {}) as Record<string, unknown>;
+    // `guestToken` is taken from body (or Authorization: Bearer header when no operatorToken is configured);
+    // it is never logged or stored by voice.
+    const { guestToken: rawBodyToken, ...rawSessionBody } = (req.body ?? {}) as Record<string, unknown>;
+    const expectedOperatorToken = central
+      ? (options.operatorToken ?? process.env.VOICE_OPERATOR_TOKEN)?.trim() || undefined
+      : undefined;
+    const isOperatorAuthed = central ? matchesOperatorToken(req.headers.authorization, expectedOperatorToken) : false;
+
+    let rawGuestToken: unknown = rawBodyToken;
+    if (
+      rawGuestToken === undefined &&
+      central &&
+      !isOperatorAuthed &&
+      !expectedOperatorToken &&
+      typeof req.headers.authorization === 'string' &&
+      req.headers.authorization.length <= 4096
+    ) {
+      const bearerMatch = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization.trim());
+      if (bearerMatch?.[1]) {
+        rawGuestToken = bearerMatch[1];
+      }
+    }
+
     const guestTokenMissingOrEmpty =
       rawGuestToken === undefined ||
       rawGuestToken === null ||
@@ -173,13 +196,12 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
 
     if (guestTokenMissingOrEmpty) {
       if (central) {
-        const expectedOperatorToken = (options.operatorToken ?? process.env.VOICE_OPERATOR_TOKEN)?.trim() || undefined;
-        if (!matchesOperatorToken(req.headers.authorization, expectedOperatorToken)) {
+        if (!isOperatorAuthed) {
           if (!authFailures.take(clientKey(req))) { res.status(429).json({ error: 'rate_limited' }); return; }
           res.status(401).json({ error: 'unauthorized' });
           return;
         }
-      } else if (rawGuestToken !== undefined) {
+      } else if (rawBodyToken !== undefined) {
         res.status(400).json({ error: 'invalid_request' });
         return;
       }
@@ -189,13 +211,25 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
       !guestTokenMissingOrEmpty &&
       typeof rawGuestToken === 'string' &&
       rawGuestToken.length <= 4096 &&
-      !/[\r\n\0]/.test(rawGuestToken.trim())
+      !/[\r\n\0]/.test(rawGuestToken.trim()) &&
+      (central ? true : rawGuestToken.trim().length >= 16)
         ? rawGuestToken.trim()
         : undefined;
 
     if (!guestTokenMissingOrEmpty && !guestToken) {
       res.status(400).json({ error: 'invalid_request' });
       return;
+    }
+
+    const sessionBody: Record<string, unknown> = { ...rawSessionBody };
+    if (guestToken && typeof sessionBody.unitId === 'string' && !unitIdParamSchema.safeParse(sessionBody.unitId).success) {
+      // Guest portal may pass a human-readable unit display name alongside a bearer token;
+      // central credential scope is authoritative, so strip non-slug display labels unless path-traversal-like.
+      if (sessionBody.unitId.includes('..') || sessionBody.unitId.includes('/') || sessionBody.unitId.includes('\\')) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+      delete sessionBody.unitId;
     }
 
     const parsed = createSessionSchema.safeParse(sessionBody);
@@ -207,7 +241,11 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
         return;
       }
       const sessionId = randomId('ses');
-      const attached = await central.attach(sessionId, guestToken, { language: parsed.data.language, channel: 'voice' });
+      const attached = await central.attach(sessionId, guestToken, {
+        language: parsed.data.language,
+        channel: 'voice',
+        ...(parsed.data.conversationId !== undefined ? { conversationId: parsed.data.conversationId } : {})
+      });
       if (attached.status !== 'linked') {
         if (attached.status === 'rejected' && !authFailures.take(clientKey(req))) {
           res.status(429).json({ error: 'rate_limited' });
@@ -218,32 +256,41 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
         });
         return;
       }
+      // Scope comes strictly from central's verified conversation scope, never from the request body or config.unitId ('kastanienhof-3b').
+      const resolvedUnitId =
+        attached.unitId && unitIdParamSchema.safeParse(attached.unitId).success
+          ? resolveCanonicalUnitId(attached.unitId)
+          : 'unverified-stay';
       let created;
       try {
-        // Scope comes strictly from central's verified conversation scope, never from the request body.
         created = await controller.createSession({
           id: sessionId,
           language: parsed.data.language,
           humanLanguage: parsed.data.humanLanguage,
           transport: parsed.data.transport,
-          ...(attached.unitId ? { unitId: attached.unitId } : {}),
+          unitId: resolvedUnitId,
           ...(attached.reservationId ? { reservationId: attached.reservationId } : {}),
         });
       } catch (error) {
         await central.detach(sessionId, 'error').catch(() => undefined);
         throw error;
       }
+      const guestSession = controller.snapshot(created.session.id, 'guest');
       // Guest/operator split: the guest app gets only its own token and link, never human/operator ones.
       res.status(201).json({
-        session: created.session,
+        session: guestSession,
         tokens: { guest: created.tokens.guest },
         links: { guest: created.links.guest },
-        verification: 'verified'
+        verification: 'verified',
+        conversationId: attached.conversationId
       });
       return;
     }
 
-    const created = await controller.createSession(parsed.data);
+    const created = await controller.createSession({
+      ...parsed.data,
+      ...(parsed.data.unitId !== undefined ? { unitId: resolveCanonicalUnitId(parsed.data.unitId) } : {})
+    });
     res.status(201).json(created);
   });
 

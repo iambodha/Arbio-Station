@@ -2,7 +2,17 @@ import { z } from 'zod';
 import type { CaseDraftSnapshot, ExecutionTraceStep, GuestTicketStatusView } from './cases.js';
 
 export const languageSchema = z.enum(['en', 'de', 'fr', 'it']);
+export const LanguageSchema = languageSchema;
 export type Language = z.infer<typeof languageSchema>;
+
+export function parseContractLanguage(raw: unknown): Language | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  const base = trimmed.split(/[-_]/)[0] ?? '';
+  const parsed = languageSchema.safeParse(base);
+  return parsed.success ? parsed.data : undefined;
+}
 export const modeSchema = z.enum(['ai', 'direct', 'translated']);
 export type ConversationMode = z.infer<typeof modeSchema>;
 export const roleSchema = z.enum(['guest', 'human', 'operator']);
@@ -40,12 +50,14 @@ export interface SessionAccess { guest: string; human: string; operator: string;
 export interface SessionCreated { session: SessionSnapshot; tokens: SessionAccess; links: Record<Role, string>; }
 export interface RoomCredentials { provider: 'local' | 'vonage'; applicationId?: string; sessionId?: string; token?: string; }
 export const unitIdParamSchema = z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i);
+export const conversationIdParamSchema = z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._:-]+$/);
 export const createSessionSchema = z.object({
   language: languageSchema.default('en'),
   humanLanguage: languageSchema.default('de'),
   transport: z.enum(['local', 'vonage']).default('local'),
   unitId: unitIdParamSchema.optional(),
-  reservationId: z.string().min(1).max(120).optional()
+  reservationId: z.string().min(1).max(120).optional(),
+  conversationId: conversationIdParamSchema.optional()
 }).strict();
 export const audioFrameSchema = z.object({ type: z.literal('audio'), pcm: z.string().max(100_000), sampleRate: z.union([z.literal(16000), z.literal(24000)]), sequence: z.number().int().nonnegative(), modeEpoch: z.number().int().nonnegative() }).strict();
 export const clientCommandSchema = z.discriminatedUnion('type', [

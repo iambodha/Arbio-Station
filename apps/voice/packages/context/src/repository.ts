@@ -29,6 +29,7 @@ import {
 } from './model.js';
 import { extractPdfText } from './pdf-extract.js';
 import { boundedExcerpt, collapseWhitespace, normalizeForSearch, sha256Hex, tokenize, uniqueStrings } from './text-utils.js';
+import { resolveCanonicalUnitId } from './units.js';
 
 export interface ContextRepositoryOptions {
   dataDir?: string;
@@ -149,20 +150,21 @@ const HOUSE_BEFORE_HISTORY: Record<SourceReference['kind'], number> = {
 const SEARCH_STOP_WORDS = new Set([
   'the', 'a', 'an', 'is', 'are', 'was', 'were', 'where', 'when', 'what', 'which', 'why', 'how', 'can', 'could', 'do', 'does', 'did', 'i', 'you', 'we', 'it', 'this', 'that', 'there', 'in', 'on', 'at', 'to', 'for', 'of', 'and', 'or', 'my', 'me', 'please',
   'der', 'die', 'das', 'ist', 'sind', 'wo', 'was', 'wie', 'wann', 'ich', 'du', 'wir', 'es', 'nicht', 'kein', 'keine', 'und', 'oder', 'bitte', 'im', 'in', 'am', 'ein', 'eine',
-  'le', 'la', 'les', 'est', 'sont', 'ou', 'où', 'quoi', 'comment', 'quand', 'je', 'tu', 'nous', 'il', 'elle', 'ne', 'pas', 'et', 'dans', 'un', 'une', 'des'
+  'le', 'la', 'les', 'est', 'sont', 'ou', 'où', 'quoi', 'comment', 'quand', 'je', 'tu', 'nous', 'il', 'elle', 'ne', 'pas', 'et', 'dans', 'un', 'une', 'des',
+  'il', 'lo', 'gli', 'che', 'chi', 'dove', 'come', 'quando', 'perché', 'perche', 'sono', 'siamo', 'non', 'con', 'nel', 'nella', 'del', 'della', 'per', 'una', 'uno'
 ]);
 
 function meaningfulSearchTokens(tokens: readonly string[]): string[] {
   return tokens.filter(token => token.length > 2 && !SEARCH_STOP_WORDS.has(token));
 }
 
-function firstLocalized(value: { en?: string; de?: string; fr?: string }): string {
-  return value.en ?? value.de ?? value.fr ?? '';
+function firstLocalized(value: { en?: string; de?: string; fr?: string; it?: string }): string {
+  return value.en ?? value.de ?? value.fr ?? value.it ?? '';
 }
 
-function localizedValues(value: { en?: string; de?: string; fr?: string } | undefined): string[] {
+function localizedValues(value: { en?: string; de?: string; fr?: string; it?: string } | undefined): string[] {
   if (value === undefined) return [];
-  return uniqueStrings([value.en, value.de, value.fr].filter((item): item is string => typeof item === 'string'));
+  return uniqueStrings([value.en, value.de, value.fr, value.it].filter((item): item is string => typeof item === 'string'));
 }
 
 function clone<T>(value: T): T {
@@ -493,6 +495,7 @@ class LocalContextRepository implements ArbioStationContextRepository {
 
   async search(query: string, unitId: string): Promise<SourceReference[]> {
     const safeUnitId = validateUnitId(unitId);
+    const canonicalUnitId = resolveCanonicalUnitId(safeUnitId);
     if (typeof query !== 'string' || query.length > MAX_SEARCH_QUERY_CHARS || /[\u0000-\u001f\u007f]/u.test(query)) {
       throw new ContextRepositoryError('INVALID_INPUT', 'Search query is empty/control-character unsafe or exceeds the bounded length.');
     }
@@ -502,7 +505,8 @@ class LocalContextRepository implements ArbioStationContextRepository {
 
     const candidates: { score: number; reference: SourceReference }[] = [];
     for (const record of this.allRecords()) {
-      if (record.document.unitId !== safeUnitId || !record.document.approved) continue;
+      const matchesUnit = record.document.unitId === safeUnitId || record.document.unitId === canonicalUnitId;
+      if (!matchesUnit || !record.document.approved) continue;
       for (const section of record.sections) {
         if (!section.publishable) continue;
         const score = scoreSection(section, trimmed, queryTokens);
@@ -513,7 +517,7 @@ class LocalContextRepository implements ArbioStationContextRepository {
             id: sourceReferenceId(record.document.id, section.id),
             title: record.document.title,
             page: section.page,
-            unitId: record.document.unitId,
+            unitId: safeUnitId,
             version: record.document.version,
             excerpt: boundedExcerpt(chooseExcerptText(section, trimmed, queryTokens)),
             kind: record.document.kind,
@@ -528,9 +532,10 @@ class LocalContextRepository implements ArbioStationContextRepository {
 
   async list(unitId: string): Promise<KnowledgeDocument[]> {
     const safeUnitId = validateUnitId(unitId);
+    const canonicalUnitId = resolveCanonicalUnitId(safeUnitId);
     return this.allRecords()
-      .filter(record => record.document.unitId === safeUnitId)
-      .map(record => clone(record.document))
+      .filter(record => record.document.unitId === safeUnitId || record.document.unitId === canonicalUnitId)
+      .map(record => ({ ...clone(record.document), unitId: safeUnitId }))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
 
@@ -749,9 +754,10 @@ class LocalContextRepository implements ArbioStationContextRepository {
 
   async getSourceRegistry(unitId?: string): Promise<SourceRegistryEntry[]> {
     const safeUnitId = unitId === undefined ? undefined : validateUnitId(unitId);
+    const canonicalUnitId = safeUnitId === undefined ? undefined : resolveCanonicalUnitId(safeUnitId);
     return this.allRecords()
-      .filter(record => safeUnitId === undefined || record.document.unitId === safeUnitId)
-      .map(record => clone(record.registryEntry))
+      .filter(record => safeUnitId === undefined || record.document.unitId === safeUnitId || record.document.unitId === canonicalUnitId)
+      .map(record => safeUnitId === undefined ? clone(record.registryEntry) : { ...clone(record.registryEntry), unitId: safeUnitId })
       .sort((a, b) => a.unitId.localeCompare(b.unitId) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
   }
 

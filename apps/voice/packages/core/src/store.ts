@@ -32,7 +32,7 @@ const clip = (text: string, max: number): string => (text.length > max ? text.sl
 /** Lifecycle and authority evidence that noisy events can never crowd out. */
 const PROTECTED_EVENTS = new Set([
   'session_started', 'session_ended', 'mode_committed', 'transport_fallback', 'transcript_corrected',
-  'document_ingested', 'document_approved'
+  'document_ingested', 'document_approved', 'session_scope_resolved'
 ]);
 /** Repetitive control/telemetry events coalesced per actor within a short window. */
 const COALESCED_EVENTS = new Set([
@@ -130,6 +130,38 @@ export class SessionStore {
       ...(record.reservationId ? { reservationId: record.reservationId } : {})
     });
     return { record, tokens };
+  }
+
+  /** Updates authoritative unit/reservation scope resolved from a verified guest credential. */
+  setScope(id: string, scope: { unitId?: string; reservationId?: string }): SessionRecord {
+    const record = this.requireActive(id);
+    let updated = false;
+    if (scope.unitId !== undefined) {
+      if (scope.unitId.length === 0 || scope.unitId.length > 80 || !UNIT_ID_PATTERN.test(scope.unitId)) {
+        throw new SessionError('invalid_unit', 'Invalid unitId.');
+      }
+      if (record.unitId !== scope.unitId) {
+        record.unitId = scope.unitId;
+        updated = true;
+      }
+    }
+    if (scope.reservationId !== undefined) {
+      if (scope.reservationId.length === 0 || scope.reservationId.length > 120) {
+        throw new SessionError('invalid_reservation', 'Invalid reservationId.');
+      }
+      if (record.reservationId !== scope.reservationId) {
+        record.reservationId = scope.reservationId;
+        updated = true;
+      }
+    }
+    if (updated) {
+      this.changed(record);
+      this.logEvent(id, 'session_scope_resolved', 'system', {
+        unitId: record.unitId,
+        ...(record.reservationId ? { reservationId: record.reservationId } : {})
+      });
+    }
+    return record;
   }
 
   /** Role is derived only from the presented token. */

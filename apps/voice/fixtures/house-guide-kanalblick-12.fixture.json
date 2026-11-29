@@ -1,0 +1,45 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC KANALBLICK WORK AND STAY 1.2 FIXTURE — guest-safe apartment guide for Am Kanalbogen 7, 12047 Berlin; no staff-private contacts or access codes",
+  "documents": [
+    {
+      "id": "fixture-house-guide-kanalblick-12-v1",
+      "title": "SYNTHETIC house guide — Kanalblick Work and Stay 1.2",
+      "unitId": "unt-467bd4d4d64f",
+      "version": "fixture-house-guide/2026-11-kanalblick-12-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-kanalblick-12-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-workspace-and-wifi",
+          "page": 1,
+          "heading": {
+            "en": "Welcome, fiber Wi-Fi, desk setup and 11:00 check-out",
+            "de": "Willkommen, Glasfaser-WLAN, Arbeitsplatz und Check-out um 11:00 Uhr",
+            "fr": "Bienvenue, Wi-Fi fibre, bureau et départ à 11h00",
+            "it": "Benvenuti, Wi-Fi fibra, postazione lavoro e check-out alle 11:00"
+          },
+          "text": {
+            "en": "Welcome to Kanalblick Work and Stay 1.2 on the ground floor (second door on the right, quiet courtyard side) at Am Kanalbogen 7, 12047 Berlin-Neukölln. Check-in is from 15:00 (see Stay & access in the Arbio app) and check-out is by 11:00. The living room includes an office desk, ergonomic chair and a Dell P2422H external monitor. Fast fiber Wi-Fi uses network KB12-5G on the FRITZ!Box 5590 router on the top shelf of the hallway cupboard (password in Stay & access). District floor heating, hallway cupboard fuse box, Beko kitchen washing machine and basement waste bins are available.",
+            "de": "Willkommen im Kanalblick Work and Stay 1.2 im Erdgeschoss (zweite Tür rechts zum ruhigen Innenhof) am Kanalbogen 7, 12047 Berlin-Neukölln. Check-in ab 15:00 Uhr (Details unter Stay & access in der Arbio-App), Check-out bis 11:00 Uhr. Im Wohnzimmer stehen Schreibtisch, Bürostuhl und ein externer Dell-P2422H-Monitor bereit. Das schnelle Glasfaser-WLAN heißt KB12-5G (FRITZ!Box 5590 im obersten Fach des Flurschranks; Passwort unter Stay & access). Fußbodenheizung, Sicherungskasten im Flurschrank, Beko-Waschmaschine in der Küche und Müllraum im Keller sind vorhanden.",
+            "fr": "Bienvenue au Kanalblick Work and Stay 1.2 au rez-de-chaussée côté cour, Am Kanalbogen 7, 12047 Berlin-Neukölln. Arrivée dès 15h00 (voir Stay & access) et départ avant 11h00. Le salon offre un bureau, un fauteuil et un écran externe Dell P2422H. Le Wi-Fi fibre rapide utilise le réseau KB12-5G (routeur FRITZ!Box 5590 en haut du placard du couloir; mot de passe dans Stay & access). Chauffage au sol, tableau électrique dans le placard, lave-linge Beko en cuisine et poubelles au sous-sol.",
+            "it": "Benvenuti a Kanalblick Work and Stay 1.2 al piano terra lato cortile in Am Kanalbogen 7, 12047 Berlino-Neukölln. Check-in dalle 15:00 (vedi Stay & access) e check-out entro le 11:00. Il soggiorno dispone di scrivania, sedia da ufficio e monitor esterno Dell P2422H. Il Wi-Fi in fibra utilizza la rete KB12-5G (router FRITZ!Box 5590 nel ripiano alto dell'armadio in corridoio; password in Stay & access). Riscaldamento a pavimento, quadro elettrico nell'armadio, lavatrice Beko in cucina e rifiuti nel seminterrato."
+          },
+          "keywords": ["kanalblick", "1.2", "work", "desk", "monitor", "dell", "wifi", "wlan", "kb12-5g", "fritzbox", "fiber", "checkout", "11:00", "washing machine", "heating"]
+        }
+      ]
+    }
+  ]
+}

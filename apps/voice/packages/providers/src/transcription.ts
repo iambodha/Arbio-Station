@@ -1,10 +1,11 @@
-import type {
-  AudioInput,
-  Language,
-  ProviderCallbacks,
-  ProviderConfig,
-  ProviderHealth,
-  TranscriptionConnection,
+import {
+  parseContractLanguage,
+  type AudioInput,
+  type Language,
+  type ProviderCallbacks,
+  type ProviderConfig,
+  type ProviderHealth,
+  type TranscriptionConnection,
 } from '@arbio-station/voice-contracts';
 import {
   AudioStreamTracker,
@@ -39,7 +40,8 @@ const MAX_STT_QUEUE_BYTES = 512_000;
 const MAX_STT_QUEUE_AGE_MS = 5_000;
 const DEFAULT_UTTERANCE_SILENCE_MS = 1_100;
 const MAX_BUFFERED_SEGMENT_CHARS = 220;
-const GRADIUM_SUPPORTED_HINTS = new Set<string>(['en', 'de', 'fr', 'es', 'pt']);
+const VAD_INACTIVITY_FLUSH_STEPS = 10;
+const GRADIUM_SUPPORTED_HINTS = new Set<string>(['en', 'de', 'fr', 'it', 'es', 'pt']);
 
 export interface TranscriptionOptions {
   language: Language;
@@ -70,15 +72,6 @@ interface GradiumSttServerMessage {
   flush_id?: number;
   message?: string;
   code?: number | string;
-}
-
-function parseContractLanguage(raw: string | undefined): Language | undefined {
-  if (!raw || typeof raw !== 'string') return undefined;
-  const prefix = raw.trim().toLowerCase().slice(0, 2);
-  if (prefix === 'en' || prefix === 'de' || prefix === 'fr') {
-    return prefix;
-  }
-  return undefined;
 }
 
 function extractMessageLanguage(msg: GradiumSttServerMessage): Language | undefined {
@@ -211,7 +204,6 @@ export async function connectTranscription(
   let flushIdCounter = 0;
   let pendingSegmentFlushId: number | null = null;
   let consecutiveInactivitySteps = 0;
-  let lastChunkWasPhrase = false;
   let utteranceCommitTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearUtteranceCommitTimer = (): void => {
@@ -290,7 +282,6 @@ export async function connectTranscription(
       segmentStopMs = undefined;
       pendingSegmentFlushId = null;
       consecutiveInactivitySteps = 0;
-      lastChunkWasPhrase = false;
     }
   };
 
@@ -446,9 +437,6 @@ export async function connectTranscription(
       case 'text': {
         if (typeof msg.text === 'string' && msg.text.trim().length > 0) {
           clearUtteranceCommitTimer();
-          const trimmedToken = msg.text.trim();
-          lastChunkWasPhrase =
-            trimmedToken.split(/\s+/).length >= 2 || /[.!?…]\s*$/u.test(trimmedToken);
           if (segmentStartMs === undefined) {
             segmentStartMs =
               typeof msg.start_s === 'number' && Number.isFinite(msg.start_s) && msg.start_s >= 0
@@ -474,12 +462,11 @@ export async function connectTranscription(
           segmentStopMs = stopMs;
         }
         // Gradium ASR emits `end_text` after each individual word's alignment span.
-        // Commit immediately only when we have sentence-ending punctuation, a multi-word phrase chunk,
-        // or a long clause; otherwise keep growing one live sentence until VAD silence or pause timeout.
+        // Commit immediately only for sentence-ending punctuation or a long clause;
+        // otherwise keep growing one live sentence until VAD silence or pause timeout.
         const endsWithSentencePunct = /[.!?…]\s*$/u.test(segmentText);
         if (
           endsWithSentencePunct ||
-          lastChunkWasPhrase ||
           segmentText.length >= MAX_BUFFERED_SEGMENT_CHARS ||
           closing
         ) {
@@ -497,7 +484,7 @@ export async function connectTranscription(
           const inactivity = longestHorizon?.inactivity_prob ?? 0;
           if (inactivity > 0.75) {
             consecutiveInactivitySteps += 1;
-            if (consecutiveInactivitySteps >= 4) {
+            if (consecutiveInactivitySteps >= VAD_INACTIVITY_FLUSH_STEPS) {
               flushIdCounter += 1;
               pendingSegmentFlushId = flushIdCounter;
               sendJson({ type: 'flush', flush_id: pendingSegmentFlushId });
@@ -510,6 +497,8 @@ export async function connectTranscription(
       }
 
       case 'flushed': {
+        pendingSegmentFlushId = null;
+        consecutiveInactivitySteps = 0;
         if (segmentText.trim().length > 0) {
           emitSegment(true);
         }

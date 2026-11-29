@@ -13,7 +13,7 @@ export const MAX_STORE_SERIALIZED_BYTES = 32 * 1024 * 1024;
 const isoDateTimeSchema = z.string().min(1).max(80).refine(value => !Number.isNaN(Date.parse(value)), 'expected an ISO-like date/time');
 const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-export const unitIdSchema = z.string().trim().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/i, 'unitId may contain only letters, numbers, hyphen and underscore');
+export const unitIdSchema = z.string().trim().min(1).max(80).regex(/^[a-z0-9](?:[a-z0-9_-]|\.(?!\.))*$/i, 'unitId may contain only letters, numbers, single dots, hyphen and underscore');
 export const safeIdSchema = z.string().min(1).max(160).regex(/^[a-z0-9][a-z0-9_.#:-]*$/i, 'id contains unsafe path or control characters');
 export const documentTitleSchema = z.string().trim().min(1).max(160);
 
@@ -38,8 +38,12 @@ export type Disclosure = z.infer<typeof disclosureSchema>;
 export const localizedTextSchema = z.object({
   en: z.string().min(1).max(20_000).optional(),
   de: z.string().min(1).max(20_000).optional(),
-  fr: z.string().min(1).max(20_000).optional()
-}).strict().refine(value => value.en !== undefined || value.de !== undefined || value.fr !== undefined, 'at least one language is required');
+  fr: z.string().min(1).max(20_000).optional(),
+  it: z.string().min(1).max(20_000).optional()
+}).strict().refine(
+  value => value.en !== undefined || value.de !== undefined || value.fr !== undefined || value.it !== undefined,
+  'at least one language is required'
+);
 export type LocalizedText = z.infer<typeof localizedTextSchema>;
 
 export const historySemanticsSchema = z.object({

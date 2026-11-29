@@ -1,0 +1,62 @@
+{
+  "fixtureVersion": 1,
+  "synthetic": true,
+  "label": "SYNTHETIC HOFGARTEN CLASSIC 3 FIXTURE — guest-safe apartment guide for Hofgartengasse 12 Top 3, 1050 Wien; no staff-private contacts or access codes",
+  "documents": [
+    {
+      "id": "fixture-house-guide-hofgarten-top-3-v1",
+      "title": "SYNTHETIC house guide — Hofgarten Residenz Classic Top 3",
+      "unitId": "unt-a3bd2dc97b50",
+      "version": "fixture-house-guide/2026-11-hofgarten-top-3-1",
+      "kind": "house",
+      "approved": true,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "reviewedAt": "2026-11-28T00:00:00.000Z",
+      "effectiveFrom": "2026-11-28",
+      "reviewDate": "2026-11-28",
+      "contentHash": "fixture-hofgarten-top-3-house-guide-v1",
+      "disclosure": {
+        "classification": "general-guest-guidance",
+        "maySpeak": true,
+        "mayDisplay": true,
+        "staffPrivate": false
+      },
+      "sections": [
+        {
+          "id": "welcome-checkin-and-checkout",
+          "page": 1,
+          "heading": {
+            "en": "Welcome, check-in and 10:00 check-out",
+            "de": "Willkommen, Check-in und Check-out um 10:00 Uhr",
+            "fr": "Bienvenue, arrivée et départ à 10h00",
+            "it": "Benvenuti, check-in e check-out alle 10:00"
+          },
+          "text": {
+            "en": "Welcome to Hofgarten Classic 3 (Top 3, 1st floor Altbau apartment) at Hofgartengasse 12, 1050 Wien. Check-in is from 15:00 via the smart-lock keypad next to the door (see Stay & access in the Arbio app for your personal entry details) and check-out is by 10:00.",
+            "de": "Willkommen im Hofgarten Classic 3 (Top 3, Altbauwohnung im 1. Stock) in der Hofgartengasse 12, 1050 Wien. Check-in ab 15:00 Uhr über das Smart-Lock-Tastenfeld neben der Tür (Details unter Stay & access in der Arbio-App), Check-out bis 10:00 Uhr.",
+            "fr": "Bienvenue à Hofgarten Classic 3 (Top 3, 1er étage) au Hofgartengasse 12, 1050 Vienne. Arrivée dès 15h00 via le clavier connecté (voir Stay & access dans l'application Arbio) et départ avant 10h00.",
+            "it": "Benvenuti a Hofgarten Classic 3 (Top 3, 1° piano) in Hofgartengasse 12, 1050 Vienna. Check-in dalle 15:00 tramite tastierino smart lock (vedi Stay & access nell'app Arbio) e check-out entro le 10:00."
+          },
+          "keywords": ["hofgarten", "classic 3", "top 3", "vienna", "wien", "check-in", "checkout", "check-out", "10:00", "15:00"]
+        },
+        {
+          "id": "wifi-heating-and-equipment",
+          "page": 2,
+          "heading": {
+            "en": "Wi-Fi, heating, laundry and house rules",
+            "de": "WLAN, Heizung, Wäsche und Hausordnung",
+            "fr": "Wi-Fi, chauffage, linge et règlement",
+            "it": "Wi-Fi, riscaldamento, lavatrice e regole della casa"
+          },
+          "text": {
+            "en": "The Wi-Fi network is Hofgarten-Top3 with the router on the living-room bookshelf (password in Stay & access in the Arbio app). Heating is provided by the building gas central heating and the fuse box is in the hallway. A washing machine is in the bathroom, an iron and ironing board are in the bedroom wardrobe, and trash bins are in the courtyard. Pets and smoking are not allowed; quiet hours are 22:00 to 06:00.",
+            "de": "Das WLAN heißt Hofgarten-Top3, der Router steht im Bücherregal im Wohnzimmer (Passwort unter Stay & access in der Arbio-App). Die Wohnung hat Gas-Zentralheizung, der Sicherungskasten ist im Flur. Waschmaschine im Bad, Bügeleisen und Bügelbrett im Kleiderschrank, Mülltonnen im Hof. Haustiere und Rauchen sind nicht erlaubt; Nachtruhe 22:00 bis 06:00 Uhr.",
+            "fr": "Le réseau Wi-Fi est Hofgarten-Top3, routeur sur l'étagère du salon (mot de passe dans Stay & access). Chauffage central au gaz, tableau électrique dans le couloir, lave-linge dans la salle de bain, fer et planche à repasser dans l'armoire, poubelles dans la cour. Animaux et tabac interdits; calme de 22h00 à 06h00.",
+            "it": "La rete Wi-Fi è Hofgarten-Top3 con router sullo scaffale in soggiorno (password in Stay & access). Riscaldamento centralizzato a gas, quadro elettrico in corridoio, lavatrice in bagno, ferro e asse da stiro nell'armadio, rifiuti in cortile. Animali e fumo vietati; silenzio dalle 22:00 alle 06:00."
+          },
+          "keywords": ["wifi", "wlan", "hofgarten-top3", "bookshelf", "heating", "washing machine", "iron", "pets", "quiet hours", "fuse box"]
+        }
+      ]
+    }
+  ]
+}

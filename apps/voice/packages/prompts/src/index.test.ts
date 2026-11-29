@@ -17,11 +17,19 @@ describe('versioned prompt exports', () => {
     expect(VOICE_SYSTEM_PROMPT.length).toBeGreaterThan(1000);
     expect(SUPERVISOR_SYSTEM_PROMPT.length).toBeGreaterThan(1000);
     expect(INTERPRETER_SYSTEM_PROMPT.length).toBeGreaterThan(500);
-    expect(VOICE_SYSTEM_PROMPT_VERSION).toMatch(/^arbio-station\.voice\.system\/\d+\.\d+\.\d+$/u);
+    expect(VOICE_SYSTEM_PROMPT_VERSION).toBe('arbio-station.voice.system/1.2.0');
     expect(SUPERVISOR_SYSTEM_PROMPT_VERSION).toMatch(/^arbio-station\.supervisor\.system\/\d+\.\d+\.\d+$/u);
     expect(INTERPRETER_SYSTEM_PROMPT_VERSION).toMatch(/^arbio-station\.interpreter\.behaviour\/\d+\.\d+\.\d+$/u);
     expect(PROMPT_VERSIONS.voice).toBe(VOICE_SYSTEM_PROMPT_VERSION);
     expect(Object.isFrozen(PROMPT_VERSIONS)).toBe(true);
+  });
+
+  it('enforces spoken code redaction, 112 emergency scope, and [STATION UPDATE] ticket/dispatch guardrails', () => {
+    expect(VOICE_SYSTEM_PROMPT).toContain('Never say door, access, keybox or lock codes, PINs, or Wi-Fi passwords aloud');
+    expect(VOICE_SYSTEM_PROMPT).toContain('Stay & access');
+    expect(VOICE_SYSTEM_PROMPT).toContain('Never tell guests to call 112 for lockouts, plumbing, heating, Wi-Fi, or property issues');
+    expect(VOICE_SYSTEM_PROMPT).toContain('reserve 112 only for fire, gas smell, or life-threatening medical emergencies');
+    expect(VOICE_SYSTEM_PROMPT).toContain('never claim a ticket, technician, or work order has already been created or dispatched, until a [STATION UPDATE]');
   });
 
   it('reflects native speech-thinking voice, separate private English supervision and native Gradium interpretation boundaries', () => {
