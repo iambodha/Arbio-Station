@@ -19,7 +19,7 @@ import { can, isSafeId, parseBearer, SessionError, type Permission, type Session
 import { TicketError, type TicketListFilter } from '@arbio-station/v2t-tickets';
 import type { TranscriptTurn } from '@arbio-station/triage';
 import { clientKey, hostGuard, originAllowed, originGuard, rateLimit, RateLimiter, type OriginPolicy } from './guards';
-import { SocketHub } from './socket';
+import { type PacingClock, SocketHub } from './socket';
 import { createV2TOrchestrator, sanitizeDraftForGuest, type V2TOrchestrator } from './v2t';
 
 export interface AppOptions {
@@ -27,6 +27,8 @@ export interface AppOptions {
   allowedOrigins: string[];
   allowedHosts: string[];
   authTimeoutMs?: number;
+  /** Snapshot pacing time source (tests only; default: wall clock). */
+  pacingClock?: PacingClock;
   warn?: (message: string) => void;
   v2t?: V2TOrchestrator;
 }
@@ -1107,7 +1109,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
       }
     }
   });
-  const hub = new SocketHub({ controller, policy, warn, ...(options.authTimeoutMs ? { authTimeoutMs: options.authTimeoutMs } : {}) });
+  const hub = new SocketHub({ controller, policy, warn, ...(options.authTimeoutMs ? { authTimeoutMs: options.authTimeoutMs } : {}), ...(options.pacingClock ? { pacingClock: options.pacingClock } : {}) });
   v2t.setBroadcasters({
     onDraftChanged: (sessionId, draft) => hub.caseDraft(sessionId, draft),
     onTicketStatusChanged: (sessionId, tickets) => hub.ticketStatus(sessionId, tickets),
