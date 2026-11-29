@@ -8,7 +8,7 @@ Use Node 24 (target), or Node 22.7+, and `corepack pnpm install --frozen-lockfil
 
 Configure separate app environment files from the root `.env.example`:
 
-- `apps/api/.env`: three distinct authentication secrets, `PORT=8787`, `DEMO_MODE=true`, `DEMO_CREDENTIALS_FILE=.env.demo-credentials.json`, and `ALLOWED_ORIGINS=http://localhost:5174`. Use the default in-memory database for disposable demo staff. Configure the central LLM provider for interpretation/planning; the integration test below supplies FakeProvider instead.
+- `apps/api/.env`: three distinct authentication secrets, `PORT=8787`, `DEMO_MODE=true`, `DEMO_CREDENTIALS_FILE=.env.demo-credentials.json`, and `ALLOWED_ORIGINS=http://localhost:5174`. Use the default in-memory database for disposable demo staff. On startup (dev/demo, never production unless `ARBIO_SEED_PACK=true`) an empty database is seeded automatically from the Arbio data pack (`arbio_data/data`, or `ARBIO_DATA_DIR`) with one log line, so seeded reservations exist out of the box; a restart adds nothing. If the pack directory is missing the API logs it and continues without reservations. The manual `import:pack` and `seed` commands (needed only with `PGLITE_DIR`/`DATABASE_URL` and `ACCESS_SECRETS_KEY`) remain optional. Configure the central LLM provider for interpretation/planning; the integration test below supplies FakeProvider instead.
 - `apps/voice/.env.local`: `PORT=3001`, `ARBIO_API_URL=http://127.0.0.1:8787`. Gemini credentials are needed for spoken replies; Gradium credentials are needed for dedicated transcription/translation. Authenticated typed chat can use central without Gemini. Italian Gradium translation needs an explicit target voice override; no default Italian voice is claimed.
 - Keep `PORT` in the per-app files; a shared process-level `PORT` would override both apps.
 
@@ -30,7 +30,7 @@ corepack pnpm demo:login
 
 This reads the locally generated credentials file and prints the demo account password and current TOTP. Sign in at `http://localhost:5174/staff`. The operations sheet is `/staff`; a case workspace is `/staff/cases/<caseId>`.
 
-Use a valid guest link for a seeded reservation, not an anonymous demo session. A signed-in Guest Communication employee or lead can issue one with `POST /guest-links`, JSON `{ "reservationId": "<reservationId>" }`, and the staff session cookie. Open `http://localhost:5174/s/<reservationId>?t=<issued-token>`; the client stores the guest token in session storage and removes it from the URL. Then open `/s/<reservationId>/station`. Tokens are credentials: do not include them in reports or commits. Guest links must be valid for the current stay/checkout window.
+Use a valid guest link for a seeded reservation, not an anonymous demo session. A signed-in Guest Communication employee or lead can issue one with `POST /guest-links`, JSON `{ "reservationId": "<reservationId>" }`, and the staff session cookie. Open `http://localhost:5174/s/<reservationId>#t=<issued-token>` (the token is in the URL fragment, so it is never sent to a server); the client stores the guest token in session storage and removes it from the URL. Then open `/s/<reservationId>/station`. Tokens are credentials: do not include them in reports or commits. Guest links must be valid for the current stay/checkout window.
 
 ## Exercise the path
 
