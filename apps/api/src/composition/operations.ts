@@ -89,6 +89,7 @@ export interface OperationsServices {
   readonly systemTenantId: TenantId;
   readonly cases: CaseService;
   readonly tools: ToolService;
+  readonly contextService: ReturnType<typeof createContextService>;
   readonly events: CaseEventHub;
   readonly intelligence: IntelligenceService;
   readonly runs: RunFrameLog;
@@ -253,6 +254,7 @@ const build = (deps: AppDeps): OperationsServices => {
     systemTenantId,
     cases,
     tools,
+    contextService: context,
     events,
     intelligence,
     runs,

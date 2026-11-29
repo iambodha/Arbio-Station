@@ -158,8 +158,9 @@ describe('/v1/guest/* over HTTP', () => {
     expect(await code.json()).toMatchObject({ type: 'policy_denied' });
   });
 
-  it('the guest event stream is still 501', async () => {
+  it('serves the guest event stream', async () => {
     const res = await get('/v1/guest/events', tokens[ANNA]);
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
   });
 });

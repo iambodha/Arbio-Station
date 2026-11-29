@@ -54,6 +54,7 @@ describe('Drizzle migration chain (W3a cases + W1 evidence + live routes + W3b e
       '0014_execution',
       '0015_execution_review',
       '0016_conversations',
+      '0017_guest_portal',
     ]);
   });
 
@@ -159,6 +160,8 @@ describe('Drizzle migration chain (W3a cases + W1 evidence + live routes + W3b e
           'conversation_events',
           'conversation_cases',
           'conversation_deliveries',
+          'guest_requests',
+          'guest_notification_reads',
         ]),
       );
     } finally {

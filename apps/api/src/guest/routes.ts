@@ -15,20 +15,24 @@ import {
   TurnAckSchema,
 } from '@arbio-station/contracts';
 import { OperationsError } from '@arbio-station/tickets';
+import { and, desc, eq } from 'drizzle-orm';
 import type { Request, RequestHandler, Response, Router } from 'express';
 import type { z } from 'zod';
 import type { AppDeps } from '../app.js';
-import { CaseService } from '../cases/index.js';
-import { catalogueToolDef } from '../composition.js';
-import { createContextService } from '../context/index.js';
+import { operationsOf } from '../composition/operations.js';
+import { conversationSessions } from '../conversations/schema.js';
 import { type AccessSecretCipher, accessSecretCipherFromEnv } from '../db/access-secrets.js';
 import { ProblemError } from '../errors.js';
 import { jsonBodyOf } from '../http/body.js';
 import { requireIdempotencyKeyOf } from '../http/idempotency.js';
 import { paramOf, queryOf } from '../http/request.js';
-import { notImplemented, op, v1Router } from '../v1/kit.js';
+import { openSse } from '../http/sse.js';
+import { stableId } from '../tools/index.js';
+import { op, v1Router } from '../v1/kit.js';
+import { createGuestServiceFromCore } from './composition.js';
+import type { GuestConversationPort } from './conversation-port.js';
 import { GuestError } from './errors.js';
-import { createGuestService, type GuestService } from './service.js';
+import type { GuestService } from './service.js';
 import { resolveGuestContext } from './session.js';
 
 /**
@@ -68,22 +72,67 @@ export const guestServiceOf = (deps: AppDeps): GuestService => {
   let service = services.get(deps);
   if (!service) {
     const now = () => deps.clock.now();
-    service = createGuestService({
-      db: deps.db,
-      cases: new CaseService({
+    const ops = operationsOf(deps);
+    const conversations: GuestConversationPort = {
+      async submitGuestTurn(ctx, turn, key) {
+        const actor = ctx.actor.kind === 'guest' ? ctx.actor : null;
+        const [existing] = actor
+          ? await deps.db
+              .select({ id: conversationSessions.conversationId })
+              .from(conversationSessions)
+              .where(
+                and(
+                  eq(conversationSessions.tenantId, ctx.tenantId),
+                  eq(conversationSessions.reservationId, actor.reservationId),
+                ),
+              )
+              .orderBy(desc(conversationSessions.createdAt))
+              .limit(1)
+          : [];
+        const conversationId =
+          existing?.id ??
+          (
+            await ops.conversations.create(ctx, {
+              channel: 'web_chat',
+              ...(turn.language ? { language: turn.language } : {}),
+            })
+          ).conversation.id;
+        return ops.conversations.submitTurn(
+          ctx,
+          conversationId,
+          {
+            schemaVersion: 1,
+            turnId: stableId('trn', key),
+            revision: 1,
+            speaker: 'guest',
+            text: {
+              original: turn.text,
+              ...(turn.language ? { language: turn.language } : {}),
+            },
+            final: true,
+            observedAt: turn.observedAt,
+            ...(turn.signal ? { signal: turn.signal } : {}),
+            ...(turn.about ? { about: turn.about } : {}),
+            ...(turn.attachmentIds ? { attachmentIds: [...turn.attachmentIds] } : {}),
+            ...(turn.report ? { report: turn.report } : {}),
+          },
+          key,
+        );
+      },
+    };
+    service = createGuestServiceFromCore(
+      { cases: ops.cases, context: ops.contextService },
+      {
         db: deps.db,
-        now: () => now().toISOString(),
-        tool: catalogueToolDef,
-      }),
-      context: createContextService({ db: deps.db, now }),
-      cipher: cipherFromEnv(),
-      now,
-      conversations: null,
-      onForwardError: (error) =>
-        deps.logger.warn('guest request hand-off failed', {
-          errorName: error instanceof Error ? error.name : 'unknown',
-        }),
-    });
+        cipher: cipherFromEnv(),
+        now,
+        conversations,
+        onForwardError: (error) =>
+          deps.logger.warn('guest request hand-off failed', {
+            errorName: error instanceof Error ? error.name : 'unknown',
+          }),
+      },
+    );
     services.set(deps, service);
   }
   return service;
@@ -220,7 +269,36 @@ export const guestRoutes = (deps: AppDeps): Router => {
       return svc().revealBackupCode(ctx);
     }),
   );
-  // SSE: the guest portal polls through one shared query cache for now.
-  r.get('/guest/events', op('streamGuestEvents'), notImplemented);
+  r.get('/guest/events', op('streamGuestEvents'), async (_req, res) => {
+    const ctx = await ctxOf(res);
+    const sse = openSse(res);
+    const seen = new Set<string>();
+    let closed = false;
+    sse.onClose(() => {
+      closed = true;
+    });
+    const publish = async () => {
+      const page = await svc().listNotifications(ctx, { limit: 50 });
+      for (const notification of [...page.data].reverse()) {
+        if (seen.has(notification.id)) continue;
+        seen.add(notification.id);
+        if (
+          !sse.send({
+            id: notification.id,
+            event: 'guest.notification',
+            data: JSON.stringify(notification),
+          })
+        )
+          return;
+      }
+    };
+    await publish();
+    const timer = setInterval(() => {
+      void publish().catch(() => undefined);
+      sse.comment('ping');
+      if (closed) clearInterval(timer);
+    }, 2000);
+    timer.unref();
+  });
   return r;
 };

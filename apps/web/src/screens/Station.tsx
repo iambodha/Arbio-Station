@@ -30,12 +30,8 @@ export default function Station() {
   const t = useT();
   useStay();
   const [params] = useSearchParams();
-  const voice = useRef<VoiceClient | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [status, setStatus] = useState<'connecting' | 'live' | 'demo' | 'unavailable'>('connecting');
-  const [voiceMode, setVoiceMode] = useState(params.get('voice') === '1');
-  const [talking, setTalking] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const conversation = useRef(newConversationRef(getLocale()));
+  const [messages, setMessages] = useState<Msg[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -65,44 +61,11 @@ export default function Station() {
   };
 
   useEffect(() => {
-    const v = createVoiceClient(n => {
-      if (n === 'centralUnavailable') {
-        setStatus('unavailable'); setTalking(false); setVoiceMode(false);
-        return; // The client supplies the localized, truthful system chat line.
-      }
-      add(local({ from: 'system', text: tNow(n === 'micDenied' ? 'station.micDenied' : 'station.voiceLost') }));
-      if (n === 'micDenied') { setTalking(false); setVoiceMode(false); } else setStatus('demo');
-    });
-    voice.current = v;
-    let gone = false;
-    const off = v.onMessage(m => {
-      add(m);
-      const l = m.from === 'guest' && m.final ? parseLocaleCommand(m.text) : null; // spoken "switch to Italian"
-      if (l && l !== getLocale()) switchTo(l);
-    });
-    void v.start({ locale: getLocale(), unitId: stay.unitId, reservationId }).then(() => {
-      if (gone) return;
-      started.current = true;
-      queued.current.splice(0).forEach(x => v.sendText(x));
-      setStatus(v.available === false ? 'unavailable' : v.live ? 'live' : 'demo');
-      if (v.live && isDemo(params)) console.info('[station] human join link:', v.humanLink); // carries a token: demo only
-      const q = params.get('q')?.trim();
-      if (q) send(q);
-    });
-    return () => { gone = true; off(); void v.stop(); voice.current = null; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one session per visit; ?q= is read once on load
-  }, [stay.unitId, reservationId]);
-
-  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]); // block body: newer Chromium returns a Promise
-  useEffect(() => { if (voiceMode) holdRef.current?.focus(); }, [voiceMode]);
-  const locale = getLocale(); // useT re-renders on any locale change (command, Settings or sidebar)
-  useEffect(() => { voice.current?.setLanguage(locale); }, [locale]);
-
-  const talk = (on: boolean) => {
-    if (on === talking) return;
-    setTalking(on);
-    if (on) voice.current?.startTalking(); else voice.current?.stopTalking();
-  };
+    const q = params.get('q')?.trim();
+    if (q) send(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ?q= is consumed once when the screen opens
+  }, []);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   const onPhoto = async (file: File | undefined) => {
     if (!file || uploading) return;
@@ -132,16 +95,7 @@ export default function Station() {
       <header>
         <h1 className="ark-t-display-40">{t('station.title')}</h1>
         <p className="ark-t-display-14 mt-3 text-[var(--ark-text-subtle)]">{t('station.intro')}</p>
-        <p className="ark-t-mono-11uc mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[var(--ark-text-subtle)]">
-          {status === 'connecting' && <span role="status">{t('station.connecting')}</span>}
-          {status === 'demo' && <span>{t('station.demoVoice')}</span>}
-          {status === 'unavailable' && <span role="status">{t('station.unavailable')}</span>}
-          {humanLink && (
-            <TextLink muted onClick={() => { void navigator.clipboard?.writeText(humanLink).then(() => setCopied(true)); }}>
-              {copied ? t('station.copied') : t('station.humanLink')}
-            </TextLink>
-          )}
-        </p>
+        <p className="font-mono text-[11px] uppercase tracking-wider mt-3 text-[var(--ark-text-subtle)]">{t('station.unavailable.no_voice')}</p>
       </header>
 
       <ol aria-live="polite" className="m-0 mt-10 flex flex-1 list-none flex-col gap-6 p-0">

@@ -277,7 +277,7 @@ describe('/v1 = docs/api/openapi.yaml', () => {
       const expected = LIVE_STATUS[o.operationId];
       const executionModule =
         ['tools', 'jobs', 'integrations', 'intake'].includes(o.operation.module) ||
-        (o.operation.module === 'conversations' &&
+        ((o.operation.module === 'conversations' || o.operation.module === 'guest') &&
           !['createAttachment', 'getAttachment'].includes(o.operationId));
       const abort = new AbortController();
       const res = await send(o, credentialsFor(o), abort.signal);
@@ -369,8 +369,8 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     const refused = await send(guestOp, { authorization: `Bearer ${legacy}` });
     expect(refused.status).toBe(401);
     expect(await refused.json()).toMatchObject({ type: 'guest_token_invalid' });
-    // The same token with its tenant claim is admitted.
-    expect((await send(guestOp, { authorization: `Bearer ${guestToken}` })).status).not.toBe(401);
+    // Without the reservation in evidence storage there is no unique tenant lookup either.
+    expect((await send(guestOp, { authorization: `Bearer ${guestToken}` })).status).toBe(401);
   });
 
   it('requires an Idempotency-Key on mutations (400 problem+json)', async () => {

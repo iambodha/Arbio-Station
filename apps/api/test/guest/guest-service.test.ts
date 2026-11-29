@@ -75,7 +75,9 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
         verification: 'guest_link',
       });
       expect(anna.scopes.length).toBeGreaterThan(0);
-      expect(anna.scopes.every((s) => s.startsWith('guest:'))).toBe(true);
+      expect(
+        anna.scopes.every((s) => s.startsWith('guest:') || s.startsWith('conversations:')),
+      ).toBe(true);
     });
 
     it('refuses unknown reservations, a wrong tenant claim and stays that ended', async () => {
@@ -378,6 +380,7 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
       expect(req).toMatchObject({ caseId: linked, status: 'reviewing' });
       const { card, version } = await proposeTool(cases, linked, 'pms.approve_late_checkout', {
         reservationId: ANNA,
+        until: '2026-11-29T12:00:00.000Z',
       });
       expect(card).toBeDefined();
       const pending = (await withCase.listRequests(anna)).data.find((r) => r.id === req.id);
@@ -445,6 +448,7 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
         'locks.release_backup_code',
         {
           reservationId: ANNA,
+          lockId: 'slk-test-1',
         },
       );
       if (!card) throw new Error('release needs an approval card');
@@ -498,6 +502,7 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
       const access = (await openCase(db, c, DANIEL, 'access')).id;
       const { card, version } = await proposeTool(c, access, 'locks.release_backup_code', {
         reservationId: DANIEL,
+        lockId: 'slk-test-1',
       });
       if (!card) throw new Error('release needs an approval card');
       await approve(c, access, card.approvalId, version);
