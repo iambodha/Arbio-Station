@@ -42,13 +42,20 @@ export const matchReservations = (
   lastName: string,
 ): string[] => {
   const ref = normalizeRef(bookingRef);
-  const wanted = digest(normalizeName(lastName));
+  const name = normalizeName(lastName);
+  // Validate after normalising: input that is empty once normalised never matches anything.
+  if (ref === '' || name === '') return [];
+  const wanted = digest(name);
   const hits: string[] = [];
   for (const unit of data.units()) {
     for (const r of data.reservationsForUnit(unit.resourceId)) {
       const own = (r as { channelReservationId?: unknown }).channelReservationId;
-      if (typeof own !== 'string' || normalizeRef(own) !== ref) continue;
-      if (timingSafeEqual(digest(normalizeName(r.guest.lastName)), wanted)) hits.push(r.resourceId);
+      if (typeof own !== 'string') continue;
+      const storedRef = normalizeRef(own);
+      if (storedRef === '' || storedRef !== ref) continue;
+      const stored = normalizeName(r.guest.lastName);
+      if (stored === '' || !timingSafeEqual(digest(stored), wanted)) continue;
+      hits.push(r.resourceId);
     }
   }
   return hits;

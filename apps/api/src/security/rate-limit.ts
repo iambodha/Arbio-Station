@@ -41,17 +41,18 @@ export const RATE_LIMITS = {
 const MAX_KEYS = 50_000;
 
 export const createMemoryRateLimiter = (clock: Clock): RateLimiter => {
-  const windows = new Map<string, { start: number; count: number }>();
-  const prune = (now: number, windowMs: number) => {
-    for (const [k, w] of windows) if (now - w.start >= windowMs) windows.delete(k);
+  const windows = new Map<string, { start: number; count: number; windowMs: number }>();
+  // Each entry expires by its own window, not the caller's rule.
+  const prune = (now: number) => {
+    for (const [k, w] of windows) if (now - w.start >= w.windowMs) windows.delete(k);
   };
   return {
     consume: (key, rule) => {
       const now = clock.now().getTime();
-      if (windows.size > MAX_KEYS) prune(now, rule.windowMs);
+      if (windows.size > MAX_KEYS) prune(now);
       const current = windows.get(key);
       if (!current || now - current.start >= rule.windowMs) {
-        windows.set(key, { start: now, count: 1 });
+        windows.set(key, { start: now, count: 1, windowMs: rule.windowMs });
         return { allowed: true, remaining: rule.max - 1, retryAfterSeconds: 0 };
       }
       const retryAfterSeconds = Math.max(

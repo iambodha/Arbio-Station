@@ -355,11 +355,13 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       throw new ApiError(400, 'BAD_REQUEST', 'Booking reference and last name required');
     const { bookingRef, lastName } = parsed.data;
     const ref = refHash(bookingRef);
-    // Per reference: the strict rule; per IP: 4x (guests share hotel Wi-Fi).
+    // Per reference AND IP (one IP cannot lock the real guest out from elsewhere); per IP over
+    // all references: 4x (guests share hotel Wi-Fi). Counted before matching, so no guess is
+    // evaluated past the limit.
     const ipRule = { ...limits.guestSession, max: limits.guestSession.max * 4 };
     for (const [key, rule] of [
       [`guest-session:ip:${clientIp(c)}`, ipRule],
-      [`guest-session:ref:${ref}`, limits.guestSession],
+      [`guest-session:ref:${ref}:${clientIp(c)}`, limits.guestSession],
     ] as const) {
       const d = limiter.consume(key, rule);
       if (!d.allowed) {
@@ -373,7 +375,12 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
     let issued: Awaited<ReturnType<GuestTokens['issue']>> | undefined;
     for (const id of data ? matchReservations(data, bookingRef, lastName) : []) {
       try {
-        issued = await deps.guestTokens.issue(id);
+        // Same gate as the voice path: not before the arrival window, short-lived token.
+        issued = await deps.guestTokens.issue(id, {
+          maxTtlMs: VOICE_GUEST_TOKEN_TTL_MS,
+          checkInOf: (rid: string) => (data ? checkInLookupFrom(data)(rid) : undefined),
+          notBeforeArrivalMs: VOICE_GUEST_TOKEN_BEFORE_ARRIVAL_MS,
+        });
         break;
       } catch (error) {
         if (!(error instanceof ApiError)) throw error; // ended stay: same as no match
