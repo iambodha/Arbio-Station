@@ -197,8 +197,9 @@ Full walkthrough: [`docs/dev/golden-path.md`](docs/dev/golden-path.md).
 
 1. `corepack pnpm demo:login` prints the demo staff password and the current TOTP code. Sign in at
    `http://localhost:5174/staff`.
-2. Issue a guest link for a seeded reservation (`POST /guest-links`) and open `/s/<reservationId>?t=<token>`. The token
-   moves from the URL into session storage.
+2. Issue a guest link for a seeded reservation (`POST /guest-links`) and open `/s/<reservationId>#t=<token>`. The
+   token travels in the URL fragment (never sent to servers or logs), moves into session storage, and is stripped from
+   the address bar.
 3. Open **Station** in the guest app and say or type: *"the heating in my apartment is not working and it's freezing"*.
 4. Watch the turn reach `POST /v1/conversations/:id/turns`. Station acknowledges only after central accepts it with
    `202`.
