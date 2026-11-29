@@ -34,6 +34,8 @@ export const RATE_LIMITS = {
   enrollment: { windowMs: 60_000, max: 20 },
   /** POST /intake/guest-token (voice server): one per verified call is the normal rate. */
   guestToken: { windowMs: 60_000, max: 20 },
+  /** POST /guest/sessions: booking reference + last name, per IP and per reference. */
+  guestSession: { windowMs: 15 * 60_000, max: 5 },
 } as const satisfies Record<string, RateLimitRule>;
 
 const MAX_KEYS = 50_000;

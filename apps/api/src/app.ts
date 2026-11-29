@@ -1,4 +1,3 @@
-import { ticketNumbers } from './product/numbers.js';
 import { randomUUID } from 'node:crypto';
 import { type Clock, type PmsAdapter, ReservationIdSchema } from '@arbio-station/tickets';
 import { eq } from 'drizzle-orm';
@@ -21,7 +20,9 @@ import type { Env } from './env.js';
 import { ApiError, createErrorHandler, notFoundHandler } from './errors.js';
 import type { Logger } from './logging/logger.js';
 import { productGuestRoutes } from './product/guest-routes.js';
+import { GuestSessionBodySchema, matchReservations, refHash } from './product/guest-session.js';
 import { attachmentReadRoutes, conversationIntakeRoutes } from './product/intake-routes.js';
+import { ticketNumbers } from './product/numbers.js';
 import { productStaffRoutes } from './product/staff-routes.js';
 import { type BodyLimits, DEFAULT_BODY_LIMITS, requestSizeLimit } from './security/body-limit.js';
 import { createClientIpResolver } from './security/client-ip.js';
@@ -344,6 +345,57 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       conversationIntakeRoutes({ env, db, clock, logger, holder: station, blobs }),
     );
   }
+
+  // Guest sign-in by booking reference + last name (unauthenticated; registered before the guard).
+  // One generic 401 for every miss; rate limited per IP and per reference; only a reference
+  // hash is logged, never the name.
+  app.post('/guest/sessions', async (c) => {
+    const parsed = GuestSessionBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new ApiError(400, 'BAD_REQUEST', 'Booking reference and last name required');
+    const { bookingRef, lastName } = parsed.data;
+    const ref = refHash(bookingRef);
+    // Per reference: the strict rule; per IP: 4x (guests share hotel Wi-Fi).
+    const ipRule = { ...limits.guestSession, max: limits.guestSession.max * 4 };
+    for (const [key, rule] of [
+      [`guest-session:ip:${clientIp(c)}`, ipRule],
+      [`guest-session:ref:${ref}`, limits.guestSession],
+    ] as const) {
+      const d = limiter.consume(key, rule);
+      if (!d.allowed) {
+        logger.warn('guest sign-in rate limited', { refHash: ref });
+        throw new ApiError(429, 'RATE_LIMITED', 'Too many attempts, try again later', {
+          'Retry-After': String(d.retryAfterSeconds),
+        });
+      }
+    }
+    const data = station?.current().data ?? deps.pack;
+    let issued: Awaited<ReturnType<GuestTokens['issue']>> | undefined;
+    for (const id of data ? matchReservations(data, bookingRef, lastName) : []) {
+      try {
+        issued = await deps.guestTokens.issue(id);
+        break;
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error; // ended stay: same as no match
+      }
+    }
+    logger.info('guest sign-in attempt', { refHash: ref, success: issued !== undefined });
+    if (!issued) throw new ApiError(401, 'UNAUTHENTICATED', 'We could not find that booking');
+    await recordIntake(deps.station?.db() ?? db, {
+      key: `guest-token:${issued.jti}`,
+      kind: 'guest_token',
+      ticketId: null,
+      payload: {
+        reservationId: issued.reservationId,
+        verification: 'booking_ref_last_name',
+        linkId: issued.jti,
+        conversationId: null,
+        expiresAt: issued.expiresAt.toISOString(),
+      },
+      receivedAt: clock.now().toISOString(),
+    });
+    return c.json({ reservationId: issued.reservationId, token: issued.token }, 201);
+  });
 
   // Guests (token scoped to one reservation).
   app.use('/guest/*', kit.requireGuest);

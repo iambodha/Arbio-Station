@@ -316,6 +316,19 @@ export type GuestTextLanguage = 'en' | 'de' | 'it' | 'fr';
 
 export type GuestClient = ReturnType<typeof createGuestClient>;
 
+/** POST /guest/sessions (no token yet): booking reference + last name → a guest token. */
+export const signInWithBookingRef = async (
+  opts: HttpOptions,
+  body: { readonly bookingRef: string; readonly lastName: string },
+): Promise<{ readonly reservationId: string; readonly token: string }> =>
+  (
+    await createHttp(opts, 'omit')<{ reservationId: string; token: string }>({
+      method: 'POST',
+      path: '/guest/sessions',
+      body,
+    })
+  ).data;
+
 /** Guest app (and the voice server acting for a verified guest). Reservation comes from the token. */
 export const createGuestClient = (opts: HttpOptions & { readonly token: string }) => {
   const http = createHttp(
