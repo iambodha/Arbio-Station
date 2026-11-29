@@ -7,21 +7,22 @@ import type {
   RequestContext,
   TenantId,
 } from '@arbio-station/contracts';
-import { OperationsError, type OperationsEvent } from '@arbio-station/tickets';
+import type { OperationsEvent } from '@arbio-station/tickets';
 import type { Response } from 'express';
-import {
-  type ActionProposalPort,
-  type CaseReadPort,
-  type ContextPort,
-  createFakeContextPort,
-  createFakeHistoryPort,
-  createIntelligenceService,
-  type HistoryPort,
-  type IdGen,
-  type IntelligenceService,
+import type {
+  ActionProposalPort,
+  ContextPort,
+  HistoryPort,
+  IdGen,
+  IntelligenceService,
 } from '../agent/index.js';
+import { randomIds } from '../agent/index.js';
 import type { AppDeps } from '../app.js';
 import { CaseService, type CaseServiceCommand, type CaseServiceOptions } from '../cases/index.js';
+import { catalogueToolDef, composeCaseCore } from '../composition.js';
+import { ConversationService } from '../conversations/index.js';
+import { createSecretScrubber } from '../data/import/runtime-secrets.js';
+import { type AccessSecretCipher, accessSecretCipherFromEnv } from '../db/access-secrets.js';
 import { createLlmGateway, createLlmGatewayFromEnv, type LlmGateway } from '../llm/index.js';
 import { type CaseEventHub, createCaseEventHub } from './case-events.js';
 import { policyScopesFor, requestContextOf } from './context.js';
@@ -42,11 +43,17 @@ export interface OperationsOptions {
   readonly ids?: IdGen;
   readonly eventId?: () => string;
   readonly tool?: CaseServiceOptions['tool'];
-  /** TODO(W1): the real context/history services. Default: W2's empty in-memory fakes. */
+  /** Overrides of the W1 ports. Default: the real context/history services (composition.ts). */
   readonly context?: ContextPort;
   readonly history?: HistoryPort;
-  /** TODO(W3b): tools.proposeAction. Default: none (the run records nothing as proposed). */
+  /**
+   * The proposal path. Default: the composition root's policy port (propose_action as the run's
+   * agent, then authorize_action by the policy engine; nothing executes).
+   * TODO(W3b): tools.proposeAction.
+   */
   readonly actions?: ActionProposalPort;
+  /** Vault cipher. Default: ACCESS_SECRETS_KEY from the environment, else none (no history). */
+  readonly cipher?: AccessSecretCipher | null;
 }
 
 /** The case copilot transcript (staff_copilot conversation per staff member and case). */
@@ -65,6 +72,8 @@ export interface OperationsServices {
   readonly intelligence: IntelligenceService;
   readonly runs: RunFrameLog;
   readonly copilot: CopilotTranscripts;
+  /** Live conversations (voice / web chat): turns → central interpretation → cases → planner. */
+  readonly conversations: ConversationService;
   now(): string;
   /** RequestContext of an admitted /v1 request (see composition/context.ts). */
   context(res: Response): Promise<RequestContext>;
@@ -128,6 +137,15 @@ const createTranscripts = (runs: RunFrameLog): CopilotTranscripts => {
   };
 };
 
+/** The vault cipher from the environment, or null when ACCESS_SECRETS_KEY is not configured. */
+const cipherFromEnv = (): AccessSecretCipher | null => {
+  try {
+    return accessSecretCipherFromEnv();
+  } catch {
+    return null;
+  }
+};
+
 const build = (deps: AppDeps): OperationsServices => {
   const o = deps.operations ?? {};
   const tenantId = o.tenantId ?? DEFAULT_TENANT_ID;
@@ -137,50 +155,44 @@ const build = (deps: AppDeps): OperationsServices => {
     {
       db: deps.db,
       now,
+      tool: o.tool ?? catalogueToolDef,
       ...(o.eventId ? { eventId: o.eventId } : {}),
-      ...(o.tool ? { tool: o.tool } : {}),
     },
     events,
   );
-  // The planner reads cases through W3a's service (same tenant/team checks as the routes).
-  const casePort: CaseReadPort = {
-    async loadCase(ctx, ref) {
-      try {
-        const caseId =
-          'caseId' in ref ? ref.caseId : (await cases.problem(ctx, ref.problemId)).caseId;
-        const s = await cases.snapshot(ctx, caseId);
-        return {
-          case: s.case,
-          problems: s.problems,
-          actions: s.actions,
-          incident: null,
-          recentTurns: [],
-        };
-      } catch (error) {
-        if (error instanceof OperationsError && ['not_found', 'forbidden'].includes(error.code))
-          return null;
-        throw error;
-      }
-    },
-  };
   const runs = createRunFrameLog();
   const gateway =
     o.gateway ??
     (deps.env.nodeEnv === 'test'
       ? createLlmGateway({ primary: null, unavailableReason: 'no LLM in tests' })
       : createLlmGatewayFromEnv(process.env));
-  const intelligence = createIntelligenceService({
-    cases: casePort,
-    // TODO(W1): replace W2's empty fakes with the context/history services.
-    context: o.context ?? createFakeContextPort({}),
-    history: o.history ?? createFakeHistoryPort({}),
+  const cipher = o.cipher === undefined ? cipherFromEnv() : o.cipher;
+  // The ONE composition root: W1 evidence ports, W3a cases/correlation/policy, W2 intelligence.
+  const core = composeCaseCore({
+    db: deps.db,
+    cipher,
     gateway,
-    store: runs.store,
     now: () => deps.clock.now(),
+    caseService: cases,
+    runStore: runs.store,
     ...(o.ids ? { ids: o.ids } : {}),
+    ...(o.context ? { context: o.context } : {}),
+    ...(o.history ? { history: o.history } : {}),
     ...(o.actions ? { actions: o.actions } : {}),
   });
+  const intelligence = core.intelligence;
   const scopes = deps.authorization?.scopesFor ?? policyScopesFor;
+  const conversations = new ConversationService({
+    db: deps.db,
+    cases,
+    intelligence,
+    intake: core.intake,
+    ids: o.ids ?? randomIds,
+    now,
+    guestTokens: deps.guestTokens,
+    scrubber: cipher ? createSecretScrubber({ cipher, now: () => deps.clock.now() }) : null,
+    onError: (message, fields) => deps.logger.warn(message, fields),
+  });
   return {
     tenantId,
     cases,
@@ -188,6 +200,7 @@ const build = (deps: AppDeps): OperationsServices => {
     intelligence,
     runs,
     copilot: createTranscripts(runs),
+    conversations,
     now,
     context: (res) => requestContextOf(res, tenantId, scopes),
   };

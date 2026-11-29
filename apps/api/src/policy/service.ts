@@ -78,7 +78,18 @@ const LEAD: readonly Scope[] = [
   'learning:read',
 ];
 const MANAGER: readonly Scope[] = ['learning:manage', 'audit:read', 'evidence:read_restricted'];
-const GUEST = SCOPES.filter((s) => s.startsWith('guest:'));
+/**
+ * Guests: their own portal scopes plus their own conversations (web chat / voice with the guest
+ * bearer, contract createConversation). The conversations service limits every read and write
+ * to the token's reservation.
+ */
+const GUEST: readonly Scope[] = [
+  ...SCOPES.filter((s) => s.startsWith('guest:')),
+  'conversations:create',
+  'conversations:read',
+  'conversations:write',
+  'conversations:handoff',
+];
 const AGENT: readonly Scope[] = [
   'cases:read',
   'cases:write',
@@ -120,8 +131,9 @@ export const scopesFor = (principal: Actor): Scope[] => {
         ? [...AGENT, 'actions:operate', 'cases:resolve', 'intake:provider_callbacks']
         : ['conversations:create', 'conversations:write', 'conversations:read', 'intake:messages'];
     case 'system':
+      // The job runner works agent_step work items, i.e. starts the central planner's runs.
       return principal.component === 'job_runner'
-        ? [...AGENT, 'actions:operate', 'cases:resolve']
+        ? [...AGENT, 'actions:operate', 'cases:resolve', 'agent:run']
         : principal.component === 'detector'
           ? ['intake:devices', 'cases:read', 'problems:read']
           : principal.component === 'scheduler'

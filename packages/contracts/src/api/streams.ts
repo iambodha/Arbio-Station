@@ -118,7 +118,9 @@ export const ConversationClarificationRequiredFrameSchema = named(
   'Conversation',
   'clarification.required',
   z.object({
-    runId: RunIdSchema,
+    runId: RunIdSchema.nullable().describe(
+      'null when the question comes from intake (correlation or confirm-before-case), not a planner run.',
+    ),
     turnId: TurnIdSchema,
     question: z.string().max(1000),
     options: z.array(z.string().max(200)).max(6),

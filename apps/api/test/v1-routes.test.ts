@@ -161,6 +161,18 @@ const LIVE_OPERATIONS = new Set([
   'postCopilotMessage',
   'listCopilotMessages',
   'streamCopilotEvents',
+  // conversations (W4; attachments wait for the blob store)
+  'createConversation',
+  'listConversations',
+  'getConversation',
+  'listTurns',
+  'submitTurn',
+  'streamConversationEvents',
+  'getConversationStatus',
+  'completeIdentityChallenge',
+  'recordDeliveryEvents',
+  'requestHandoff',
+  'endConversation',
 ]);
 
 /** Names of the cookies a response sets (cleared ones, Max-Age=0, excluded). */

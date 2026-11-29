@@ -36,6 +36,7 @@ import {
   setEtag,
 } from '../composition/http.js';
 import { operationsOf, runSummaryOf } from '../composition/operations.js';
+import { caseTranscriptItems } from '../conversations/index.js';
 import { ProblemError } from '../errors.js';
 import { parseBody, resumeCursorOf, sendPage, streamFrames } from '../http/index.js';
 import { notImplemented, op, v1Router } from '../v1/kit.js';
@@ -147,9 +148,20 @@ export const casesRoutes = (deps: AppDeps): Router => {
       const planRuns = runs.filter((run) => run.trigger.kind !== 'copilot_message');
       const active = planRuns.filter((run) => run.status === 'running' || run.status === 'queued');
       const last = planRuns.at(-1);
+      // The transcript of the linked conversations (case access was checked just above).
+      const transcript = await ops.conversations.forCase(ctx, caseId);
+      const messages = caseTranscriptItems(transcript.conversations, transcript.turns);
       setEtag(res, workspace.case.version);
       return contractOf(CaseWorkspaceSchema, {
         ...workspace,
+        conversations: transcript.conversations,
+        recentTurns: transcript.turns.slice(-50),
+        timeline: {
+          ...workspace.timeline,
+          data: [...workspace.timeline.data, ...messages].sort((a, b) =>
+            a.at === b.at ? 0 : a.at < b.at ? 1 : -1,
+          ),
+        },
         agent: {
           ...workspace.agent,
           activeRunId: active.at(-1)?.id ?? null,

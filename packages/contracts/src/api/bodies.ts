@@ -240,6 +240,12 @@ export const CreateConversationRequestSchema = component(
       .describe('Transport/session correlation (e.g. voice session id).'),
     caseId: CaseIdSchema.optional().describe('Required for staff_copilot (case-bound).'),
     clientRef: z.string().min(1).max(200).optional(),
+    confirmBeforeCase: z
+      .boolean()
+      .optional()
+      .describe(
+        'Ask the guest before a reported problem becomes a case (clarification.required, then a consent turn). Safety/emergency reports never wait. Default false.',
+      ),
   }),
   'Open a conversation. Scope (tenant/reservation/unit) is derived from credentials, never from the body (V-008).',
 );

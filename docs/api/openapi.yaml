@@ -13225,7 +13225,11 @@ components:
           type: object
           properties:
             runId:
-              $ref: "#/components/schemas/RunId"
+              anyOf:
+                - $ref: "#/components/schemas/RunId"
+                - type: "null"
+              description: null when the question comes from intake (correlation or confirm-before-case), not a
+                planner run.
             turnId:
               $ref: "#/components/schemas/TurnId"
             question:
@@ -14315,6 +14319,10 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        confirmBeforeCase:
+          description: Ask the guest before a reported problem becomes a case (clarification.required, then a
+            consent turn). Safety/emergency reports never wait. Default false.
+          type: boolean
       required:
         - channel
       additionalProperties: false

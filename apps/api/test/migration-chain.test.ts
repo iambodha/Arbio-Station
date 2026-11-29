@@ -48,6 +48,7 @@ describe('Drizzle migration chain (W3a cases + W1 evidence)', () => {
       '0008_evidence_scope_refs',
       '0009_access_secret_writer',
       '0010_case_tenant_fks',
+      '0011_conversations',
     ]);
   });
 
