@@ -136,7 +136,7 @@ export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
       const claims = ClaimsSchema.safeParse(payload);
       if (!claims.success) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Invalid guest token');
       if (await config.isRevoked?.(claims.data.jti)) {
-        throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest link revoked');
+        throw new ApiError(401, 'TOKEN_REVOKED', 'This guest link was revoked');
       }
       return {
         reservationId: claims.data.sub,

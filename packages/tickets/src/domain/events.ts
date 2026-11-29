@@ -32,6 +32,7 @@ import {
   TeamIdSchema,
   WaitingReasonSchema,
 } from './enums.js';
+import { NotificationAttemptSchema } from './staff-case.js';
 import {
   ChildRefSchema,
   NextActorSchema,
@@ -308,6 +309,18 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   ev('WarningRaised', z.object({ warning: WarningSchema })),
+  /** A photo or file was stored for this ticket (metadata only; the bytes live in the BlobStore). */
+  ev(
+    'AttachmentAdded',
+    z.object({
+      attachmentId: z.string(),
+      kind: z.enum(['photo', 'file']),
+      contentType: z.string(),
+      sizeBytes: z.number().int().nonnegative(),
+    }),
+  ),
+  /** An outbound notification was attempted (delivered or not). Recipient hashed. */
+  ev('NotificationAttempted', z.object({ attempt: NotificationAttemptSchema })),
   ev('CaseReopened', z.object({ reason: z.string() })),
   ev('CaseCancelled', z.object({ reason: z.string() })),
   ev(

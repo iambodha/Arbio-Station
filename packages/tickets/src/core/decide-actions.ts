@@ -176,11 +176,19 @@ export const proposeAction = (
   return p.tier === 'safe_auto' ? null : syncApprovalStatus(draft);
 };
 
+/** Actions on a closed, cancelled or merged case are over (Step 5 §7.3 #8). */
+const terminalGuard = (draft: Draft): DomainError | null =>
+  isTerminal(draft.state.status)
+    ? domainError('CASE_IS_TERMINAL', `Case is ${draft.state.status}`)
+    : null;
+
 export const approveAction = (
   cmd: CommandOf<'ApproveAction'>,
   draft: Draft,
   ctx: HandlerContext,
 ): DomainError | null => {
+  const terminal = terminalGuard(draft);
+  if (terminal) return terminal;
   const found = findAction(draft.state, cmd.actionId);
   if (!found) return domainError('UNKNOWN_ACTION', `No action ${cmd.actionId}`);
   if (found.state !== 'proposed') {
@@ -194,6 +202,17 @@ export const approveAction = (
       found,
       'only_staff_approve',
       `${actor.source} can never approve or grant an action`,
+    );
+  }
+  // Only someone who may approve the action as it stands may change its amount (bug #3: an
+  // outsider's "approval with 600 EUR" must not rewrite the action before being denied).
+  if (cmd.amountEur !== undefined && approvalCoverage(actor, found.requiredApprover) === 'none') {
+    return deny(
+      draft,
+      'approve_action',
+      found,
+      'outside_team_authority',
+      `Needs ${approverLabel(found.requiredApprover)} to change the amount`,
     );
   }
   // A changed amount re-checks the ladder: above a team's limit it escalates to the next approver.
@@ -263,6 +282,8 @@ export const approveAction = (
 };
 
 export const rejectAction = (cmd: CommandOf<'RejectAction'>, draft: Draft): DomainError | null => {
+  const terminal = terminalGuard(draft);
+  if (terminal) return terminal;
   const action = findAction(draft.state, cmd.actionId);
   if (!action) return domainError('UNKNOWN_ACTION', `No action ${cmd.actionId}`);
   if (action.state !== 'proposed' && action.state !== 'approved') {
@@ -300,6 +321,8 @@ export const executeAction = (
   cmd: CommandOf<'ExecuteAction'>,
   draft: Draft,
 ): DomainError | null => {
+  const terminal = terminalGuard(draft);
+  if (terminal) return terminal;
   const action = findAction(draft.state, cmd.actionId);
   if (!action) return domainError('UNKNOWN_ACTION', `No action ${cmd.actionId}`);
   if (action.state === 'executed' || action.state === 'rejected') {

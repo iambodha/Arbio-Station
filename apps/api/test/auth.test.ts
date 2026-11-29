@@ -348,6 +348,8 @@ describe('staff cookies in production', () => {
         DATABASE_URL: 'postgres://unused@localhost/unused',
         BETTER_AUTH_URL: 'https://api.arbio.example',
         ALLOWED_ORIGINS: 'https://staff.arbio.example',
+        PUBLIC_BASE_URL: 'https://station.arbio.example',
+        VOICE_GRANT_SECRET: 'p'.repeat(40),
       },
     );
     try {

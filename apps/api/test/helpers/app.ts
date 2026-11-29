@@ -14,6 +14,7 @@ import { createTestDatabase, type Database } from '../../src/db/client.js';
 import { loadEnv } from '../../src/env.js';
 import { createLogger, memorySink } from '../../src/logging/logger.js';
 import { createEventBus } from '../../src/stream/bus.js';
+import { memoryBlobStore } from './doubles.js';
 import { testEnvVars } from './env.js';
 
 /** An allowed browser origin in the test environment (dev default). */
@@ -47,6 +48,7 @@ export const createTestApp = async (
       clock: systemClock,
       checkOutOf: () => undefined,
     }),
+    blobs: memoryBlobStore(),
     ...overrides,
   };
   return { app: createApp(deps), deps, database, logs: lines, close: () => database.close() };

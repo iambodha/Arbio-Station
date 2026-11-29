@@ -1,12 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listAudit } from '../src/db/read-models.js';
-import type { AdvanceReport } from '../src/station/demo.js';
-import {
-  type Case,
-  createDomainEventStoreForTests,
-  DEMO_BOOTSTRAP,
-  type DecisionCard,
-} from './helpers/review.js';
+import { type Case, createDomainEventStoreForTests, type DecisionCard } from './helpers/review.js';
+import { advanceSituations, SITUATION_BOOTSTRAP } from './helpers/situations.js';
 import {
   call,
   createStationApp,
@@ -38,12 +33,10 @@ const releaseCards = (cards: readonly DecisionCard[], ticketId?: string) =>
       ),
   );
 
-const advance = async (t: StationTestApp, cookie: string, until: string) => {
-  const res = await call(t, 'POST', '/demo/advance', { cookie, body: { until } });
-  expect(res.status).toBe(200);
-  const report = (await res.json()) as AdvanceReport;
-  expect(report.steps.flatMap((s) => s.errors)).toEqual([]);
-  return report;
+const advance = async (t: StationTestApp, _cookie: string, until: string) => {
+  const steps = await advanceSituations(t.holder.current(), t.clock, t.pack, new Date(until));
+  expect(steps.flatMap((s) => s.errors)).toEqual([]);
+  return steps;
 };
 
 const ticketsOf = async (t: StationTestApp, reservationId: string) =>
@@ -51,13 +44,13 @@ const ticketsOf = async (t: StationTestApp, reservationId: string) =>
     (c) => c.refs.reservationIds.includes(reservationId) && c.ticketKind === 'case',
   );
 
-describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', () => {
+describe('review: the situation path (S07 priority jump, S02 lockout) behaves like the rules say', () => {
   let t: StationTestApp;
   let jonas: string;
   let marek: string;
 
   beforeAll(async () => {
-    t = await createStationApp({ demoMode: true });
+    t = await createStationApp({ bootstrap: true });
     jonas = await staffSession(t, JONAS);
     marek = await staffSession(t, MAREK);
   });
@@ -142,6 +135,7 @@ describe('review: security fixes through the API', () => {
     const res = await signedPost(t, '/intake/guest-case', {
       schemaVersion: 1,
       extractionId: 'review-leak-1',
+      guestConfirmed: true,
       conversationId: 'conv-review-leak',
       reservationId: ANNA,
       reportedAt: '2026-11-28T09:30:00+01:00',
@@ -262,11 +256,14 @@ describe('review: occupancy changes from moves, learning for leads, waiting for 
   afterAll(async () => t.close());
 
   it('a confirmed move runs once approved and becomes an occupancy change that re-assesses [review 5]', async () => {
-    const shower = DEMO_BOOTSTRAP.find(
+    const shower = SITUATION_BOOTSTRAP.find(
       (i) => i.kind === 'guest_case' && i.payload.extractionId === 'demo-S07-shower-0930',
     );
     if (shower?.kind !== 'guest_case') throw new Error('no S07 repair');
-    const res = await signedPost(t, '/intake/guest-case', shower.payload);
+    const res = await signedPost(t, '/intake/guest-case', {
+      ...shower.payload,
+      guestConfirmed: true,
+    });
     expect(res.status).toBe(202);
     const { ticketId } = (await res.json()) as { ticketId: string };
     const move = (await inbox(t, lena)).find(

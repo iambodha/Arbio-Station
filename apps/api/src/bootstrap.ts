@@ -1,12 +1,19 @@
-import { type Clock, loadArbioDataSource, systemClock } from '@arbio-station/tickets';
+import { mkdir } from 'node:fs/promises';
+import { type Notifier, notifierFromEnv } from '@arbio-station/notify';
+import { type Clock, createJsonPmsAdapter, systemClock } from '@arbio-station/tickets';
+import { and, inArray, isNull } from 'drizzle-orm';
 import type { AppDeps } from './app.js';
 import { createAuth } from './auth/better-auth.js';
 import { checkOutLookupFrom, createGuestTokens } from './auth/guest-token.js';
-import { createDatabase, type Database } from './db/client.js';
+import { createDiskBlobStore } from './blobs/blob-store.js';
+import { createDatabase, type Database, type Db } from './db/client.js';
+import { isGuestLinkRevoked } from './db/product.js';
+import { attachments } from './db/schema.js';
 import type { Env } from './env.js';
 import { createLogger, type Logger } from './logging/logger.js';
 import { DEFAULT_DATA_DIR } from './paths.js';
 import { createStationHolder } from './station/runtime.js';
+import type { StationDeps } from './station/station.js';
 import { createEventBus } from './stream/bus.js';
 
 export interface Runtime {
@@ -14,31 +21,57 @@ export interface Runtime {
   readonly deps: AppDeps;
 }
 
+/** Ties uploads to a ticket (only ones not tied yet) and returns what it tied. */
+export const attachmentClaims = (db: Db): NonNullable<StationDeps['attachments']> => ({
+  claim: async (ids, ticketId) => {
+    if (ids.length === 0) return [];
+    return db
+      .update(attachments)
+      .set({ ticketId })
+      .where(and(inArray(attachments.attachmentId, [...ids]), isNull(attachments.ticketId)))
+      .returning({
+        attachmentId: attachments.attachmentId,
+        kind: attachments.kind,
+        contentType: attachments.contentType,
+        sizeBytes: attachments.sizeBytes,
+      });
+  },
+});
+
 /**
- * Opens the database (migrating PGlite automatically; Postgres is migrated with
- * `pnpm db:migrate` by the owner role) and builds the app dependencies from the environment.
+ * Opens the database (PGlite on disk by default, migrated here; Postgres via DATABASE_URL is
+ * migrated with `pnpm db:migrate` by the owner role), the PMS adapter, the notifier (once, from
+ * the environment) and builds the app dependencies. The real clock everywhere; the station
+ * replays the event store and starts with whatever exists (zero tickets on a fresh database).
  */
 export const createRuntime = async (
   env: Env,
-  options: { readonly logger?: Logger; readonly clock?: Clock } = {},
+  options: { readonly logger?: Logger; readonly clock?: Clock; readonly notifier?: Notifier } = {},
 ): Promise<Runtime> => {
   const logger = options.logger ?? createLogger({ level: env.logLevel });
   const clock = options.clock ?? systemClock;
+  if (!env.databaseUrl && env.pgliteDir) await mkdir(env.pgliteDir, { recursive: true });
   const database = createDatabase({
     databaseUrl: env.databaseUrl,
     pgliteDir: env.pgliteDir,
     requireTls: env.isProduction,
   });
   if (database.kind === 'pglite') await database.migrate();
-  const data = await loadArbioDataSource(env.arbioDataDir ?? DEFAULT_DATA_DIR);
+  const pms = await createJsonPmsAdapter(env.arbioDataDir ?? DEFAULT_DATA_DIR);
   const bus = createEventBus();
+  const notifier = options.notifier ?? notifierFromEnv(process.env);
   const station = await createStationHolder({
-    demoMode: env.demoMode,
     db: database.db,
-    pack: data,
+    pack: pms,
     bus,
     logger,
     clock,
+    notifications: {
+      notifier,
+      staffAlertEmails: env.staffAlertEmails,
+      publicBaseUrl: env.publicBaseUrl,
+    },
+    attachments: attachmentClaims(database.db),
   });
   const deps: AppDeps = {
     env,
@@ -46,15 +79,17 @@ export const createRuntime = async (
     auth: createAuth({ db: database.db, env, logger }),
     bus,
     station,
-    pack: data,
+    pack: pms,
     clock,
     logger,
-    // Guest links follow business time and the occupancy overlay: in demo mode the simulated
-    // clock and the demo station's data (new bookings, extensions); otherwise the real ones.
+    blobs: createDiskBlobStore(env.attachmentsDir),
+    // Guest links follow the occupancy overlay (bookings and extensions added at runtime) and
+    // are refused once revoked.
     guestTokens: createGuestTokens({
       secret: env.guestTokenSecret,
-      clock: { now: () => (station.demoClock() ?? clock).now() },
+      clock,
       checkOutOf: (reservationId) => checkOutLookupFrom(station.current().data)(reservationId),
+      isRevoked: (jti) => isGuestLinkRevoked(database.db, jti),
     }),
   };
   return { database, deps };

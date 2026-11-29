@@ -3,73 +3,44 @@ import {
   type Clock,
   type IdGenerator,
   randomIdGenerator,
-  SequentialIdGenerator,
-  SimulatedClock,
+  systemClock,
 } from '@arbio-station/tickets';
-import { createTestDatabase, type Db } from '../db/client.js';
+import type { Db } from '../db/client.js';
 import type { Logger } from '../logging/logger.js';
 import type { EventBus } from '../stream/bus.js';
-import { bootstrapDemo, DEMO_START } from './demo.js';
-import { StationHolder, type StationInstance } from './holder.js';
-import { Station } from './station.js';
+import { StationHolder } from './holder.js';
+import { Station, type StationDeps } from './station.js';
 
 export interface StationRuntimeOptions {
-  readonly demoMode: boolean;
-  /** The main database (production: Postgres via DATABASE_URL). */
+  /** The main database (production: Postgres via DATABASE_URL; dev: PGlite on disk). */
   readonly db: Db;
   readonly pack: ArbioDataSource;
   readonly bus: EventBus;
   readonly logger: Logger;
-  /** Business clock outside demo mode (default: system clock). */
+  /** Business clock: the wall clock (tests inject their own). */
   readonly clock?: Clock;
   readonly ids?: IdGenerator;
+  readonly notifications?: StationDeps['notifications'];
+  readonly attachments?: StationDeps['attachments'];
 }
 
-/** A demo station: its own in-memory database, a simulated clock at the snapshot, the bootstrap. */
-export const createDemoInstance = async (
-  options: Pick<StationRuntimeOptions, 'pack' | 'bus' | 'logger'>,
-): Promise<StationInstance> => {
-  const database = await createTestDatabase();
-  const clock = new SimulatedClock(DEMO_START);
-  const station = await Station.open({
-    db: database.db,
-    pack: options.pack,
-    clock,
-    ids: new SequentialIdGenerator(),
-    bus: options.bus,
-    logger: options.logger,
-  });
-  const [boot] = await bootstrapDemo(station);
-  if (boot && boot.errors.length > 0) {
-    options.logger.warn('demo bootstrap had errors', { errors: boot.errors.length });
-  }
-  return { station, db: database.db, demoClock: clock, close: () => database.close() };
-};
-
 /**
- * Outside demo mode the station writes to the main database with the system clock and random
- * ids. In demo mode it runs on its own in-memory database (never the production events) and
- * can be reset to the snapshot.
+ * The station on the main database with the real clock and random ids. It replays the event
+ * store at boot (occupancy, job plan, dedupe) and starts with whatever tickets exist: zero on a
+ * fresh database.
  */
 export const createStationHolder = async (
   options: StationRuntimeOptions,
 ): Promise<StationHolder> => {
-  if (options.demoMode) {
-    const fresh = () => createDemoInstance(options);
-    return new StationHolder(await fresh(), fresh);
-  }
   const station = await Station.open({
     db: options.db,
     pack: options.pack,
-    clock: options.clock ?? { now: () => new Date() },
+    clock: options.clock ?? systemClock,
     ids: options.ids ?? randomIdGenerator,
     bus: options.bus,
     logger: options.logger,
+    ...(options.notifications ? { notifications: options.notifications } : {}),
+    ...(options.attachments ? { attachments: options.attachments } : {}),
   });
-  return new StationHolder({
-    station,
-    db: options.db,
-    demoClock: null,
-    close: async () => undefined,
-  });
+  return new StationHolder({ station, db: options.db });
 };

@@ -91,7 +91,7 @@ describe('request size limits', () => {
 
   it('returns 413 for an oversized body (with and without Content-Length)', async () => {
     const { app } = await make({
-      bodyLimits: { defaultBytes: 1024, authBytes: 256, intakeBytes: 4096 },
+      bodyLimits: { defaultBytes: 1024, authBytes: 256, intakeBytes: 4096, uploadBytes: 8192 },
       extend: echo,
     });
     const big = 'x'.repeat(2048);

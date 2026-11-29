@@ -1,4 +1,6 @@
+import { mkdir } from 'node:fs/promises';
 import { createDatabase } from '../db/client.js';
+import { DEFAULT_PGLITE_DIR, resolveApiPath } from '../paths.js';
 
 /**
  * `pnpm --filter @arbio-station/api db:migrate`
@@ -8,10 +10,10 @@ import { createDatabase } from '../db/client.js';
  */
 const main = async (): Promise<void> => {
   const databaseUrl = process.env.DATABASE_URL ?? null;
-  const pgliteDir = process.env.PGLITE_DIR ?? null;
-  if (!databaseUrl && !pgliteDir) {
-    throw new Error('db:migrate needs DATABASE_URL (owner role) or PGLITE_DIR');
-  }
+  const pgliteDir = databaseUrl
+    ? null
+    : resolveApiPath(process.env.PGLITE_DIR ?? DEFAULT_PGLITE_DIR);
+  if (pgliteDir) await mkdir(pgliteDir, { recursive: true });
   const database = createDatabase({
     databaseUrl,
     pgliteDir,

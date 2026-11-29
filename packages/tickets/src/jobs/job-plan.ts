@@ -205,6 +205,41 @@ export class InMemoryJobPlan implements JobPlan {
     return [...this.#events];
   }
 
+  /** Synchronous history (the API persists new entries after every write). */
+  historySnapshot(): readonly JobPlanEvent[] {
+    return [...this.#events];
+  }
+
+  /**
+   * Re-applies a recorded plan event after a restart (the API keeps them on the station
+   * stream), so jobs created by actions and every move survive. Unknown jobs are skipped.
+   */
+  restore(event: JobPlanEvent): void {
+    if (event.type === 'JobCreated') {
+      this.#jobs.set(event.job.jobId, event.job);
+      this.#nextId = Math.max(this.#nextId, event.job.jobId + 1);
+      this.#events.push(event);
+      return;
+    }
+    const job = this.#jobs.get(event.jobId);
+    if (!job) return;
+    const next: Job =
+      event.type === 'JobRescheduled'
+        ? { ...job, scheduledDate: event.to.date, scheduledTime: event.to.time }
+        : event.type === 'JobCancelled'
+          ? { ...job, status: 'cancelled' }
+          : event.type === 'JobFinished'
+            ? {
+                ...job,
+                status: 'finished',
+                finishedAt: event.at,
+                notes: event.notes ?? job.notes,
+              }
+            : { ...job, assignees: [...event.to] };
+    this.#jobs.set(job.jobId, next);
+    this.#events.push(event);
+  }
+
   #now(): string {
     return iso(this.clock.now());
   }

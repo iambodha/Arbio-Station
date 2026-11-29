@@ -10,18 +10,20 @@ import { type AppDeps, createApp } from '../../src/app.js';
 import { createAuth } from '../../src/auth/better-auth.js';
 import { checkOutLookupFrom, createGuestTokens } from '../../src/auth/guest-token.js';
 import type { StaffAccountSpec } from '../../src/auth/provision.js';
-import { createTestDatabase } from '../../src/db/client.js';
+import { attachmentClaims } from '../../src/bootstrap.js';
+import { createTestDatabase, type Database } from '../../src/db/client.js';
+import { isGuestLinkRevoked } from '../../src/db/product.js';
 import { loadEnv } from '../../src/env.js';
 import { createLogger, memorySink } from '../../src/logging/logger.js';
 import { DEFAULT_DATA_DIR } from '../../src/paths.js';
 import { SIGNATURE_HEADER, signWebhook, TIMESTAMP_HEADER } from '../../src/security/hmac.js';
-import { DEMO_START } from '../../src/station/demo.js';
 import { StationHolder } from '../../src/station/holder.js';
-import { createStationHolder } from '../../src/station/runtime.js';
 import { Station } from '../../src/station/station.js';
 import { createEventBus, type StreamNotice } from '../../src/stream/bus.js';
 import { ORIGIN, provision, signInWithTotp, staffSpec, type TestApp } from './app.js';
+import { memoryBlobStore, recordingNotifier } from './doubles.js';
 import { testEnvVars } from './env.js';
+import { bootstrapSituations, SNAPSHOT_START } from './situations.js';
 
 let pack: ArbioDataSource | null = null;
 
@@ -36,43 +38,54 @@ export interface StationTestApp extends TestApp {
   readonly clock: SimulatedClock;
   readonly pack: ArbioDataSource;
   readonly notices: StreamNotice[];
+  readonly notifier: ReturnType<typeof recordingNotifier>;
+  readonly blobs: ReturnType<typeof memoryBlobStore>;
 }
 
 /**
  * The full API with a station on an in-memory database. One simulated clock (Sat 28 Nov
  * 10:00 Berlin) drives business time, webhook timestamps and guest-token expiry.
- * demoMode: the station is a resettable demo station, as in production with DEMO_MODE=true.
+ * bootstrap: the open problems of the snapshot are played in first (test scenario harness).
  */
 export const createStationApp = async (
-  options: { readonly demoMode?: boolean } = {},
+  options: {
+    readonly bootstrap?: boolean;
+    readonly env?: Record<string, string>;
+    readonly database?: Database;
+  } = {},
 ): Promise<StationTestApp> => {
   const env = loadEnv({
     ...testEnvVars(),
-    ...(options.demoMode ? { DEMO_MODE: 'true' } : {}),
+    STAFF_ALERT_EMAILS: 'alerts@arbio.example',
+    PUBLIC_BASE_URL: 'https://station.arbio.example',
+    ...options.env,
   });
   const data = await packData();
-  const database = await createTestDatabase();
+  const database = options.database ?? (await createTestDatabase());
+  const notifier = recordingNotifier();
+  const blobs = memoryBlobStore();
   const { lines, sink } = memorySink();
   const logger = createLogger({ sink, level: 'debug' });
   const bus = createEventBus();
   const notices: StreamNotice[] = [];
   bus.subscribe((n) => notices.push(n));
-  const clock = new SimulatedClock(DEMO_START);
-  const holder = options.demoMode
-    ? await createStationHolder({ demoMode: true, db: database.db, pack: data, bus, logger })
-    : new StationHolder({
-        station: await Station.open({
-          db: database.db,
-          pack: data,
-          clock,
-          ids: new SequentialIdGenerator(),
-          bus,
-          logger,
-        }),
-        db: database.db,
-        demoClock: clock,
-        close: async () => undefined,
-      });
+  const clock = new SimulatedClock(SNAPSHOT_START);
+  const station = await Station.open({
+    db: database.db,
+    pack: data,
+    clock,
+    ids: new SequentialIdGenerator(),
+    bus,
+    logger,
+    notifications: {
+      notifier,
+      staffAlertEmails: env.staffAlertEmails,
+      publicBaseUrl: env.publicBaseUrl,
+    },
+    attachments: attachmentClaims(database.db),
+  });
+  if (options.bootstrap) await bootstrapSituations(station);
+  const holder = new StationHolder({ station, db: database.db });
   const deps: AppDeps = {
     env,
     db: database.db,
@@ -83,10 +96,12 @@ export const createStationApp = async (
     guestTokens: createGuestTokens({
       secret: env.guestTokenSecret,
       clock,
-      checkOutOf: checkOutLookupFrom(data),
+      checkOutOf: (id) => checkOutLookupFrom(station.data)(id),
+      isRevoked: (jti) => isGuestLinkRevoked(database.db, jti),
     }),
     station: holder,
     pack: data,
+    blobs,
   };
   return {
     app: createApp(deps),
@@ -97,6 +112,8 @@ export const createStationApp = async (
     clock,
     pack: data,
     notices,
+    notifier,
+    blobs,
     close: async () => {
       await holder.close();
       await database.close();

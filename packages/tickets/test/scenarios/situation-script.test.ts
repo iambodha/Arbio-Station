@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { loadArbioPack } from '../../src/data/load.js';
+import { GuestCaseInputSchema } from '../../src/domain/guest-case.js';
+import { ExternalEventInputSchema, IntentSchema } from '../../src/domain/intent.js';
+import { situationEvents } from '../../src/simulation/harness.js';
+import { DATA_DIR, packData } from '../helpers.js';
 import {
   DEMO_BOOTSTRAP,
   DEMO_ENABLED_CONDITIONALS,
   DEMO_EVENT_MAP,
   DEMO_SITUATIONS,
   type DemoIntake,
-} from '../../src/demo/script.js';
-import { GuestCaseInputSchema } from '../../src/domain/guest-case.js';
-import { ExternalEventInputSchema, IntentSchema } from '../../src/domain/intent.js';
-import { situationEvents } from '../../src/simulation/harness.js';
-import { DATA_DIR, packData } from '../helpers.js';
+} from './situation-script.js';
 
 const all = (): DemoIntake[] => [...DEMO_BOOTSTRAP, ...Object.values(DEMO_EVENT_MAP).flat()];
 

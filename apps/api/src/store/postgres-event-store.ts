@@ -218,6 +218,16 @@ export class PostgresEventStore<E extends DomainEvent = DomainEvent> implements 
     return rows.map((r) => r.streamId).filter((id) => this.#view.owns(id));
   }
 
+  /** Position of the newest event in the store (0 when empty). */
+  async lastPosition(): Promise<number> {
+    const [row] = await this.#db
+      .select({ position: events.position })
+      .from(events)
+      .orderBy(desc(events.position))
+      .limit(1);
+    return row?.position ?? 0;
+  }
+
   /** Events of this view in global order after `afterPosition` (for projectors). */
   async readAll(
     options: { readonly afterPosition?: number; readonly limit?: number } = {},

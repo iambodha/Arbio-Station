@@ -27,6 +27,7 @@ import {
 } from './enums.js';
 import { GuestCaseInputSchema } from './guest-case.js';
 import { PriorityAssessmentSchema } from './priority.js';
+import { NotificationAttemptSchema, StaffCaseInputSchema } from './staff-case.js';
 import { ChildRefSchema, ParentSummarySchema } from './tree.js';
 
 export {
@@ -37,6 +38,12 @@ export {
   type WarningDraft,
   WarningDraftSchema,
 } from './drafts.js';
+export {
+  type NotificationAttempt,
+  NotificationAttemptSchema,
+  type StaffCaseInput,
+  StaffCaseInputSchema,
+} from './staff-case.js';
 
 /** caseId = the event stream (root ticket: incident or case). */
 const base = { caseId: z.string(), actor: ActorSchema };
@@ -47,6 +54,8 @@ const cmd = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
 export const CommandSchema = z.discriminatedUnion('type', [
   cmd('OpenCaseFromGuestCase', { guestCase: GuestCaseInputSchema }),
   cmd('OpenProactiveCase', { proposal: ProposedCaseSchema }),
+  /** A staff member opens a ticket by hand (POST /tickets). Idempotent per requestId. */
+  cmd('OpenStaffCase', { ticket: StaffCaseInputSchema }),
   cmd('UpdateFacts', { guestCase: GuestCaseInputSchema }),
   cmd('ChangePriority', {
     priority: PrioritySchema,
@@ -175,6 +184,15 @@ export const CommandSchema = z.discriminatedUnion('type', [
   }),
   /** Agent loop. */
   cmd('RecordProposal', { proposal: ProposalSchema }),
+  /** A photo or file was stored for this ticket (the bytes live outside the event store). */
+  cmd('RecordAttachment', {
+    attachmentId: z.string().regex(/^att-[A-Za-z0-9_-]{6,64}$/),
+    kind: z.enum(['photo', 'file']),
+    contentType: z.string().min(3).max(100),
+    sizeBytes: z.number().int().nonnegative(),
+  }),
+  /** The API tried to notify someone about this ticket (delivered or not, with the reason). */
+  cmd('RecordNotificationAttempt', { attempt: NotificationAttemptSchema }),
   cmd('RecordDecision', { decision: DecisionSchema }),
   cmd('Reopen', { reason: z.string().min(1) }),
   cmd('Cancel', { reason: z.string().min(1) }),

@@ -8,6 +8,8 @@ import {
   type DomainEvent,
   isTerminal,
   type Job,
+  POLICY_STREAM_ID,
+  STATION_STREAM_ID,
   type StaffActor,
   type Subticket,
   streamIdOf,
@@ -198,12 +200,27 @@ export const project = async (input: ProjectionInput): Promise<ProjectionResult>
   await setCheckpoint(db, PROJECTOR, position, input.now);
 
   return {
-    notices: fresh.map(({ event }) => ({
-      streamId: streamIdOf(event),
-      seq: event.seq,
-      type: event.type,
-      occurredAt: new Date(event.occurredAt).toISOString(),
-    })),
+    notices: fresh.map(({ event }) => {
+      const streamId = streamIdOf(event);
+      const resource =
+        streamId === STATION_STREAM_ID
+          ? ('station' as const)
+          : streamId === POLICY_STREAM_ID
+            ? ('policy' as const)
+            : ('ticket' as const);
+      return {
+        streamId,
+        seq: event.seq,
+        type: event.type,
+        occurredAt: new Date(event.occurredAt).toISOString(),
+        resource,
+        ticketId: resource === 'ticket' ? streamId : null,
+        conversationId:
+          event.type === 'ConversationLinked' && 'conversationId' in event.payload
+            ? String(event.payload.conversationId)
+            : null,
+      };
+    }),
     position,
   };
 };

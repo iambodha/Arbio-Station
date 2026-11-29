@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_PGLITE_DIR, resolveApiPath } from './paths.js';
+
+/** Dev default: the one-origin dev proxy (docs/product/ARCHITECTURE.md §3). */
+const DEV_PUBLIC_BASE_URL = 'http://localhost:4000';
 
 /**
  * Environment, parsed once at startup with Zod. Fails fast with the names of the bad
@@ -39,7 +43,7 @@ const RawEnvSchema = z.object({
     .string()
     .regex(/^postgres(ql)?:\/\/.+/, { error: 'DATABASE_URL must be a postgres:// URL' })
     .optional(),
-  /** PGlite data directory for a persistent dev database. Unset → in-memory. */
+  /** PGlite data directory (on disk). Default .data/pglite in apps/api. Ignored with DATABASE_URL. */
   PGLITE_DIR: z.string().min(1).optional(),
   BETTER_AUTH_SECRET: secret('BETTER_AUTH_SECRET'),
   BETTER_AUTH_URL: z.url({ error: 'BETTER_AUTH_URL must be a URL' }).optional(),
@@ -49,17 +53,22 @@ const RawEnvSchema = z.object({
   ALLOWED_ORIGINS: z.string().optional(),
   /** Zen blocking mode. Zen itself reads process.env.AIKIDO_BLOCK; this is for logging. */
   AIKIDO_BLOCK: bool,
-  DEMO_MODE: bool,
+  /** Removed: refused with a clear message (bug #12). */
+  DEMO_MODE: z.string().optional(),
+  DEMO_CREDENTIALS_FILE: z.string().optional(),
+  /** Origin used in guest links and emails, e.g. https://station.arbio.com. */
+  PUBLIC_BASE_URL: z.url({ error: 'PUBLIC_BASE_URL must be a URL' }).optional(),
+  /** ≥ 32 bytes: signs the operator join grants for the voice server. */
+  VOICE_GRANT_SECRET: z.string().optional(),
+  /** Attachment bytes (BlobStore on local disk). Default .data/attachments in apps/api. */
+  ATTACHMENTS_DIR: z.string().min(1).optional(),
+  /** Comma list of addresses for urgent-ticket and handover alerts. */
+  STAFF_ALERT_EMAILS: z.string().optional(),
   /** Behind a reverse proxy: take the client IP from the last X-Forwarded-For hop. */
   TRUST_PROXY: bool,
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   /** Data pack directory (check-out times for guest tokens). */
   ARBIO_DATA_DIR: z.string().min(1).optional(),
-  /**
-   * DEMO_MODE only: also write the demo staff credentials (JSON, file mode 0600) to this path at
-   * boot, so `pnpm e2e` can sign in. Never set it outside a local demo.
-   */
-  DEMO_CREDENTIALS_FILE: z.string().min(1).optional(),
 });
 
 export interface Env {
@@ -74,11 +83,14 @@ export interface Env {
   readonly intakeWebhookSecret: string;
   readonly allowedOrigins: readonly string[];
   readonly aikidoBlock: boolean;
-  readonly demoMode: boolean;
   readonly trustProxy: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly arbioDataDir: string | null;
-  readonly demoCredentialsFile: string | null;
+  readonly publicBaseUrl: string;
+  /** null outside production when unset: joining a live session then answers 503. */
+  readonly voiceGrantSecret: string | null;
+  readonly attachmentsDir: string;
+  readonly staffAlertEmails: readonly string[];
 }
 
 export class EnvError extends Error {
@@ -88,14 +100,23 @@ export class EnvError extends Error {
   }
 }
 
-/** Dev default: Bipo console (5173), web app guest + staff (5174), legacy (3000). */
-const DEV_ORIGINS = ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'];
+/** Dev default: the dev proxy (4000), guest (5174), ops (5175), legacy Vite (5173). */
+const DEV_ORIGINS = [
+  'http://localhost:4000',
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://localhost:5175',
+];
 
 /** Parses an env record (defaults to process.env). Throws EnvError listing every problem. */
 export const loadEnv = (
   source: Readonly<Record<string, string | undefined>> = process.env,
 ): Env => {
-  const parsed = RawEnvSchema.safeParse(source);
+  // An empty value means unset (compose and .env files often write VAR=).
+  const present = Object.fromEntries(
+    Object.entries(source).filter(([, v]) => v !== undefined && v.trim() !== ''),
+  );
+  const parsed = RawEnvSchema.safeParse(present);
   if (!parsed.success) {
     throw new EnvError(
       parsed.error.issues.map((i) => `${i.path.join('.') || 'env'}: ${i.message}`),
@@ -132,17 +153,42 @@ export const loadEnv = (
     problems.push('PGLITE_DIR: set either DATABASE_URL or PGLITE_DIR, not both');
   }
   // Key separation: one secret per purpose, so a leak of one does not forge the others.
-  const secrets = [raw.BETTER_AUTH_SECRET, raw.GUEST_TOKEN_SECRET, raw.INTAKE_WEBHOOK_SECRET];
+  const secrets = [
+    raw.BETTER_AUTH_SECRET,
+    raw.GUEST_TOKEN_SECRET,
+    raw.INTAKE_WEBHOOK_SECRET,
+    ...(raw.VOICE_GRANT_SECRET ? [raw.VOICE_GRANT_SECRET] : []),
+  ];
   if (new Set(secrets).size !== secrets.length) {
     problems.push(
-      'BETTER_AUTH_SECRET, GUEST_TOKEN_SECRET and INTAKE_WEBHOOK_SECRET must all be different',
+      'BETTER_AUTH_SECRET, GUEST_TOKEN_SECRET, INTAKE_WEBHOOK_SECRET and VOICE_GRANT_SECRET must all be different',
     );
   }
-  if (raw.DEMO_CREDENTIALS_FILE && !raw.DEMO_MODE) {
-    problems.push('DEMO_CREDENTIALS_FILE: only allowed with DEMO_MODE=true');
+  if (raw.DEMO_MODE !== undefined || raw.DEMO_CREDENTIALS_FILE !== undefined) {
+    problems.push(
+      'DEMO_MODE / DEMO_CREDENTIALS_FILE: removed. There is no demo mode; create staff with pnpm staff:create',
+    );
   }
-  if (raw.DEMO_CREDENTIALS_FILE && isProduction) {
-    problems.push('DEMO_CREDENTIALS_FILE: not allowed in production');
+  if (isProduction && !raw.PUBLIC_BASE_URL) {
+    problems.push('PUBLIC_BASE_URL: required in production (origin of guest links and emails)');
+  }
+  if (isProduction && raw.PUBLIC_BASE_URL && !raw.PUBLIC_BASE_URL.startsWith('https://')) {
+    problems.push('PUBLIC_BASE_URL: must be https:// in production');
+  }
+  if (raw.VOICE_GRANT_SECRET !== undefined || isProduction) {
+    const grant = secret('VOICE_GRANT_SECRET').safeParse(raw.VOICE_GRANT_SECRET);
+    if (!grant.success) {
+      problems.push(`VOICE_GRANT_SECRET: ${grant.error.issues[0]?.message ?? 'invalid'}`);
+    }
+  }
+  const emails = (raw.STAFF_ALERT_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter((e) => e.length > 0);
+  for (const e of emails) {
+    if (!z.email().safeParse(e).success) {
+      problems.push(`STAFF_ALERT_EMAILS: "${e.slice(0, 60)}" is not an e-mail address`);
+    }
   }
   if (problems.length > 0) throw new EnvError(problems);
 
@@ -151,17 +197,19 @@ export const loadEnv = (
     isProduction,
     port: raw.PORT,
     databaseUrl: raw.DATABASE_URL ?? null,
-    pgliteDir: raw.PGLITE_DIR ?? null,
+    pgliteDir: raw.DATABASE_URL ? null : resolveApiPath(raw.PGLITE_DIR ?? DEFAULT_PGLITE_DIR),
     betterAuthSecret: raw.BETTER_AUTH_SECRET,
     betterAuthUrl: (raw.BETTER_AUTH_URL ?? `http://localhost:${raw.PORT}`).replace(/\/+$/, ''),
     guestTokenSecret: raw.GUEST_TOKEN_SECRET,
     intakeWebhookSecret: raw.INTAKE_WEBHOOK_SECRET,
     allowedOrigins: origins.length > 0 ? origins : isProduction ? [] : DEV_ORIGINS,
     aikidoBlock: raw.AIKIDO_BLOCK,
-    demoMode: raw.DEMO_MODE,
     trustProxy: raw.TRUST_PROXY,
     logLevel: raw.LOG_LEVEL,
     arbioDataDir: raw.ARBIO_DATA_DIR ?? null,
-    demoCredentialsFile: raw.DEMO_CREDENTIALS_FILE ?? null,
+    publicBaseUrl: (raw.PUBLIC_BASE_URL ?? DEV_PUBLIC_BASE_URL).replace(/\/+$/, ''),
+    voiceGrantSecret: raw.VOICE_GRANT_SECRET ?? null,
+    attachmentsDir: resolveApiPath(raw.ATTACHMENTS_DIR ?? DEFAULT_ATTACHMENTS_DIR),
+    staffAlertEmails: emails,
   };
 };

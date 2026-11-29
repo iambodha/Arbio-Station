@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { JobPlanEventSchema } from '../jobs/job.js';
 import {
   type Actor,
   actorIdOf,
@@ -55,6 +56,14 @@ export const StationEventSchema = z.discriminatedUnion('type', [
       reservationId: ReservationIdSchema,
       kind: IntentKindSchema,
       ticketId: z.string().max(200).nullable(),
+      /** Request details (times, dates, nights only; never free text). Absent on old events. */
+      details: z
+        .object({
+          requestedTime: HourMinuteSchema.optional(),
+          requestedDate: LocalDateSchema.optional(),
+          nights: z.number().int().positive().max(60).optional(),
+        })
+        .optional(),
     }),
   ),
   /** Who sleeps where changed; every repair nearby was re-assessed. */
@@ -62,7 +71,14 @@ export const StationEventSchema = z.discriminatedUnion('type', [
     'OccupancyChangeRecorded',
     z.object({ change: OccupancyChangeSchema, ref: z.string().max(300) }),
   ),
-  /** A partner moved a job in the cleaning and repair plan. */
+  /** Any change to the cleaning and repair plan (replayed into the job plan at boot). */
+  ev('JobPlanChanged', z.object({ change: JobPlanEventSchema })),
+  /** A staff member revoked a guest link: the token is refused from now on. */
+  ev(
+    'GuestLinkRevoked',
+    z.object({ reservationId: ReservationIdSchema, linkId: z.string().max(100) }),
+  ),
+  /** Legacy (replayed only): a partner moved a job in the cleaning and repair plan. */
   ev(
     'CleaningPlanChanged',
     z.object({

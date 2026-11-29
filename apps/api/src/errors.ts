@@ -17,6 +17,11 @@ export const API_ERROR_CODES = [
   'POLICY_DENIED',
   'GUEST_TOKEN_INVALID',
   'GUEST_TOKEN_EXPIRED',
+  'TOKEN_REVOKED',
+  'GUEST_CONFIRMATION_REQUIRED',
+  'INVALID_TRANSITION',
+  'UNSUPPORTED_MEDIA_TYPE',
+  'UPSTREAM_UNAVAILABLE',
   'WEBHOOK_SIGNATURE_MISSING',
   'WEBHOOK_SIGNATURE_INVALID',
   'WEBHOOK_TIMESTAMP_INVALID',
@@ -50,6 +55,8 @@ export class ApiError extends Error {
     readonly code: ApiErrorCode,
     message: string,
     readonly headers: Readonly<Record<string, string>> = {},
+    /** Machine-readable details (paths or blocker codes, never input values). */
+    readonly issues?: ApiErrorBody['error']['issues'],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -64,7 +71,7 @@ export const errorBody = (
 
 export const errorResponse = (c: Context, error: ApiError): Response => {
   for (const [k, v] of Object.entries(error.headers)) c.header(k, v);
-  return c.json(errorBody(error.code, error.message), error.status);
+  return c.json(errorBody(error.code, error.message, error.issues), error.status);
 };
 
 const STATUS_CODES: Partial<Record<number, ApiErrorCode>> = {

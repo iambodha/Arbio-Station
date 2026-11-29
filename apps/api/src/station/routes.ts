@@ -63,9 +63,6 @@ const intakeResponse = (c: AppContext, r: IntakeResult) => c.json(r, r.duplicate
  */
 export const intakeRoutes = (holder: StationHolder): Hono<AppEnv> => {
   const routes = new Hono<AppEnv>();
-  routes.post('/guest-case', async (c) =>
-    intakeResponse(c, unwrap(await holder.current().intakeGuestCase(signedJson(c)))),
-  );
   routes.post('/intent', async (c) =>
     intakeResponse(c, unwrap(await holder.current().intakeIntent(signedJson(c)))),
   );

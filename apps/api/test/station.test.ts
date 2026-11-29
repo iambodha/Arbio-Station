@@ -1,13 +1,8 @@
-import {
-  type Case,
-  DEMO_EVENT_MAP,
-  type DecisionCard,
-  type DemoIntake,
-  type GuestCaseInputDraft,
-} from '@arbio-station/tickets';
+import type { Case, DecisionCard, GuestCaseInputDraft } from '@arbio-station/tickets';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getTicketTreeRow, listAudit } from '../src/db/read-models.js';
 import { Station } from '../src/station/station.js';
+import { SITUATION_EVENT_MAP, type SituationIntake } from './helpers/situations.js';
 import {
   call,
   createStationApp,
@@ -17,14 +12,17 @@ import {
   staffSession,
 } from './helpers/station.js';
 
-const payloadOf = (key: string, kind: DemoIntake['kind'] = 'guest_case'): unknown => {
-  const intake = DEMO_EVENT_MAP[key]?.find((i) => i.kind === kind);
+const payloadOf = (key: string, kind: SituationIntake['kind'] = 'guest_case'): unknown => {
+  const intake = SITUATION_EVENT_MAP[key]?.find((i) => i.kind === kind);
   if (!intake || !('payload' in intake)) throw new Error(`no ${kind} for ${key}`);
   return intake.payload;
 };
 
 /** S01: Anna reports no heating and no hot water in Loft 31 (extraction webhook). */
-const ANNA_CASE = payloadOf('S01 2026-11-28T10:20') as GuestCaseInputDraft;
+const ANNA_CASE = {
+  ...(payloadOf('S01 2026-11-28T10:20') as GuestCaseInputDraft),
+  guestConfirmed: true,
+};
 const ANNA = 'rsv-3eeb36b503f1';
 const SARAH = 'rsv-03585cf0370c';
 

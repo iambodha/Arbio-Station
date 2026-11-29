@@ -334,10 +334,16 @@ type Edit = Decision['edits'][number];
 
 const segmentsOf = (path: string) => path.split('.').filter((s) => s.length > 0);
 
+/** Never a path segment: they reach Object.prototype (prototype pollution, §9.6 #4). */
+const UNSAFE_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Own properties only: inherited members are never read or written through an edit path. */
 const getPath = (value: unknown, path: readonly string[]): unknown =>
   path.reduce<unknown>(
     (v, key) =>
-      typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[key] : undefined,
+      typeof v === 'object' && v !== null && !UNSAFE_SEGMENTS.has(key) && Object.hasOwn(v, key)
+        ? (v as Record<string, unknown>)[key]
+        : undefined,
     value,
   );
 
@@ -345,6 +351,7 @@ const setPath = (value: unknown, path: readonly string[], to: Edit['to']): boole
   const parent = getPath(value, path.slice(0, -1));
   const key = path.at(-1);
   if (typeof parent !== 'object' || parent === null || key === undefined) return false;
+  if (UNSAFE_SEGMENTS.has(key)) return false;
   (parent as Record<string, unknown>)[key] = to;
   return true;
 };
@@ -568,7 +575,7 @@ export const decisionToCommands = (
         const path = segmentsOf(e.path);
         if (path[0] !== 'steps' || path.length < 3) return invalid(`Cannot edit ${e.path}`);
         // What a step is and whom it is for are not editable (a card is about this guest).
-        if (path.some((segment) => LOCKED_SEGMENTS.has(segment))) {
+        if (path.some((segment) => LOCKED_SEGMENTS.has(segment) || UNSAFE_SEGMENTS.has(segment))) {
           return invalid(`Cannot edit ${e.path}`);
         }
         if (!sameValue(getPath(draft, path), e.from))

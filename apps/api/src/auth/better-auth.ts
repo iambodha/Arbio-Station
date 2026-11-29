@@ -44,11 +44,13 @@ export interface AuthOptions {
 export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions) =>
   betterAuth({
     appName: 'Arbio Station',
-    baseURL: env.betterAuthUrl,
+    // Origin only: behind the prefix-stripping proxy (BETTER_AUTH_URL = https://host/api) the
+    // API still receives /auth/*, so the path must not become Better Auth's base path.
+    baseURL: new URL(env.betterAuthUrl).origin,
     basePath: AUTH_BASE_PATH,
     secret: env.betterAuthSecret,
     database: drizzleAdapter(db, { provider: 'pg', schema: authSchema }),
-    trustedOrigins: [...env.allowedOrigins],
+    trustedOrigins: [...new Set([...env.allowedOrigins, new URL(env.publicBaseUrl).origin])],
     telemetry: { enabled: false },
     emailAndPassword: {
       enabled: true,
