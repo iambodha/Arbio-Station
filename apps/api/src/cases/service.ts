@@ -88,6 +88,9 @@ export interface OperationsQuery {
     | 'needs_human'
     | 'recently_resolved';
   readonly propertyId?: string;
+  readonly propertyIds?: readonly string[];
+  readonly assigneeIds?: readonly string[];
+  readonly aiStates?: readonly string[];
   readonly buildingId?: string;
   readonly team?: string;
   readonly type?: ContractCase['category'];
@@ -584,9 +587,37 @@ export class CaseService {
     if (ctx.actor.kind === 'guest')
       throw new OperationsError('forbidden', 'Staff projection required');
     const conditions: SQL[] = [eq(caseSnapshots.tenantId, ctx.tenantId)];
-    if (ctx.actor.kind === 'staff' && !isElevated(ctx))
-      conditions.push(eq(caseSnapshots.team, ctx.actor.team));
+    // Staff see every case of their tenant (new guest cases are owned by one intake team);
+    // `team` is an optional filter, tenant isolation stays strict via the tenant condition.
     if (query.propertyId) conditions.push(eq(caseSnapshots.propertyId, query.propertyId));
+    if (query.propertyIds?.length)
+      conditions.push(inArray(caseSnapshots.propertyId, [...query.propertyIds]));
+    if (query.assigneeIds?.length) {
+      // Same tokens as `assignee`: "me", "unassigned" or a staff id (the staff UI sends these).
+      const ids = query.assigneeIds.map((a) =>
+        a === 'me' && ctx.actor.kind === 'staff' ? ctx.actor.staffId : a,
+      );
+      const named = ids.filter((a) => a !== 'unassigned');
+      conditions.push(
+        or(
+          ids.includes('unassigned') ? isNull(caseSnapshots.assignee) : undefined,
+          named.length ? inArray(caseSnapshots.assignee, named) : undefined,
+        ) as SQL,
+      );
+    }
+    if (query.aiStates?.length) {
+      const { agentMode: mode, state } = caseSnapshots;
+      // Mirrors operationsRowOf's aiState derivation (cases/projections.ts).
+      const branch: Record<string, SQL> = {
+        paused_by_human: sql`${mode} = 'paused'`,
+        needs_human: sql`${mode} <> 'paused' AND ${state} = 'needs_human'`,
+        waiting_on_tool: sql`${mode} <> 'paused' AND ${state} = 'executing'`,
+        working: sql`${mode} <> 'paused' AND ${state} = 'investigating'`,
+        idle: sql`${mode} <> 'paused' AND ${state} NOT IN ('needs_human', 'executing', 'investigating')`,
+      };
+      const parts = query.aiStates.map((a) => branch[a] ?? sql`false`);
+      conditions.push(sql`(${sql.join(parts, sql` OR `)})`);
+    }
     if (query.buildingId) conditions.push(eq(caseSnapshots.buildingId, query.buildingId));
     if (query.team) conditions.push(eq(caseSnapshots.team, query.team));
     if (query.type) conditions.push(eq(caseSnapshots.category, query.type));
@@ -656,6 +687,9 @@ export class CaseService {
       actor: actorRefOf(ctx.actor),
       view: query.view ?? 'all',
       property: query.propertyId ?? null,
+      properties: query.propertyIds ?? null,
+      assignees: query.assigneeIds ?? null,
+      aiStates: query.aiStates ?? null,
       building: query.buildingId ?? null,
       team: query.team ?? null,
       type: query.type ?? null,

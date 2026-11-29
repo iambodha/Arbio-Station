@@ -151,6 +151,8 @@ const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
   addCaseNote: 400,
   listCaseNotes: 404,
   listSavedViews: 200,
+  // context
+  getSource: 404,
   // correlation
   listCaseProblems: 404,
   listProblems: 200,

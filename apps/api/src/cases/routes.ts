@@ -113,6 +113,9 @@ export const casesRoutes = (deps: AppDeps): Router => {
         priority?: Priority[];
         category?: ProblemCategory[];
         propertyId?: string;
+        propertyIds?: string[];
+        assigneeIds?: string[];
+        aiState?: string[];
         buildingId?: string;
         team?: string;
         assignee?: string;
@@ -126,6 +129,9 @@ export const casesRoutes = (deps: AppDeps): Router => {
         ...(q.priority ? { priorities: q.priority } : {}),
         ...(q.category ? { categories: q.category } : {}),
         ...(q.propertyId ? { propertyId: q.propertyId } : {}),
+        ...(q.propertyIds ? { propertyIds: q.propertyIds } : {}),
+        ...(q.assigneeIds ? { assigneeIds: q.assigneeIds } : {}),
+        ...(q.aiState ? { aiStates: q.aiState } : {}),
         ...(q.buildingId ? { buildingId: q.buildingId } : {}),
         ...(q.team ? { team: q.team } : {}),
         ...(q.assignee ? { assignee: q.assignee } : {}),
