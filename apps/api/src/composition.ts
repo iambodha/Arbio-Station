@@ -624,7 +624,7 @@ export interface CompositionDeps {
    * The vault cipher (W1 history writes). null: no ACCESS_SECRETS_KEY configured, so the history
    * port answers nothing (the planner runs without past resolutions) instead of failing.
    */
-  readonly cipher: AccessSecretCipher | null;
+  readonly cipher: AccessSecretCipher;
   /** Defaults to the env gateway (degraded rules mode without keys). */
   readonly gateway?: LlmGateway;
   readonly now?: () => Date;
@@ -710,7 +710,9 @@ export const composeCaseCore = (deps: CompositionDeps): Composition => {
   const ports = {
     cases: createCaseReadPort(deps.db, cases),
     context: createContextPort(deps.db, context, cases),
-    history: createHistoryPort(history),
+    history: history
+      ? createHistoryPort(history)
+      : { searchResolutions: async () => [], searchConversations: async () => [] },
     actions,
   };
   const intelligence = createIntelligenceService({

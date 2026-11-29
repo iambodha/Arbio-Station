@@ -139,6 +139,7 @@ const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
   // cases
   listCases: 200,
   getCaseWorkspace: 404,
+  getCaseWorkspaceAlias: 404,
   listCaseTimeline: 404,
   streamCaseEvents: 404,
   streamStaffEvents: 200,
@@ -274,9 +275,10 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     const wrong: string[] = [];
     for (const o of skeletonOps) {
       const expected = LIVE_STATUS[o.operationId];
-      const executionModule = ['tools', 'jobs', 'integrations', 'intake'].includes(
-        o.operation.module,
-      );
+      const executionModule =
+        ['tools', 'jobs', 'integrations', 'intake'].includes(o.operation.module) ||
+        (o.operation.module === 'conversations' &&
+          !['createAttachment', 'getAttachment'].includes(o.operationId));
       const abort = new AbortController();
       const res = await send(o, credentialsFor(o), abort.signal);
       const type = res.headers.get('content-type') ?? '';

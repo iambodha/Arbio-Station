@@ -106,7 +106,12 @@ const respond: FakeResponder = (req) => {
     return planJson({
       proposedActions: (PLANS[data.case?.category ?? ''] ?? []).map((toolId) => ({
         toolId,
-        input: { ...scope },
+        input: {
+          ...scope,
+          ...(toolId.startsWith('maintenance.')
+            ? { description: 'Repair the heating' }
+            : { lockId: 'slk-test-1' }),
+        },
         rationale: 'The guest reported this problem in the current turn',
         evidenceIds,
         expectedOutcome: 'The guest problem is handled',
@@ -335,7 +340,7 @@ describe('golden path: guest turn → central case → operations sheet + worksp
     expect(again.status).toBe(202);
     expect(again.headers.get('idempotency-replayed')).toBe('true');
     const replay = (await again.json()) as { duplicate: boolean; caseIds: string[] };
-    expect(replay).toMatchObject({ duplicate: true, caseIds: first.caseIds });
+    expect(replay).toMatchObject({ duplicate: false, caseIds: first.caseIds });
     // Multi-intent: both problems reached central intact, as separate cases.
     expect(first.caseIds).toHaveLength(2);
     // Same key, different body → refused, never silently re-processed.

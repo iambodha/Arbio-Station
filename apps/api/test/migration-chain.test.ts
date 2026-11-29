@@ -53,6 +53,7 @@ describe('Drizzle migration chain (W3a cases + W1 evidence + live routes + W3b e
       '0013_idempotency_keys',
       '0014_execution',
       '0015_execution_review',
+      '0016_conversations',
     ]);
   });
 
@@ -153,6 +154,11 @@ describe('Drizzle migration chain (W3a cases + W1 evidence + live routes + W3b e
           'intake_rate_limits',
           'case_actions',
           'detector_conditions',
+          'conversation_sessions',
+          'conversation_turn_receipts',
+          'conversation_events',
+          'conversation_cases',
+          'conversation_deliveries',
         ]),
       );
     } finally {

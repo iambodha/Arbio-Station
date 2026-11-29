@@ -20,8 +20,8 @@ import {
   type HistoryPort,
   type IdGen,
   type IntelligenceService,
+  randomIds,
 } from '../agent/index.js';
-import { randomIds } from '../agent/index.js';
 import type { AppDeps } from '../app.js';
 import { PACK_TENANT_ID } from '../auth/tenant.js';
 import { CaseService, type CaseServiceCommand, type CaseServiceOptions } from '../cases/index.js';
@@ -31,8 +31,12 @@ import {
   createCaseReadPort,
   createContextPort,
   createHistoryPort,
+  createTurnIntake,
 } from '../composition.js';
 import { createContextService } from '../context/index.js';
+import { ConversationService } from '../conversations/index.js';
+import { CorrelationService } from '../correlation/index.js';
+import { createSecretScrubber } from '../data/import/runtime-secrets.js';
 import { type AccessSecretCipher, accessSecretCipherFromEnv } from '../db/access-secrets.js';
 import { createHistoryService } from '../history/index.js';
 import { createLlmGateway, createLlmGatewayFromEnv, type LlmGateway } from '../llm/index.js';
@@ -159,7 +163,6 @@ const build = (deps: AppDeps): OperationsServices => {
     {
       db: deps.db,
       now,
-      tool: o.tool ?? catalogueToolDef,
       ...(o.eventId ? { eventId: o.eventId } : {}),
       tool: o.tool ?? toolOf,
       policyFacts: o.policyFacts ?? (async (_ctx, c) => ({ regionTeam: c.owner.team })),
@@ -217,23 +220,33 @@ const build = (deps: AppDeps): OperationsServices => {
     history: o.history ?? createHistoryPort(history),
     gateway,
     now: () => deps.clock.now(),
-    caseService: cases,
-    runStore: runs.store,
+    store: runs.store,
     ...(o.ids ? { ids: o.ids } : {}),
     validator: toolInputValidator,
     actions: o.actions ?? actionProposalPort(tools),
   });
-  const intelligence = core.intelligence;
+  const correlation = new CorrelationService(
+    {
+      problems: (ctx, reservationId) => cases.problems(ctx, reservationId),
+      incidents: async () => [],
+      saveIncident: async () => {
+        throw new Error('Incident persistence is not wired yet');
+      },
+    },
+    now,
+  );
+  const intake = createTurnIntake({ cases, correlation, now });
+  const vault = cipherFromEnv();
   const scopes = deps.authorization?.scopesFor ?? policyScopesFor;
   const conversations = new ConversationService({
     db: deps.db,
     cases,
     intelligence,
-    intake: core.intake,
+    intake,
     ids: o.ids ?? randomIds,
     now,
     guestTokens: deps.guestTokens,
-    scrubber: cipher ? createSecretScrubber({ cipher, now: () => deps.clock.now() }) : null,
+    scrubber: vault ? createSecretScrubber({ cipher: vault, now: () => deps.clock.now() }) : null,
     onError: (message, fields) => deps.logger.warn(message, fields),
   });
   return {
@@ -244,6 +257,7 @@ const build = (deps: AppDeps): OperationsServices => {
     intelligence,
     runs,
     copilot,
+    conversations,
     now,
     context: (res) => requestContextOf(res, systemTenantId, scopes),
   };
