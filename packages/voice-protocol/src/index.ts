@@ -92,6 +92,8 @@ export interface TicketProposal {
   category: string;
   status: 'awaiting_confirmation' | 'sending' | 'sent' | 'failed' | 'declined';
   ticketId: string | null;
+  /** The ticket's human number (1042, shown as #1042) once sent. Additive. */
+  ticketNumber?: number | null;
   retrying: boolean;
   updatedAt: string;
 }

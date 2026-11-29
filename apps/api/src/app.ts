@@ -1,3 +1,4 @@
+import { ticketNumbers } from './product/numbers.js';
 import { randomUUID } from 'node:crypto';
 import { type Clock, type PmsAdapter, ReservationIdSchema } from '@arbio-station/tickets';
 import { eq } from 'drizzle-orm';
@@ -332,7 +333,10 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
           typeof conversationId === 'string' ? await getConversation(db, conversationId) : null;
         await setTicketChannel(db, result.ticketId, conv?.channel ?? 'voice', clock.now());
       }
-      return c.json(result, result.duplicate ? 200 : 202);
+      const ticketNumber = result.ticketId
+        ? (ticketNumbers(await station.current().tickets()).get(result.ticketId) ?? null)
+        : null;
+      return c.json({ ...result, ticketNumber }, result.duplicate ? 200 : 202);
     });
     app.route('/intake', intakeRoutes(station));
     app.route(

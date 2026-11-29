@@ -1,3 +1,4 @@
+import { proposalRef } from './proposals.ts';
 /**
  * The voice agent's tools. Apartment facts come only from the Arbio API with the session's guest
  * token; tickets only from the guest's confirmed proposals. Every result passes the code guard
@@ -195,7 +196,7 @@ export function createVoiceTools(deps: VoiceToolsDeps) {
     return modelSafe(sessionId, result('ok', 'Issues Arbio has for this stay, with their real ticket numbers. Never promise what staff will do or when.', {
       data: {
         tickets: tickets.tickets.slice(0, 10).map(ticket => ({
-          ticketId: ticket.ticketId,
+          ticketNumber: ticket.number ? `#${ticket.number}` : ticket.ticketId,
           headline: ticket.headline,
           status: ticket.status,
           ...(ticket.nextStep ? { nextStep: ticket.nextStep } : {}),
@@ -259,7 +260,7 @@ export function createVoiceTools(deps: VoiceToolsDeps) {
     const current = proposalId ? deps.proposals.get(sessionId, proposalId) : deps.proposals.list(sessionId).reverse().find(item => item.status === 'awaiting_confirmation');
     if (!current) return result('not_found', 'There is no report waiting for the guest\'s answer. If they want something sent, use propose_ticket first.');
     if (current.status !== 'awaiting_confirmation') {
-      return result('ok', `This report is already ${current.status === 'declined' ? 'declined' : current.status}; nothing more to do.${current.ticketId ? ` Its ticket number is ${current.ticketId}.` : ''}`, { data: { proposalId: current.id, status: current.status } });
+      return result('ok', `This report is already ${current.status === 'declined' ? 'declined' : current.status}; nothing more to do.${current.ticketId ? ` Its ticket number is ${proposalRef(current)}.` : ''}`, { data: { proposalId: current.id, status: current.status } });
     }
     if (confirm) {
       // A spoken yes must be the guest's own words, said after the report was shown.

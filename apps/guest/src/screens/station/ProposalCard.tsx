@@ -49,7 +49,7 @@ export function ProposalCard({ p, base, onAnswer }: { p: ProposalView; base: str
       case 'sending':
         return { tone: 'amber' as const, text: t('station.proposal.sending') };
       case 'sent':
-        return { tone: 'ink' as const, text: p.ticketId ? t('station.proposal.sent', { id: p.ticketId }) : t('station.proposal.sentNoId') };
+        return { tone: 'ink' as const, text: p.ticketId ? t('station.proposal.sent', { id: p.ticketNumber ? `#${p.ticketNumber}` : p.ticketId }) : t('station.proposal.sentNoId') };
       case 'failed':
         return { tone: p.retrying ? ('amber' as const) : ('red' as const), text: t(p.retrying ? 'station.proposal.retrying' : 'station.proposal.failed') };
       default:

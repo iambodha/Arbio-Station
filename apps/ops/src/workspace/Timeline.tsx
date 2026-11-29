@@ -51,40 +51,75 @@ export function ActorIcon({ a }: { a: ActorRef }) {
   return <span aria-hidden className={`${base} bg-[var(--ark-text-default)] text-[var(--ark-background)]`}>{initials(a.name || '?')}</span>;
 }
 
+/** Internal references ("(HOW_WE_WORK §1)", "units.json …") are for the agent, not for people. */
+const clean = (text: string): string =>
+  text.replace(/\s*\((?:[A-Z_]+(?:\.md)?|[a-z_]+\.json)[^)]*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+
+/** "Test Lead moved the ticket…" under "Test Lead" → "moved the ticket…". */
+const withoutActor = (main: string, name: string): string =>
+  name && main.startsWith(`${name} `) ? main.slice(name.length + 1) : main;
+
+/** One line per event; a detail (reason, note) opens on click so the list stays short. */
 function Item({ e }: { e: TimelineEntry }) {
   const t = useT();
   const loc = useLocale();
+  const [open, setOpen] = useState(false);
   const { main, original } = entryText(t, loc, e);
-  return (
-    <li className="flex gap-3 py-2 text-[14px] leading-[1.45]">
+  const name = actorName(t, e.actor);
+  const text = clean(withoutActor(main, name));
+  const detail = e.detail ? clean(e.detail) : '';
+  const more = !!detail || !!original;
+  const row = (
+    <>
       <span className="pt-px">
         <ActorIcon a={e.actor} />
       </span>
-      <div className="min-w-0 flex-1">
-        <span className="font-medium">{actorName(t, e.actor)}</span>
+      <span className="min-w-0 flex-1 truncate">
+        <span className="font-medium">{name}</span>
         <span className="text-[var(--ark-text-subtle)]"> · </span>
-        <span>{main}</span>
-        {original && <div className="text-[12px] text-[var(--ark-text-subtle)]" lang="en">{original}</div>}
-        {e.detail && <div className="mt-1 whitespace-pre-wrap rounded-[10px] bg-[var(--ark-background-tint)] px-3 py-2 text-[13px]">{e.detail}</div>}
-      </div>
+        <span>{text}</span>
+        {more && !open && <span className="text-[var(--ark-text-subtle)]"> · …</span>}
+      </span>
       <time dateTime={e.at} className="shrink-0 pt-px text-[12px] tabular-nums text-[var(--ark-text-subtle)]">{stamp(e.at, loc)}</time>
+    </>
+  );
+  return (
+    <li className="text-[13px] leading-[1.45]">
+      {more ? (
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="ark-focusable -mx-2 flex w-[calc(100%+16px)] gap-2.5 rounded-[8px] px-2 py-1.5 text-left hover:bg-[var(--ark-background-tint)]">
+          {row}
+        </button>
+      ) : (
+        <div className="flex gap-2.5 py-1.5">{row}</div>
+      )}
+      {open && (
+        <div className="mb-1.5 ml-[30px] flex flex-col gap-1">
+          {detail && <div className="whitespace-pre-wrap rounded-[10px] bg-[var(--ark-background-tint)] px-3 py-2 text-[13px]">{detail}</div>}
+          {original && <div className="text-[12px] text-[var(--ark-text-subtle)]" lang="en">{original}</div>}
+        </div>
+      )}
     </li>
   );
 }
 
-const SHOWN = 8;
+const SHOWN = 5;
 
-/** "Who did what": newest first, the last eight, then "Show all". */
+/**
+ * "Who did what", short: newest first, the last five things people, the guest or Station did.
+ * System updates and older entries are one click away ("Show all"), so nothing is lost.
+ */
 export function Timeline({ entries }: { entries: readonly TimelineEntry[] }) {
   const t = useT();
   const [all, setAll] = useState(false);
   const newest = entries.slice().reverse();
-  const shown = all ? newest : newest.slice(0, SHOWN);
+  const important = newest.filter((e) => e.actor.type !== 'system');
+  const shown = all ? newest : (important.length ? important : newest).slice(0, SHOWN);
+  const hidden = newest.length - shown.length;
   if (newest.length === 0) return <p className="m-0 text-[13px] text-[var(--ark-text-subtle)]">{t('timeline.empty')}</p>;
   return (
     <div>
       <ol className="m-0 list-none p-0">{shown.map((e) => <Item key={e.id} e={e} />)}</ol>
-      {newest.length > SHOWN && (
+      {(hidden > 0 || all) && (
         <button type="button" onClick={() => setAll((a) => !a)} className="ark-focusable mt-1 rounded-sm text-[13px] text-[var(--ark-text-subtle)] underline underline-offset-4 hover:text-[var(--ark-text-default)]">
           {all ? t('timeline.showLess') : t('timeline.showAll', { n: newest.length })}
         </button>

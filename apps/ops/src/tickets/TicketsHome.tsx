@@ -266,8 +266,9 @@ export default function TicketsHome() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <section aria-label={t('sheet.label')} className={`flex min-h-0 w-full flex-col ${selectedId ? 'max-lg:hidden lg:w-[46%] lg:min-w-[440px] lg:shrink-0 lg:border-r lg:border-[var(--ark-divider)]' : ''}`}>
-        <div className="flex flex-col gap-2.5 px-4 pb-2 pt-4">
+      <section aria-label={t('sheet.label')} className={`mx-auto min-h-0 w-full max-w-[1160px] flex-col ${selectedId ? 'hidden' : 'flex'}`}>
+        <div className="flex flex-col gap-4 px-4 pb-3 pt-6 sm:px-6">
+          <h1 className="ark-t-display-24 m-0">{t('nav.tickets')}</h1>
           <Segments value={segment} counts={{ needs_you: needsN }} onChange={(view) => setQuery({ view })} />
           <SheetToolbar query={query} onChange={setQuery} searchRef={searchRef} onCreate={() => setCreating(true)} onExport={rows.length ? () => downloadCsv(t, rows, dir.names) : undefined} />
         </div>
@@ -278,7 +279,7 @@ export default function TicketsHome() {
             <button type="button" className="ark-focusable shrink-0 rounded-sm text-[var(--ark-text-subtle)] underline underline-offset-4" onClick={() => setFlash(null)}>{t('common.dismiss')}</button>
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 sm:px-3">
           {list.error && !list.rows ? (
             <ErrorState message={errorMessage(t, list.error)} onRetry={list.reload} />
           ) : !list.rows ? (
@@ -303,7 +304,7 @@ export default function TicketsHome() {
                 needsOf={(r) => needsYou(r, me.staffId, inbox.ticketIds)}
                 selectedId={selectedId}
                 cursorId={cursorId}
-                compact={!!selectedId && wide}
+                compact={false}
                 sort={query.sort}
                 dir={query.dir}
                 now={now}

@@ -19,7 +19,7 @@ const SEG_KEY: Record<Segment, MessageKey> = {
 export function Segments({ value, counts, onChange }: { value: Segment | null; counts: Partial<Record<Segment, number>>; onChange(v: Segment): void }) {
   const t = useT();
   return (
-    <div role="tablist" aria-label={t('views.label')} className="flex w-full gap-0.5 overflow-x-auto rounded-full bg-[var(--ark-background-tint)] p-[3px]">
+    <div role="tablist" aria-label={t('views.label')} className="flex gap-1 overflow-x-auto">
       {SEGMENTS.map((id) => {
         const on = id === value;
         const n = counts[id];
@@ -30,11 +30,11 @@ export function Segments({ value, counts, onChange }: { value: Segment | null; c
             aria-selected={on}
             type="button"
             onClick={() => onChange(id)}
-            className={`ark-focusable flex h-7 shrink-0 grow items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[13px] transition-colors ${on ? 'bg-[var(--ark-background)] text-[var(--ark-text-default)] shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)]'}`}
+            className={`ark-focusable flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] transition-colors ${on ? 'bg-[var(--ark-text-default)] text-[var(--ark-background)]' : 'text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]'}`}
           >
             <span>{t(SEG_KEY[id])}</span>
             {n !== undefined && n > 0 && (
-              <span className={`tabular-nums text-[12px] ${id === 'needs_you' ? 'min-w-[18px] rounded-full bg-[var(--ark-brand)] px-1.5 text-center leading-[18px] text-[var(--ark-dark-100)]' : 'opacity-70'}`}>{n}</span>
+              <span className={`font-mono text-[11px] ${on ? 'opacity-70' : id === 'needs_you' ? 'rounded-full bg-[var(--ark-brand)] px-1.5 text-[var(--ark-dark-100)]' : ''}`}>{n}</span>
             )}
           </button>
         );

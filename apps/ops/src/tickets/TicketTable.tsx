@@ -17,11 +17,9 @@ type Col = { key: MessageKey; sort?: SortKey; className: string; wideOnly?: bool
 const COLUMNS: Col[] = [
   { key: 'col.number', className: 'w-[84px]' },
   { key: 'col.ticket', className: '' },
-  { key: 'col.type', className: 'w-[150px] max-[1280px]:hidden', wideOnly: true },
   { key: 'col.priority', sort: 'priority', className: 'w-[104px]' },
   { key: 'col.status', className: 'w-[160px] max-[1100px]:hidden', wideOnly: true },
   { key: 'col.who', className: 'w-[170px] max-[900px]:hidden', wideOnly: true },
-  { key: 'col.created', sort: 'createdAt', className: 'w-[110px] max-[1400px]:hidden', wideOnly: true },
   { key: 'col.due', sort: 'dueAt', className: 'w-[120px]' },
 ];
 

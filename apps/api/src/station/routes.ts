@@ -1,3 +1,4 @@
+import { ticketNumbers } from '../product/numbers.js';
 import {
   ActionTypeSchema,
   autonomySuggestionPlain,
@@ -56,7 +57,11 @@ const jsonBody = async (c: AppContext): Promise<unknown> => {
   }
 };
 
-const intakeResponse = (c: AppContext, r: IntakeResult) => c.json(r, r.duplicate ? 200 : 202);
+/** The intake answer plus the ticket's human number (#1042), which the guest is told. */
+const intakeResponse = async (c: AppContext, holder: StationHolder, r: IntakeResult) => {
+  const ticketNumber = r.ticketId ? (ticketNumbers(await holder.current().tickets()).get(r.ticketId) ?? null) : null;
+  return c.json({ ...r, ticketNumber }, r.duplicate ? 200 : 202);
+};
 
 /**
  * POST /intake/guest-case | /intake/intent | /intake/external-event. Mounted behind the HMAC
@@ -66,10 +71,10 @@ const intakeResponse = (c: AppContext, r: IntakeResult) => c.json(r, r.duplicate
 export const intakeRoutes = (holder: StationHolder): Hono<AppEnv> => {
   const routes = new Hono<AppEnv>();
   routes.post('/intent', async (c) =>
-    intakeResponse(c, unwrap(await holder.current().intakeIntent(signedJson(c)))),
+    intakeResponse(c, holder, unwrap(await holder.current().intakeIntent(signedJson(c)))),
   );
   routes.post('/external-event', async (c) =>
-    intakeResponse(c, unwrap(await holder.current().intakeExternalEvent(signedJson(c)))),
+    intakeResponse(c, holder, unwrap(await holder.current().intakeExternalEvent(signedJson(c)))),
   );
   return routes;
 };

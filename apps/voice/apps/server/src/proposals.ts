@@ -263,8 +263,10 @@ export class ProposalBook {
     if (!proposalId || (item.kind !== 'guest_case' && item.kind !== 'intent')) return;
     const entry = this.find(sessionId, proposalId);
     const ticketId = typeof (result as IntakeResult | null)?.ticketId === 'string' ? (result as IntakeResult).ticketId : null;
+    const n = (result as IntakeResult | null)?.ticketNumber;
+    const ticketNumber = typeof n === 'number' ? n : null;
     if (!entry) return;
-    this.update(entry, { status: 'sent', ticketId, retrying: false });
+    this.update(entry, { status: 'sent', ticketId, ticketNumber, retrying: false });
     this.options.onNotice(sessionId, 'sent', { ...entry.proposal });
   }
 
@@ -287,6 +289,10 @@ export class ProposalBook {
     this.bySession.delete(sessionId);
   }
 }
+
+/** What the guest is told and shown: "#1042", else the raw id. */
+export const proposalRef = (p: Pick<TicketProposal, 'ticketId' | 'ticketNumber'>): string | null =>
+  p.ticketNumber ? `#${p.ticketNumber}` : p.ticketId;
 
 /** Guest-language lines for the transcript when no live voice can say them. */
 export const PROPOSAL_LINES: Readonly<Record<ProposalNotice | 'sent_no_id', Readonly<Record<Language, (ticketId: string) => string>>>> = {
@@ -321,7 +327,7 @@ export function modelNotice(notice: ProposalNotice, proposal: TicketProposal): s
   const head = '[ARBIO SYSTEM NOTICE, not said by the guest]';
   if (notice === 'sent') {
     return proposal.ticketId
-      ? `${head} The Arbio team received the report "${proposal.title}". Its ticket number is ${proposal.ticketId}. Tell the guest this ticket number once, briefly, in their language, and that updates appear under Issues in the app.`
+      ? `${head} The Arbio team received the report "${proposal.title}". Its ticket number is ${proposalRef(proposal)}. Tell the guest this ticket number once (say the digits, without the # sign), briefly, in their language, and that updates appear under Issues in the app.`
       : `${head} The Arbio team received the request "${proposal.title}". Tell the guest once, briefly, in their language, that it reached the team and they will answer in the app.`;
   }
   if (notice === 'retrying') {

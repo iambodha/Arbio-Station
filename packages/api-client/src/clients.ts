@@ -162,6 +162,8 @@ export interface BackupCodes {
 
 export interface IntakeResult {
   readonly ticketId: string | null;
+  /** The ticket's human number (#1042). Additive. */
+  readonly ticketNumber?: number | null;
   readonly duplicate: boolean;
   readonly proposalIds: readonly string[];
 }

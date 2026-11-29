@@ -12,7 +12,7 @@ import { GuestDirectory } from './arbio/guests.ts';
 import { createConcierge, type ConciergeDeps } from './concierge.ts';
 import { ConversationSync } from './conversations.ts';
 import { Outbox, type OutboxItem } from './outbox.ts';
-import { modelNotice, PROPOSAL_LINES, ProposalBook, type ProposalNotice } from './proposals.ts';
+import { modelNotice, PROPOSAL_LINES, ProposalBook, type ProposalNotice, proposalRef } from './proposals.ts';
 import { createVoiceTools, type VoiceTools } from './tools.ts';
 import { TraceLog } from './traces.ts';
 
@@ -113,7 +113,7 @@ export function createVoiceServices(options: VoiceServicesOptions): VoiceService
     try {
       controller.store.appendTranscript(sessionId, {
         participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: current.language,
-        text: lines[current.language](proposal.ticketId ?? ''), sourceIds: [], delivery: 'generated', recipient: 'guest',
+        text: lines[current.language](proposalRef(proposal) ?? ''), sourceIds: [], delivery: 'generated', recipient: 'guest',
         provider: 'arbio-intake', modeEpoch: current.modeEpoch, final: true
       });
     } catch { /* the session ended meanwhile */ }
