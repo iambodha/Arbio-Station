@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { getAuth, subscribeAuth } from '../auth/session';
+import { subscribeAuth } from '../auth/session';
 import { type Query, QueryCache, useQuery } from './cache';
 import {
   type GuestCase,
@@ -30,12 +30,9 @@ export const KEYS = {
 /** Poll intervals while visible (hidden tabs back off to minutes). */
 export const POLL_MS = { stay: 60_000, cases: 10_000, case: 10_000, requests: 30_000, notifications: 30_000 } as const;
 
-// A different guest token (new link, or access ended) must never see the previous guest's data.
-let lastToken = getAuth().token;
+// Any auth change (new link, access ended, sign-out) clears guest data, so a different guest never sees the previous one's.
+// No token value is compared or retained here.
 subscribeAuth(() => {
-  const token = getAuth().token;
-  if (token === lastToken) return;
-  lastToken = token;
   guestCache.clear();
 });
 
