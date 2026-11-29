@@ -184,26 +184,8 @@ export default function Station() {
                 type="button"
                 aria-pressed={talking}
                 disabled={!live}
-                className="ark-btn ark-btn-primary ark-btn-pill ark-focusable touch-none select-none disabled:opacity-40"
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  talk(true);
-                }}
-                onPointerUp={() => talk(false)}
-                onPointerCancel={() => talk(false)}
-                onBlur={() => talk(false)}
-                onKeyDown={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault();
-                    if (!e.repeat) talk(true);
-                  }
-                }}
-                onKeyUp={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault();
-                    talk(false);
-                  }
-                }}
+                className="ark-btn ark-btn-primary ark-btn-pill ark-focusable select-none disabled:opacity-40"
+                onClick={() => talk(!talking)}
                 onContextMenu={(e) => e.preventDefault()}
               >
                 {talking && <StatusDot tone="amber" halo className="mr-2" />}

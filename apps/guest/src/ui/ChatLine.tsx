@@ -39,7 +39,7 @@ export function ChatLine({ placeholder, onSubmit, onPhoto, onMic, suggestions, d
         </button>
       </form>
       {suggestions && suggestions.length > 0 && (
-        <div className="ark-t-display-14 mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[var(--ark-text-subtle)]">
+        <div className="ark-t-display-14 mt-4 flex flex-wrap justify-center gap-x-6 gap-y-2 text-[var(--ark-text-subtle)]">
           {suggestions.map((s, i) => (
             <button key={`${i}-${s.label}`} type="button" onClick={s.onClick} className="ark-focusable rounded-sm underline decoration-dotted underline-offset-4 hover:text-[var(--ark-text-default)]">{s.label}</button>
           ))}

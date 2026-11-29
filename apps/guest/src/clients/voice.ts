@@ -47,12 +47,13 @@ export interface StationSessionOptions {
 
 const START_TIMEOUT_MS = 8_000;
 const LOST_AFTER_MS = 15_000;
-// 80 ms of 16 kHz PCM16 silence. A released push-to-talk button sends no more mic audio, so
-// Gemini Live only ends the turn on trailing silence (END_SENSITIVITY_LOW + 850 ms window in
-// apps/voice). ~1 s was not enough in practice: the question was transcribed but never
-// answered. 2 s ends the turn reliably.
+// 80 ms of 16 kHz PCM16 silence. While the mic is on it streams continuously and Gemini Live's
+// own end-of-speech detection closes each turn. When the guest taps stop mid-sentence, ~2 s of
+// silence is sent at real-time pace (one frame per 80 ms, never a burst: the voice server drops
+// audio above its rate bound) so the last question still gets an answer.
 const SILENCE = new Uint8Array(2560);
 const SILENCE_FRAMES = 25;
+const FRAME_MS = 80;
 
 const defaultMedia = (socket: () => SocketLike | null): Media => ({
   playback: new PlaybackController({
@@ -175,6 +176,7 @@ export class StationSession {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stopSilence();
     if (this.lostTimer) clearTimeout(this.lostTimer);
     this.socket?.close();
     this.socket = null;
@@ -198,7 +200,15 @@ export class StationSession {
     this.language = toVoiceLanguage(locale);
   }
 
+  private silenceTimer: ReturnType<typeof setInterval> | null = null;
+
+  private stopSilence(): void {
+    if (this.silenceTimer) clearInterval(this.silenceTimer);
+    this.silenceTimer = null;
+  }
+
   startTalking(): void {
+    this.stopSilence();
     void this.unlockAudio();
     this.mic ??= this.media.createMic({
       onFrame: (pcm) => this.sendPcm(pcm),
@@ -214,7 +224,12 @@ export class StationSession {
   stopTalking(): void {
     this.mic?.setMuted(true);
     if (this.micState !== 'muted' && this.micState !== 'capturing') return;
-    for (let i = 0; i < SILENCE_FRAMES; i++) this.sendPcm(SILENCE);
+    this.stopSilence();
+    let left = SILENCE_FRAMES;
+    this.silenceTimer = setInterval(() => {
+      this.sendPcm(SILENCE);
+      if (--left <= 0) this.stopSilence();
+    }, FRAME_MS);
   }
 
   private async unlockAudio(): Promise<void> {
