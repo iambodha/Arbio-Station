@@ -592,6 +592,28 @@ export const guestRequestView = (
       status = 'done';
     }
     at = later(ticket.updatedAt, at);
+  } else if (ticket && status !== 'declined') {
+    // The person finished the work for this request (delivery task, parking hold, answer):
+    // done for the guest even while the ticket waits for its formal close.
+    const work = ticket.subtickets.filter(
+      (s) => Date.parse(s.createdAt) >= Date.parse(record.occurredAt),
+    );
+    const finished =
+      work.length > 0 &&
+      work.some((s) => s.status === 'done') &&
+      work.every((s) => s.status === 'done' || s.status === 'cancelled') &&
+      !actions.some((a) => a.state === 'proposed');
+    if (finished) {
+      const doneAt = work
+        .map((s) => s.completedAt ?? ticket.updatedAt)
+        .reduce((m, x) => later(x, m), at);
+      if (status !== 'approved' && notPossible) {
+        status = 'declined';
+      } else {
+        status = 'done';
+      }
+      at = doneAt;
+    }
   }
   if (status === 'declined') {
     reason = notPossible && checkText ? checkText : t.declinedGeneric;
