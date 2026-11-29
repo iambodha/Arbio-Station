@@ -18,6 +18,7 @@ has already been investigated, and approve, correct or take over in one click.
 ## Contents
 
 - [The problem](#the-problem)
+- [Why Arbio Station matters](#why-arbio-station-matters)
 - [What Station does](#what-station-does)
 - [The three surfaces](#the-three-surfaces)
 - [Architecture](#architecture)
@@ -50,6 +51,81 @@ The hackathon challenge has three layers:
 
 Station does all three on **one shared case model**, so the voice agent, the guest app, the staff copilot and the
 background worker never disagree about what is going on.
+
+## Why Arbio Station matters
+
+Short-stay hospitality runs on thin margins and fast turnarounds, across many properties at once. Every guest problem
+that needs a human costs time. Every problem that falls between teams costs a review. Every "resolved" that wasn't
+really resolved costs a refund. Station goes after all three at once: it does the routine work itself, prepares the
+judgement calls for people, and keeps track of every problem until it is actually fixed.
+
+### For guests: help that actually fixes things, at any hour
+
+- **Instant, in their language.** Guests speak or type in English, German, French or Italian, at 3 a.m. or during
+  check-in rush, and get an answer immediately. No hold music, no "we'll get back to you".
+- **One conversation, not five channels.** Voice, chat, the guest app and the in-room device all feed the *same* case.
+  The guest never has to repeat the story.
+- **Real outcomes, honestly reported.** Station tells the guest "a technician is booked for 15:00", not just "we got
+  your message", and it never claims something happened before it is confirmed.
+- **Problems fixed before they are noticed.** Detectors spot a dying lock battery, a cleaning slot that overlaps a
+  check-in or a double booking, and open a case before the guest arrives at a locked door.
+- **Easy access.** A guest link from the team, or just their booking reference and last name.
+
+### For the guest-communication team: supervise, don't search
+
+- **The investigation is already done.** When a case needs a person, it arrives with the reservation, the unit, past
+  incidents on the same equipment, vendor reliability and the relevant house policy already gathered and ranked.
+- **One-click decisions.** Each approval card shows action, cost, ETA, risk if skipped, evidence and alternatives:
+  approve, edit, reject or take over.
+- **A copilot on the case.** Ask "why a hotel and not a heater?" and get an answer that cites its sources. Station can
+  also draft the guest reply, compare options or chase the vendor.
+- **Live help on calls.** When a person takes over a call, Station listens, suggests what to say, flags
+  contradictions with the record, and can interpret between languages in real time, so a German-speaking teammate
+  can solve an Italian guest's problem by voice.
+- **Fewer repetitive tickets.** Wi-Fi passwords, check-out times, parking and "how does the oven work" are answered
+  automatically from house knowledge, and never reach the queue.
+
+### For operations and property management: clear ownership, nothing forgotten
+
+- **Every case has an owner and a next step.** The system always knows which team, person, guest or vendor has to
+  move next, why, and by when. No case can sit "in progress" with nothing expected to happen.
+- **Tickets that update themselves.** New guest messages, device signals and vendor replies attach to the right case,
+  re-plan it and adjust its priority. Building-wide issues are linked as one incident instead of ten separate tickets.
+- **Follow-up that doesn't depend on memory.** Timers fire when a technician doesn't confirm or a fix isn't verified,
+  and Station escalates or tries the alternative route.
+- **A portfolio view in one sheet.** Every open problem across every property, with filters for *Needs me*, *AI
+  managing*, *Waiting* and *SLA risk*.
+
+### For Arbio as a business
+
+- **Lower cost per resolved problem.** Routine issues are handled end to end, and complex ones arrive
+  pre-investigated, so the same team supports more properties without a matching rise in headcount.
+- **Fewer refunds and bad reviews.** Faster action, proactive fixes and verified resolution mean fewer guests left in
+  the cold and fewer "they said it was fixed" reviews.
+- **Consistent, policy-safe decisions.** Spending limits, refund rules and access-code handling are enforced by a
+  policy engine, not by whoever is on shift. The AI proposes; policy and people decide.
+- **Accountability and auditability.** Every approval, command and automated action lands in a tamper-evident audit
+  log that records both the human owner and the AI contributor.
+- **It gets better with use.** Verified resolutions and staff corrections become evidence for future cases, so the
+  system learns what works for each building and each vendor without ever expanding its own authority.
+- **Built to integrate, safe to pilot.** Every external system (PMS, locks, cleaning, vendors, payments) sits behind
+  an adapter with simulation, sandbox and live modes, clearly labelled in the UI. Arbio can pilot Station in
+  simulation on Monday and switch integrations live one by one.
+
+### What we measure
+
+Station is built to be judged by outcomes, not by message counts. It records the metrics that show whether it is
+working:
+
+| Metric | What it proves |
+|---|---|
+| Verified autonomous resolution rate | Problems fully solved without a person |
+| Human-touch rate | How much work is actually taken off staff |
+| Time to first meaningful action | Speed of real intervention, not of the first reply |
+| False-resolution rate | Cases closed before the problem was really fixed (should be ~0) |
+| Duplicate-problem rate | Whether voice, chat and sensors converge on one case |
+| Staff correction rate | Where the AI's recommendations still need people |
+| Cost per verified resolution | Whether automation is economically worth it |
 
 ## What Station does
 
