@@ -8,7 +8,7 @@ import { type DomainError, domainError } from '../domain/errors.js';
 import { assessArrivalReadiness, assessLateCheckout } from '../jobs/cleaning-rules.js';
 import type { Job } from '../jobs/job.js';
 import { err, ok, type Result } from '../shared/result.js';
-import { toLocal } from '../shared/time.js';
+import { fromLocal, toLocal } from '../shared/time.js';
 import { ownerBudgetEur, regionTeamOf } from './queries.js';
 
 export interface ResolvedActionPolicy {
@@ -148,6 +148,25 @@ export const resolveActionPolicy = (input: {
       notes.push(
         `Not ready at ${time}: the flat is ready at about ${toLocal(readiness.readyAt, tz).time}.`,
       );
+    }
+  }
+
+  if (type === 'extend_stay') {
+    // HOW_WE_WORK §3: only a free flat is extended without a person (also after a promotion).
+    const reservationId = typeof params.reservationId === 'string' ? params.reservationId : null;
+    const date = typeof params.newDepartureDate === 'string' ? params.newDepartureDate : null;
+    const reservation = reservationId ? data.reservation(reservationId) : undefined;
+    if (reservation && date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const tz = data.resolveUnit(reservation.unitResourceId)?.timeZone ?? 'Europe/Berlin';
+      const from = data.reservationTimes(reservation).checkOutAt;
+      const until = fromLocal(date, reservation.checkOutTime, tz);
+      const busy = data
+        .reservationsOverlapping(reservation.unitResourceId, from, until)
+        .some((r) => r.resourceId !== reservation.resourceId);
+      if (busy) {
+        tier = 'human_only';
+        notes.push(`The flat is booked before ${date}: a person decides.`);
+      }
     }
   }
 

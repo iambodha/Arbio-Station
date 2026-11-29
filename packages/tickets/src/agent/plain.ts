@@ -741,7 +741,18 @@ export const autonomySuggestionPlain = (a: {
   readonly actionType: ActionType;
   readonly acceptanceRate: number;
   readonly decisions: number;
-}): string =>
-  `You confirmed '${ACTION_GERUND[a.actionType]}' unchanged ${Math.round(
-    a.acceptanceRate * a.decisions,
-  )} of ${a.decisions} times. Let Station do it on its own from now on?`;
+}): string => {
+  const n = Math.round(a.acceptanceRate * a.decisions);
+  // Guest requests: the core keeps the feasibility check, so only feasible ones run on their own.
+  const request = REQUEST_AUTONOMY[a.actionType];
+  if (request) {
+    return `You approved ${n} of ${a.decisions} ${request} unchanged. Let Station approve feasible ${request} on its own? Ones that do not fit still come to you.`;
+  }
+  return `You confirmed '${ACTION_GERUND[a.actionType]}' unchanged ${n} of ${a.decisions} times. Let Station do it on its own from now on?`;
+};
+
+const REQUEST_AUTONOMY: Partial<Record<ActionType, string>> = {
+  approve_late_checkout: 'late check-outs',
+  approve_early_checkin: 'early check-ins',
+  extend_stay: 'extensions',
+};

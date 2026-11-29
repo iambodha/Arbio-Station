@@ -12,6 +12,7 @@ import {
 import { EventSourceSchema } from './enums.js';
 import { IntentKindSchema } from './intent.js';
 import { OccupancyChangeSchema } from './priority.js';
+import { RequestCheckSchema, RequestDetailsSchema } from './request.js';
 
 /**
  * The station stream: facts the API records that belong to no single ticket but must be in
@@ -56,14 +57,10 @@ export const StationEventSchema = z.discriminatedUnion('type', [
       reservationId: ReservationIdSchema,
       kind: IntentKindSchema,
       ticketId: z.string().max(200).nullable(),
-      /** Request details (times, dates, nights only; never free text). Absent on old events. */
-      details: z
-        .object({
-          requestedTime: HourMinuteSchema.optional(),
-          requestedDate: LocalDateSchema.optional(),
-          nights: z.number().int().positive().max(60).optional(),
-        })
-        .optional(),
+      /** Request details (times, dates, nights, item only; never free text). Absent on old events. */
+      details: RequestDetailsSchema.optional(),
+      /** Station's instant answer to a request, from the planner's feasibility logic. */
+      check: RequestCheckSchema.optional(),
     }),
   ),
   /** Who sleeps where changed; every repair nearby was re-assessed. */

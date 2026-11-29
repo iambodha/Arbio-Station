@@ -12,7 +12,14 @@ export {
   type DecisionContext,
   decisionToCommands,
 } from './agent/cards.js';
-export { mapIntent } from './agent/intents.js';
+export {
+  AUTONOMOUS_REQUEST_ACTIONS,
+  checkGuestRequest,
+  GUEST_REQUEST_DETECTOR,
+  GUEST_REQUEST_KINDS,
+  requestRunsOnItsOwn,
+  mapIntent,
+} from './agent/intents.js';
 export {
   applyPolicy,
   computeAutonomyStats,
@@ -145,12 +152,14 @@ export {
 export * from './domain/intent.js';
 export * from './domain/learning.js';
 export * from './domain/priority.js';
+export * from './domain/request.js';
 export { closeBlockers, STATUS_TRANSITIONS } from './domain/status.js';
 export * from './domain/tree.js';
 export * from './exports/integration.js';
 export * from './exports/lane-a.js';
 export * from './exports/lane-b.js';
 export { type GuestView, toGuestView } from './guest-view/project.js';
+export * from './guest-view/requests.js';
 export { type GuestLanguage, TEMPLATES } from './guest-view/templates.js';
 export { GUEST_TIPS, type GuestTip } from './guest-view/tips.js';
 export {
