@@ -1,30 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { findReservation } from './data';
-import { lifecycleOf, nightOf } from './stay';
+import { localDate, nextDay, nightOf, nightsBetween, shiftTime } from './stay';
 
-const at = new Date('2026-11-28T10:00:00+01:00');
-const get = (id: string) => findReservation(id)!;
+const stay = {
+  stage: 'in_stay' as const,
+  timeZone: 'Europe/Berlin',
+  checkIn: { date: '2026-11-27', time: '15:00', at: '2026-11-27T14:00:00.000Z' },
+  checkOut: { date: '2026-11-30', time: '11:00', at: '2026-11-30T10:00:00.000Z' },
+};
 
-describe('stay maths', () => {
-  it('Anna is mid-stay, night 3 of 5', () => {
-    expect(lifecycleOf(get('rsv-3eeb36b503f1'), at)).toBe('during_stay');
-    expect(nightOf(get('rsv-3eeb36b503f1'), at, 'Europe/Berlin')).toEqual({ current: 3, total: 5 });
+describe('stay display helpers', () => {
+  it('counts nights in the property time zone, only while in the stay', () => {
+    expect(nightOf(stay, new Date('2026-11-28T09:00:00Z'))).toEqual({ current: 2, total: 3 });
+    // 23:30 UTC on the 28th is already the 29th in Berlin.
+    expect(nightOf(stay, new Date('2026-11-28T23:30:00Z'))).toEqual({ current: 3, total: 3 });
+    expect(nightOf({ ...stay, stage: 'pre_arrival' }, new Date('2026-11-28T09:00:00Z'))).toBeNull();
   });
-  it('Owen has checked out', () => {
-    expect(lifecycleOf(get('rsv-4008fed7aa7f'), at)).toBe('post_checkout');
-    expect(nightOf(get('rsv-4008fed7aa7f'), at, 'Europe/Berlin')).toBeNull();
-  });
-  it('Daniel arrives later today', () => {
-    expect(lifecycleOf(get('rsv-198d6c3f0eda'), at)).toBe('pre_arrival');
-  });
-  it('Arjun (Vienna) is mid-stay, night 6 of 7', () => {
-    expect(lifecycleOf(get('rsv-42e3c5922f83'), at)).toBe('during_stay');
-    expect(nightOf(get('rsv-42e3c5922f83'), at, 'Europe/Vienna')).toEqual({ current: 6, total: 7 });
-  });
-  it('Laura (Vienna) has not arrived', () => {
-    expect(lifecycleOf(get('rsv-0a334b7e3d49'), at)).toBe('pre_arrival');
-  });
-  it('looks up by external id', () => {
-    expect(findReservation(get('rsv-3eeb36b503f1').externalId)?.resourceId).toBe('rsv-3eeb36b503f1');
+
+  it('days, nights and shifted times', () => {
+    expect(localDate(new Date('2026-11-28T23:30:00Z'), 'Europe/Berlin')).toBe('2026-11-29');
+    expect(nightsBetween('2026-11-30', '2026-12-03')).toBe(3);
+    expect(nextDay('2026-12-31')).toBe('2027-01-01');
+    expect(shiftTime('11:00', 2)).toBe('13:00');
+    expect(shiftTime('15:00', -3)).toBe('12:00');
+    expect(shiftTime('23:00', 2)).toBeNull();
   });
 });

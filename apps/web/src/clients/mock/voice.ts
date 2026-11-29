@@ -1,5 +1,6 @@
 // Scripted "Demo voice" for Anna's story (S01: boiler F.28). Used whenever Vibbodh's server or its provider keys are missing.
 import { now } from '../../domain/clock';
+import './copy';
 import { t } from '../../i18n/i18n';
 import type { ChatMessage, VoiceClient } from '../voice';
 

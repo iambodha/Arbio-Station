@@ -12,7 +12,8 @@ export function CodeChangeAlert({ className = '' }: { className?: string }) {
   const t = useT();
   const { stay } = useStay();
   const [shown, setShown] = useState<string | null>(null);
-  const changes = upcomingCodeChanges(stay.accessCodes, now());
+  // GuestStay never carries access codes; delivery changes must come from the server.
+  const changes = upcomingCodeChanges([], now());
   if (changes.length === 0) return null;
 
   return (

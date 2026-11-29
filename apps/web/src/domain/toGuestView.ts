@@ -1,6 +1,6 @@
 import { findReservation, raw } from './data';
 import { resolveUnit } from './resolveUnit';
-import { lifecycleOf, nightOf } from './stay';
+import { lifecycleOf, nightOf } from './legacyStay';
 import { now } from './clock';
 import { GuestStayViewSchema, LocaleSchema } from './types';
 import type { GuestStayView } from './types';

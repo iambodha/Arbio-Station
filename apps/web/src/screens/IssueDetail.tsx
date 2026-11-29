@@ -1,160 +1,266 @@
-import { useId, useState } from 'react';
+import type { GuestCase, GuestCaseDetail } from '@arbio-station/contracts';
+import { type ReactNode, useId, useState } from 'react';
 import { useParams } from 'react-router';
-import { clients } from '../clients';
-import type { GuestAction, GuestCaseView, GuestWindow } from '../clients/types';
-import { useCaseStream } from '../clients/useCaseStream';
-import { now } from '../domain/clock';
+import { isOpen } from '../domain/stage';
+import { isInvalidTransition, isNotFound, isNotImplemented, isOutcomeUnknown } from '../guest-api/errors';
+import { invalidateCases, useCaseQuery } from '../guest-api/queries';
+import { type ReplyKind, useReplySender } from '../guest-api/replies';
 import { formatDate, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { ErrorState } from '../ui/ErrorState';
 import { Loading } from '../ui/Loading';
+import { NotYet } from '../ui/NotYet';
 import { StageList } from '../ui/StageList';
+import { StaleNote } from '../ui/StaleNote';
 import { TextLink } from '../ui/TextLink';
-import { stayDays } from './issues/stayDays';
 
-const WHEN = { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
-type Win = GuestWindow;
-const dayLabel = (day: string) => formatDate(`${day}T12:00:00Z`, { weekday: 'short', day: 'numeric', month: 'short' }, 'UTC');
+const WHEN: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+const INPUT = 'ark-t-display-16 w-full border-b-[1.5px] border-[var(--ark-text-default)] bg-transparent py-2 outline-none placeholder:text-[var(--ark-text-subtle)]';
+const ON_LIME = 'text-[var(--ark-dark-100)]';
 
+/**
+ * GET /v1/guest/cases/{caseId}: exactly this id. A 404 is "not found", never another case (G-003).
+ * Stages, timeline, tips and allowed replies are rendered as the server sends them.
+ */
 export default function IssueDetail() {
   const t = useT();
-  const { caseId } = useParams();
-  const { stay, reservationId } = useStay();
-  const { cases, loading, error, refresh } = useCaseStream(reservationId);
-  const [sendError, setSendError] = useState(false);
-  const [picker, setPicker] = useState(false);
-  const [win, setWin] = useState<Win>({ day: '', from: '', to: '' });
-  const [retry, setRetry] = useState(0); // remounts AnswerBlock so its double-tap guard resets after a failure or a cancel
-  const c = cases.find(x => x.id === caseId);
-
-  if (loading) return <Loading />;
-  if (error) return <ErrorState onRetry={refresh} />;
-  if (!c) return <EmptyState title={t('issues.detail.notFound')} action={<TextLink to={`/s/${reservationId}/issues`}>{t('issues.back')}</TextLink>} />;
-
-  const q = c.question && !c.question.answeredOptionId ? c.question : null;
-  const answeredOther = c.question?.options.find(o => o.id === c.question?.answeredOptionId)?.kind === 'other' ? c.question : null;
-  const suggested = answeredOther?.answeredWindow;
-  const send = (p: Promise<unknown>) => {
-    setSendError(false);
-    return p.then(() => { refresh(); return true; }, () => { setSendError(true); setRetry(r => r + 1); return false; });
-  };
-  const act = (a: Omit<GuestAction, 'questionId'>) => (q ? send(clients.tickets.submitGuestAction(c.id, { questionId: q.id, ...a })) : Promise.resolve(false));
-  const otherOption = q && (q.kind === 'allow_entry' || q.kind === 'pick_slot') ? q.options.find(o => o.kind === 'other') : undefined;
-  const onAnswer = (optionId: string) => {
-    if (otherOption?.id === optionId) setPicker(true);
-    else void act({ optionId });
-  };
-  const sendWindow = () => {
-    if (!q || !otherOption) return;
-    void act({ optionId: otherOption.id, window: win })
-      .then(ok => { if (ok) setPicker(false); }); // on failure the picker stays open with its values
-  };
-  const pickerForm = picker && otherOption && (
-    <WindowPicker days={stayDays(stay, now())} win={win} onChange={setWin} onSend={sendWindow}
-      onCancel={() => { setPicker(false); setRetry(r => r + 1); }} />
+  const { caseId = '' } = useParams();
+  const { stay, base } = useStay();
+  const detail = useCaseQuery(caseId);
+  const back = (
+    <TextLink to={`${base}/issues`} muted className="ark-t-display-14 self-start">
+      ‹ {t('issues.title')}
+    </TextLink>
   );
+
+  // Belt and braces: an answer for a different id is treated as "not found", never shown.
+  const data = detail.data && detail.data.case.caseId === caseId ? detail.data : undefined;
+  if (!data) {
+    if (detail.loading) return <Loading />;
+    const notFound = isNotFound(detail.error) || detail.data !== undefined;
+    return (
+      <div className="flex flex-col">
+        {back}
+        {notFound ? (
+          <EmptyState title={t('issues.detail.notFound')} body={t('issues.detail.notFoundBody')} action={<TextLink to={`${base}/issues`}>{t('issues.detail.back')}</TextLink>} />
+        ) : isNotImplemented(detail.error) ? (
+          <NotYet />
+        ) : (
+          <ErrorState message={t('issues.detail.error')} onRetry={() => void detail.refresh()} />
+        )}
+      </div>
+    );
+  }
+  return <Detail d={data} back={back} stale={detail.error} timeZone={stay.timeZone} />;
+}
+
+function Detail({ d, back, stale, timeZone }: { d: GuestCaseDetail; back: ReactNode; stale: unknown; timeZone: string }) {
+  const t = useT();
+  const c = d.case;
+  const replies = c.allowedReplies.length > 0 ? <Replies c={c} /> : null;
+  const timeline = [...d.timeline].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   return (
     <div className="flex flex-col">
-      <TextLink to={`/s/${reservationId}/issues`} muted className="ark-t-display-14 self-start">‹ {t('issues.title')}</TextLink>
-      <h1 className="ark-t-display-40 mt-4">{c.title}</h1>
-      <p className="ark-t-display-16 mt-2 text-[var(--ark-text-subtle)]">{c.ownerLabel}</p>
-      {c.nextMoment && (
+      {back}
+      <h1 className="ark-t-display-40 mt-4">{c.headline}</h1>
+      <p className="ark-t-mono-11uc mt-3 text-[var(--ark-text-subtle)]">
+        {t('issues.caseId', { id: c.caseId })} · {c.topic} · {t(`issues.status.${c.status}`)}
+      </p>
+      {(c.nextStep || c.timeWindow) && (
         <p className="ark-t-display-16 mt-4">
-          {c.nextMoment.text}
-          {c.nextMoment.at && <> · <time dateTime={c.nextMoment.at}>{t('issues.by', { when: formatDate(c.nextMoment.at, WHEN, stay.timeZone) })}</time></>}
+          {c.nextStep}
+          {c.timeWindow && (
+            <>
+              {c.nextStep ? ' · ' : ''}
+              <time dateTime={c.timeWindow.until}>{c.timeWindow.text || t('issues.by', { when: formatDate(c.timeWindow.until, WHEN, timeZone) })}</time>
+            </>
+          )}
         </p>
       )}
-      {answeredOther && c.stage !== 'scheduled' && (
-        <p className="ark-t-display-16 mt-4">
-          {suggested ? t('issues.window.suggested', { day: dayLabel(suggested.day), from: suggested.from, to: suggested.to }) : t('issues.window.suggestedNoTime')}
-        </p>
-      )}
+      <StaleNote error={stale} />
 
       <div className="mt-10">
-        {/* After an "Other time" answer we show our own line above instead of "You answered: Other time". */}
-        <StageList key={retry} stage={c.stage} updates={c.updates} question={answeredOther ? null : c.question} onAnswer={onAnswer} answerSlot={pickerForm} />
+        <StageList stages={d.stages} timeZone={timeZone} answer={c.needsGuestAction && isOpen(c) ? replies : null} />
       </div>
-
-      {sendError && <p role="alert" className="ark-t-display-14 mt-4">{t('issues.sendError')}</p>}
-
-      {c.photos.length > 0 && (
-        <section className="mt-10">
-          <h2 className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t('issues.photos')}</h2>
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {c.photos.map(p => (
-              <li key={p.id}>
-                {p.kind === 'video'
-                  ? <video src={p.url} controls className="h-24 w-24 rounded-md object-cover" aria-label={p.name} />
-                  : <a href={p.url} target="_blank" rel="noreferrer" className="ark-focusable block"><img src={p.url} alt={p.name} className="h-24 w-24 rounded-md object-cover" /></a>}
-              </li>
-            ))}
-          </ul>
+      {!(c.needsGuestAction && isOpen(c)) && replies && (
+        <section className="mt-10 flex flex-col gap-3">
+          <h2 className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t('issues.reply.more')}</h2>
+          {replies}
         </section>
       )}
 
-      {c.stage === 'resolved' && <Reopen c={c} onDone={p => void send(p)} />}
+      {timeline.length > 0 && (
+        <section className="mt-10 flex flex-col gap-3">
+          <h2 className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t('issues.timeline')}</h2>
+          <ol className="m-0 flex list-none flex-col gap-3 p-0">
+            {timeline.map((e, i) => (
+              <li key={`${e.at}:${i}`} className="ark-t-display-14">
+                <span className="text-[var(--ark-text-subtle)]">
+                  <time dateTime={e.at}>{formatDate(e.at, WHEN, timeZone)}</time> · {t(`issues.timeline.${e.kind}`)}
+                </span>
+                <p className="ark-t-display-16 mt-0.5">{e.text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {d.tips.length > 0 && (
+        <section className="mt-10 flex flex-col gap-2">
+          <h2 className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t('issues.tips')}</h2>
+          {d.tips.map((tip, i) => (
+            <p key={`${i}:${tip}`} className="ark-t-display-14">
+              {tip}
+            </p>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
 
-// Lives on lime (fixed ink, light colour scheme in both themes).
-function WindowPicker({ days, win, onChange, onSend, onCancel }: { days: string[]; win: Win; onChange(w: Win): void; onSend(): void; onCancel(): void }) {
+type Phase = 'idle' | 'sending' | 'sent' | 'pending' | 'changed' | 'not_available' | 'failed';
+
+/**
+ * Buttons only for `case.allowedReplies`. 202 means "sent, we will update you" (never "fixed");
+ * 409 invalid_transition refetches and says the case changed; a timeout says "pending" and the
+ * retry sends the same request (same Idempotency-Key).
+ */
+function Replies({ c }: { c: GuestCase }) {
   const t = useT();
   const id = useId();
-  const w = { ...win, day: win.day || days[0] || '' };
-  const valid = w.day && w.from && w.to && w.from < w.to;
-  const field = 'ark-t-display-16 ark-focusable border-b-[1.5px] border-[var(--ark-dark-100)] bg-transparent py-1.5 [color-scheme:light]';
-  const label = 'ark-t-mono-11uc opacity-70';
-  return (
-    <form className="mt-4 flex flex-col gap-3 border-t border-[rgba(18,18,18,0.15)] pt-4" aria-label={t('issues.window.title')}
-      onSubmit={e => { e.preventDefault(); if (valid) onSend(); }}>
-      <p className="ark-t-display-16">{t('issues.window.title')}</p>
-      <p className="ark-t-display-14 opacity-70">{t('issues.window.help')}</p>
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-        <label className="flex flex-col gap-1" htmlFor={`${id}-d`}>
-          <span className={label}>{t('issues.window.day')}</span>
-          <select id={`${id}-d`} required value={w.day} onChange={e => onChange({ ...w, day: e.target.value })} className={field}>
-            {days.map(d => <option key={d} value={d}>{dayLabel(d)}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1" htmlFor={`${id}-f`}>
-          <span className={label}>{t('issues.window.from')}</span>
-          <input id={`${id}-f`} type="time" required value={w.from} onChange={e => onChange({ ...w, from: e.target.value })} className={field} />
-        </label>
-        <label className="flex flex-col gap-1" htmlFor={`${id}-t`}>
-          <span className={label}>{t('issues.window.to')}</span>
-          <input id={`${id}-t`} type="time" required value={w.to} onChange={e => onChange({ ...w, to: e.target.value })} className={field} />
-        </label>
-      </div>
-      {w.from && w.to && w.from >= w.to && <p role="alert" className="ark-t-display-14">{t('issues.window.order')}</p>}
-      <div className="ark-t-display-14 flex items-center gap-4">
-        <button type="submit" disabled={!valid}
-          className="ark-btn ark-btn-pill ark-focusable min-h-9 bg-[var(--ark-dark-100)] px-4 py-2 text-xs text-[var(--ark-light-100)] disabled:opacity-40">
-          {t('issues.window.send')}
-        </button>
-        <button type="button" onClick={onCancel} className="ark-focusable rounded-sm underline underline-offset-4 decoration-[rgba(18,18,18,0.35)] hover:decoration-current">
-          {t('issues.window.cancel')}
-        </button>
-      </div>
-    </form>
+  const send = useReplySender(c.caseId);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [last, setLast] = useState<{ kind: ReplyKind; text?: string } | null>(null);
+  const [sentAt, setSentAt] = useState<string | null>(null);
+  const [addInfo, setAddInfo] = useState(false);
+  const [text, setText] = useState('');
+  const [touched, setTouched] = useState(false);
+  const lime = c.needsGuestAction && isOpen(c);
+
+  const submit = (kind: ReplyKind, note?: string) => {
+    setLast(note ? { kind, text: note } : { kind });
+    setPhase('sending');
+    send(kind, note).then(
+      () => {
+        setPhase('sent');
+        setSentAt(c.updatedAt);
+        setAddInfo(false);
+        setText('');
+        void invalidateCases();
+      },
+      (e: unknown) => {
+        if (isInvalidTransition(e)) {
+          setPhase('changed');
+          void invalidateCases();
+        } else if (isNotImplemented(e)) setPhase('not_available');
+        else if (isOutcomeUnknown(e)) setPhase('pending');
+        else setPhase('failed');
+      },
+    );
+  };
+  const retry = () => {
+    if (last) submit(last.kind, last.text);
+  };
+
+  const status = (() => {
+    switch (phase) {
+      case 'sent':
+        return t('issues.reply.sent');
+      case 'pending':
+        return t('issues.reply.pending');
+      case 'changed':
+        return t('issues.reply.changed');
+      case 'not_available':
+        return t('issues.reply.notYet');
+      case 'failed':
+        return t('issues.reply.error');
+      default:
+        return null;
+    }
+  })();
+  const hideButtons = phase === 'sending' || (phase === 'sent' && sentAt === c.updatedAt);
+  const linkCls = lime
+    ? 'ark-focusable rounded-sm underline underline-offset-4 decoration-[color-mix(in_srgb,var(--ark-dark-100)_40%,transparent)] hover:decoration-current disabled:opacity-40'
+    : 'ark-focusable rounded-sm underline underline-offset-4 decoration-[var(--ark-divider-strong)] hover:decoration-current disabled:opacity-40';
+
+  const body = (
+    <div className="flex flex-col gap-3">
+      {lime && <p className="ark-t-display-16">{c.nextStep || t('issues.yourAnswer')}</p>}
+      {!hideButtons && (
+        <div className="ark-t-display-14 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {c.allowedReplies.map((kind) =>
+            kind === 'add_info' ? (
+              <button key={kind} type="button" className={linkCls} aria-expanded={addInfo} onClick={() => setAddInfo((v) => !v)}>
+                {t('issues.reply.add_info')}
+              </button>
+            ) : (
+              <button key={kind} type="button" className={linkCls} onClick={() => submit(kind)}>
+                {t(`issues.reply.${kind}`)}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+      {addInfo && !hideButtons && (
+        <form
+          className="flex flex-col gap-3"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            setTouched(true);
+            const note = text.trim();
+            if (note) submit('add_info', note.slice(0, 2000));
+          }}
+        >
+          <label htmlFor={`${id}-info`} className="ark-t-display-14">
+            {t('issues.reply.addInfo.label')}
+          </label>
+          <textarea
+            id={`${id}-info`}
+            rows={2}
+            maxLength={2000}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={t('issues.reply.addInfo.placeholder')}
+            aria-invalid={touched && !text.trim()}
+            className={`${INPUT} resize-y`}
+          />
+          {touched && !text.trim() && (
+            <p role="alert" className="ark-t-display-14">
+              {t('issues.reply.addInfo.required')}
+            </p>
+          )}
+          <div>
+            <Button type="submit">{t('issues.reply.send')}</Button>
+          </div>
+        </form>
+      )}
+      {phase === 'sending' && (
+        <p role="status" className="ark-t-display-14">
+          {t('issues.reply.sending')}
+        </p>
+      )}
+      {status && (
+        <p role={phase === 'sent' ? 'status' : 'alert'} className="ark-t-display-14">
+          {status}{' '}
+          {(phase === 'pending' || phase === 'failed') && last && (
+            <button type="button" className={linkCls} onClick={retry}>
+              {t('issues.reply.retry')}
+            </button>
+          )}
+        </p>
+      )}
+    </div>
   );
-}
 
-
-function Reopen({ c, onDone }: { c: GuestCaseView; onDone(p: Promise<unknown>): void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [note, setNote] = useState('');
-  if (!open) return <TextLink className="ark-t-display-14 mt-10 self-start" onClick={() => setOpen(true)}>{t('issues.reopen.open')}</TextLink>;
+  if (!lime) return body;
   return (
-    <form className="mt-10 flex flex-col gap-4" onSubmit={e => { e.preventDefault(); onDone(clients.tickets.reopenCase(c.id, note.trim())); setOpen(false); }}>
-      <label className="ark-t-display-16" htmlFor="reopen-note">{t('issues.reopen.label')}</label>
-      <input id="reopen-note" value={note} onChange={e => setNote(e.target.value)} placeholder={t('issues.reopen.placeholder')}
-        className="ark-t-display-16 border-b-[1.5px] border-[var(--ark-text-default)] bg-transparent py-2 outline-none placeholder:text-[var(--ark-text-subtle)]" />
-      <div><Button type="submit">{t('issues.reopen.send')}</Button></div>
-    </form>
+    <div role="group" aria-label={t('issues.reply.title')} className={`flex flex-col gap-2 rounded-[18px] bg-lime px-5 py-4 ${ON_LIME}`}>
+      {body}
+    </div>
   );
 }

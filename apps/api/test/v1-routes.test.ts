@@ -121,6 +121,21 @@ const routesOf = (app: Express): string[] => {
 
 const SERVICE_HEADER = 'x-test-service';
 
+/** Operations with a real handler; every other one still answers 501. */
+const LIVE_OPERATIONS = new Set([
+  // guest (W6)
+  'getGuestStay',
+  'listGuestCases',
+  'getGuestCase',
+  'replyToGuestCase',
+  'listGuestRequests',
+  'createGuestRequest',
+  'cancelGuestRequest',
+  'listGuestNotifications',
+  'markGuestNotificationRead',
+  'revealBackupCode',
+]);
+
 /** Names of the cookies a response sets (cleared ones, Max-Age=0, excluded). */
 const setCookieNames = (res: Response): string[] =>
   res.headers
@@ -201,21 +216,32 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(extra).toEqual([]);
   });
 
-  it('every operation answers as itself: 501 problem+json { type: not_implemented, operationId }', async () => {
+  it('every operation answers as itself: live ones never 501, the rest 501 problem+json { type: not_implemented, operationId }', async () => {
     const wrong: string[] = [];
     for (const o of skeletonOps) {
+      const live = LIVE_OPERATIONS.has(o.operationId);
       const res = await send(o, credentialsFor(o));
       const body = (await res.json()) as Json;
-      const ok =
-        res.status === 501 &&
-        (res.headers.get('content-type') ?? '').startsWith('application/problem+json') &&
-        body.type === 'not_implemented' &&
-        body.status === 501 &&
-        body.operationId === o.operationId &&
-        typeof body.requestId === 'string';
+      const problem = (res.headers.get('content-type') ?? '').startsWith(
+        'application/problem+json',
+      );
+      const ok = live
+        ? res.status !== 501 &&
+          (!problem || (body.operationId === o.operationId && typeof body.requestId === 'string'))
+        : res.status === 501 &&
+          problem &&
+          body.type === 'not_implemented' &&
+          body.status === 501 &&
+          body.operationId === o.operationId &&
+          typeof body.requestId === 'string';
       if (!ok) wrong.push(`${o.method} ${o.path} → ${res.status} ${JSON.stringify(body)}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('lists only real operations as live', () => {
+    const known = new Set(specOps.map((o) => o.operationId));
+    expect([...LIVE_OPERATIONS].filter((id) => !known.has(id))).toEqual([]);
   });
 
   it('denies every non-public operation without a credential (authorize: default deny)', async () => {

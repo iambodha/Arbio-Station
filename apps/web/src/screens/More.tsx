@@ -4,10 +4,9 @@ import { useStay } from '../StayContext';
 
 const LINKS = [
   ['stay', 'more.stay'],
-  ['history', 'more.history'],
-  ['device', 'more.device'],
+  ['station', 'more.station'],
+  ['emergency', 'more.emergency'],
   ['settings', 'more.settings'],
-  ['roadmap', 'more.roadmap.title'],
 ] as const;
 
 export default function More() {
