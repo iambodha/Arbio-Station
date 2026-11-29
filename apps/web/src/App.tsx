@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Outlet, ScrollRestoration, createBrowserRouter, useLocation, useRouteError } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { DemoSwitcher } from './ui/DemoSwitcher';
+import { NotYet } from './ui/NotYet';
 import Shell from './ui/Shell';
 import Entry, { Page } from './screens/Entry';
 import { useT } from './i18n/i18n';
@@ -16,9 +16,7 @@ import Requests from './screens/Requests';
 import Guide from './screens/Guide';
 import More from './screens/More';
 import Stay from './screens/Stay';
-import History from './screens/History';
 import Station from './screens/Station';
-import Device from './screens/Device';
 import Settings from './screens/Settings';
 import Roadmap from './screens/Roadmap';
 import StaffApp from './staff/StaffApp';
@@ -49,12 +47,12 @@ function useDocumentTitle() {
 
 function Root() {
   useDocumentTitle();
-  return <><Outlet /><DemoSwitcher /><ScrollRestoration /></>;
+  return <><Outlet /><ScrollRestoration /></>;
 }
 
 /** Render errors: a quiet message with "Try again" (reload). Inside a stay the nav stays visible. */
 function RouteError({ page }: { page?: boolean }) {
-  console.error(useRouteError());
+  useRouteError();
   const body = <div className="my-auto"><ErrorState onRetry={() => window.location.reload()} /></div>;
   return page ? <Page>{body}</Page> : body;
 }
@@ -78,9 +76,9 @@ const router = createBrowserRouter([{
           { path: 'guide', element: <Guide /> },
           { path: 'more', element: <More /> },
           { path: 'stay', element: <Stay /> },
-          { path: 'history', element: <History /> },
+          { path: 'history', element: <NotYet /> },
           { path: 'station', element: <Station /> },
-          { path: 'device', element: <Device /> },
+          { path: 'device', element: <NotYet /> },
           { path: 'settings', element: <Settings /> },
           { path: 'roadmap', element: <Roadmap /> },
           { path: '*', element: <NotFound /> },

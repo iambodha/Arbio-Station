@@ -1,4 +1,5 @@
 import type { DeviceStatus } from '../../clients/types';
+import '../../clients/mock/copy';
 import { t } from '../../i18n/i18n';
 
 const COMFORT_MIN_C = 18;

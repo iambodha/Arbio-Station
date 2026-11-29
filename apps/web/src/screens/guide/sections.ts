@@ -1,37 +1,36 @@
-import type { GuestStayView } from '../../domain/types';
-import type { GuideSection } from './search';
+import type { GuestStay } from '@arbio-station/contracts';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
-type Amenity = GuestStayView['amenities'][number];
 
-export const TECH_KEYS = ['heating', 'boiler', 'water', 'electrical'] as const;
+export type GuideItem = { id: string; title: string | null; body: string };
+export type GuideSection = { id: string; title: string; items: GuideItem[] };
 
-export function amenityLabel(a: Amenity, t: T): string {
-  const base = t(`guide.status.${a.status}`);
-  return a.statusNote && a.status !== 'operational' ? `${base} — ${a.statusNote}` : base;
+/** Sections for the guide, all from GuestStay: house rules, then the guide summaries. */
+export function buildSections(stay: Pick<GuestStay, 'houseRules' | 'guide'>, t: T): GuideSection[] {
+  const out: GuideSection[] = [];
+  if (stay.houseRules.length)
+    out.push({ id: 'rules', title: t('guide.section.rules'), items: stay.houseRules.map((r, i) => ({ id: `rule-${i}`, title: r.title, body: r.text })) });
+  if (stay.guide.length)
+    out.push({ id: 'guide', title: t('guide.section.guide'), items: stay.guide.map((g) => ({ id: g.sourceId, title: g.title, body: g.summary })) });
+  return out;
 }
 
-/** Plain paragraphs and "- " list items; no markdown library. */
-export function parseTip(md: string): { kind: 'p' | 'li'; text: string }[] {
-  return md.split(/\n\s*\n/).flatMap((block): { kind: 'p' | 'li'; text: string }[] => {
-    return block.split('\n').map((l) => l.trim()).filter(Boolean)
-      .map((l) => (l.startsWith('- ') ? { kind: 'li' as const, text: l.slice(2) } : { kind: 'p' as const, text: l }));
+/** Case-insensitive match on section title, item titles and bodies. Empty query returns everything. */
+export function searchGuide(sections: GuideSection[], q: string): GuideSection[] {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return sections;
+  return sections.flatMap((s) => {
+    if (s.title.toLowerCase().includes(needle)) return [s];
+    const items = s.items.filter((i) => `${i.title ?? ''} ${i.body}`.toLowerCase().includes(needle));
+    return items.length ? [{ ...s, items }] : [];
   });
 }
 
-/** Sections that exist for this stay, in display order; the screen renders richer markup per id. */
-export const RULE_KEYS = ['quietHours', 'smoking', 'pets', 'parties', 'garbage'] as const;
-
-export function buildSections(stay: GuestStayView, t: T): GuideSection[] {
-  const r = stay.houseRules;
-  const rules = RULE_KEYS.flatMap((k) => (r[k] ? [`${t(`guide.rule.${k}`)}: ${r[k]}`] : []));
-  const out: GuideSection[] = [];
-  const add = (id: string, body: string[]) => body.length && out.push({ id, title: t(`guide.section.${id}`), body });
-  add('rules', rules);
-  add('wifi', stay.wifi ? [stay.wifi.ssid, stay.wifi.routerLocation ?? ''].filter(Boolean) : []);
-  add('technical', TECH_KEYS.flatMap((k) => (stay.technical[k] ? [`${t(`guide.tech.${k}`)}: ${stay.technical[k]}`] : [])));
-  add('amenities', stay.amenities.map((a) => `${a.name} ${a.location ?? ''} ${amenityLabel(a, t)}`.trim()));
-  add('checkout', stay.houseRules.checkOutInstructions.map((c) => `${c.name} ${c.description}`));
-  add('tips', stay.guideTips.map((g) => `${g.title} ${g.bodyMarkdown}`));
-  return out;
+/** Plain paragraphs and "- " list items; no markdown library. */
+export function paragraphs(text: string): { kind: 'p' | 'li'; text: string }[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => (/^[-*] /.test(l) ? { kind: 'li' as const, text: l.slice(2) } : { kind: 'p' as const, text: l }));
 }

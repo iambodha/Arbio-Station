@@ -16743,6 +16743,30 @@ components:
       additionalProperties: false
       description: A structured guest reply about THIS case (path). Stored as a turn of the guest's web
         conversation.
+    GuestReportAnswers:
+      type: object
+      properties:
+        categoryHint:
+          description: Topic the guest picked (a hint).
+          $ref: "#/components/schemas/ProblemCategory"
+        urgency:
+          description: How urgent the guest says it is.
+          type: string
+          enum:
+            - emergency
+            - urgent
+            - today
+            - can_wait
+        selfHelpTried:
+          description: What the guest says they already tried.
+          maxItems: 10
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 500
+      additionalProperties: false
+      description: Structured answers from the guest report form, carried with the raw turn to central triage.
     GuestRequest:
       type: object
       properties:
@@ -21061,6 +21085,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttachmentId"
+        report:
+          description: Answers from the guest report form sent with this turn (input for central triage).
+          $ref: "#/components/schemas/GuestReportAnswers"
         trace:
           type: object
           properties:

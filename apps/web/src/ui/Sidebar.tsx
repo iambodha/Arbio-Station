@@ -10,7 +10,7 @@ export const NAV: { tab: Tab; to: string }[] = [
   { tab: 'home', to: '.' }, { tab: 'issues', to: 'issues' }, { tab: 'requests', to: 'requests' },
   { tab: 'guide', to: 'guide' }, { tab: 'more', to: 'more' },
 ];
-const MORE_PAGES = ['more', 'stay', 'history', 'station', 'device', 'settings', 'roadmap'];
+const MORE_PAGES = ['more', 'stay', 'station', 'settings', 'emergency'];
 
 /** Which tab a /s/:reservationId/<segment>/… path belongs to (pages under More keep More active). */
 export function useActiveTab(): Tab | null {

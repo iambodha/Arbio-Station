@@ -37,9 +37,9 @@ export default function Device() {
   useEffect(() => {
     let gone = false;
     setFailed(false);
-    clients.device.getStatus(stay.unitId).then(s => { if (!gone) setStatus(s); }, () => { if (!gone) setFailed(true); });
+    setStatus(null); // No guest device operation exists in the canonical contract.
     return () => { gone = true; };
-  }, [stay.unitId, attempt]);
+  }, [attempt]);
 
   const title = <h1 className="ark-t-display-40">{t('device.title')} <DemoTag /></h1>;
   if (failed) return <div>{title}<div className="mt-10"><ErrorState onRetry={() => setAttempt(a => a + 1)} /></div></div>;

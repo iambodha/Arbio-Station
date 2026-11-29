@@ -1,25 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useStay } from '../StayContext';
-import { clients } from '../clients';
-import { createVoiceClient, type ChatMessage, type VoiceClient } from '../clients/voice';
-import { now } from '../domain/clock';
-import type { Locale } from '../domain/types';
 import { getLocale, setLocale, t as tNow, useT } from '../i18n/i18n';
+import { useStay } from '../StayContext';
 import { ChatLine } from '../ui/ChatLine';
-import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
+import type { Locale } from '../domain/types';
+import { ensureConversation, newConversationRef, newTurnDraft, sendTurn } from '../guest-api/turns';
+import { checkPhoto, uploadPhoto } from '../guest-api/upload';
 import { parseLocaleCommand } from './station/commands';
 
-let localId = 0;
-const local = (m: Omit<ChatMessage, 'id' | 'at' | 'final'>): ChatMessage => ({ ...m, id: `local-${++localId}`, at: now().toISOString(), final: true });
-const autonym = (l: Locale) => { const n = new Intl.DisplayNames([l], { type: 'language' }).of(l) ?? l; return n.charAt(0).toUpperCase() + n.slice(1); };
-const isDemo = (params: URLSearchParams) => { if (params.get('demo') === '1') return true; try { return sessionStorage.getItem('guest.demo') === '1'; } catch { return false; } };
+type Msg = {
+  id: string;
+  from: 'guest' | 'station' | 'system';
+  text: string;
+  photoUrl?: string;
+  state?: 'sending' | 'sent' | 'pending' | 'failed' | 'not_available';
+};
 
-/** Talk to Station: one thread for typed and push-to-talk turns. AI turns are always labelled "Station (AI)". */
+const autonym = (l: Locale) => {
+  const n = new Intl.DisplayNames([l], { type: 'language' }).of(l) ?? l;
+  return n.charAt(0).toUpperCase() + n.slice(1);
+};
+
+/**
+ * Station as a typed web_chat conversation. Voice is the voice workstream's interface and is not
+ * faked here. Until the conversations module is wired, a send honestly says "not available yet".
+ */
 export default function Station() {
   const t = useT();
-  const { stay, reservationId } = useStay();
+  useStay();
   const [params] = useSearchParams();
   const voice = useRef<VoiceClient | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -28,22 +37,31 @@ export default function Station() {
   const [talking, setTalking] = useState(false);
   const [copied, setCopied] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const holdRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const [uploading, setUploading] = useState(false);
 
-  const add = (m: ChatMessage) => setMessages(list => {
-    const i = list.findIndex(x => x.id === m.id);
-    return i < 0 ? [...list, m] : list.with(i, m);
-  });
-  // After setLocale, so the confirmation is already in the new language.
-  const switchTo = (l: Locale) => { setLocale(l); add(local({ from: 'system', text: tNow('station.langSwitched', { lang: autonym(l) }) })); };
+  const add = (m: Msg) => setMessages((list) => (list.some((x) => x.id === m.id) ? list.map((x) => (x.id === m.id ? m : x)) : [...list, m]));
+  const patch = (id: string, state: Msg['state']) => setMessages((list) => list.map((x) => (x.id === id ? { ...x, state } : x)));
+  const system = (text: string) => add({ id: `system-${Date.now()}-${messages.length}`, from: 'system', text });
+  const switchTo = (l: Locale) => {
+    setLocale(l);
+    system(tNow('station.langSwitched', { lang: autonym(l) }));
+  };
 
-  const started = useRef(false);
-  const queued = useRef<string[]>([]); // typed while connecting: flushed after start()
   const send = (text: string) => {
-    add(local({ from: 'guest', text })); // optimistic: typed text shows at once; the live session's echo is skipped
     const l = parseLocaleCommand(text);
-    if (l) switchTo(l); else if (!started.current) queued.current.push(text); else voice.current?.sendText(text);
+    if (l) {
+      switchTo(l);
+      return;
+    }
+    const draft = newTurnDraft({ text });
+    add({ id: draft.turnId, from: 'guest', text, state: 'sending' });
+    void sendTurn(conversation.current, draft).then((outcome) => {
+      if (outcome.kind === 'accepted') patch(draft.turnId, 'sent');
+      else if (outcome.kind === 'pending') patch(draft.turnId, 'pending');
+      else if (outcome.kind === 'not_available') patch(draft.turnId, 'not_available');
+      else patch(draft.turnId, 'failed');
+    });
   };
 
   useEffect(() => {
@@ -87,14 +105,27 @@ export default function Station() {
   };
 
   const onPhoto = async (file: File | undefined) => {
-    if (!file) return;
-    try { add(local({ from: 'guest', text: '', photo: await clients.upload.upload(file) })); }
-    catch { add(local({ from: 'system', text: tNow('station.photoError') })); }
+    if (!file || uploading) return;
+    const problem = checkPhoto(file);
+    if (problem) {
+      system(tNow(problem === 'type' ? 'station.photo.type' : 'station.photo.size'));
+      return;
+    }
+    setUploading(true);
+    try {
+      const conversationId = await ensureConversation(conversation.current);
+      const attachmentId = await uploadPhoto(conversationId, file);
+      const url = URL.createObjectURL(file);
+      const draft = newTurnDraft({ text: '', attachmentIds: [attachmentId] });
+      add({ id: draft.turnId, from: 'guest', text: '', photoUrl: url, state: 'sending' });
+      const outcome = await sendTurn(conversation.current, draft);
+      patch(draft.turnId, outcome.kind === 'accepted' ? 'sent' : outcome.kind === 'pending' ? 'pending' : outcome.kind === 'not_available' ? 'not_available' : 'failed');
+    } catch {
+      system(tNow('station.photo.error'));
+    } finally {
+      setUploading(false);
+    }
   };
-
-  const humanLink = status === 'live' && isDemo(params) ? voice.current?.humanLink : undefined;
-  const label = (m: ChatMessage) =>
-    m.from === 'guest' ? t('station.you') : m.from === 'station' ? t('station.author.ai') : m.author ?? t('station.author.team');
 
   return (
     <div className="flex flex-1 flex-col">
@@ -114,38 +145,31 @@ export default function Station() {
       </header>
 
       <ol aria-live="polite" className="m-0 mt-10 flex flex-1 list-none flex-col gap-6 p-0">
-        {messages.map(m => m.from === 'system' ? (
-          <li key={m.id} className="ark-t-mono-11uc py-1 text-center text-[var(--ark-text-subtle)]">{m.text}</li>
+        {messages.map((m) => m.from === 'system' ? (
+          <li key={m.id} className="font-mono text-[11px] uppercase tracking-wider py-1 text-center text-[var(--ark-text-subtle)]">{m.text}</li>
         ) : (
           <li key={m.id} className={`flex flex-col gap-1 ${m.from === 'guest' ? 'items-end text-right' : 'items-start'}`}>
-            <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{label(m)}</span>
-            {m.photo && <img src={m.photo.url} alt={t('station.photo')} className="max-h-48 max-w-[70%] rounded-sm object-cover" />}
-            {m.text && <p className={`ark-t-display-16 max-w-[85%] ${m.final ? '' : 'text-[var(--ark-text-subtle)]'}`}>{m.text}</p>}
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--ark-text-subtle)]">
+              {m.from === 'guest' ? t('station.author.guest') : t('station.author.station')}
+              {m.state === 'sending' ? ` · ${t('station.msg.sending')}` : null}
+              {m.state === 'pending' ? ` · ${t('station.msg.pending')}` : null}
+              {m.state === 'not_available' ? ` · ${t('station.msg.notYet')}` : null}
+              {m.state === 'failed' ? ` · ${t('station.msg.failed')}` : null}
+            </span>
+            {m.photoUrl && <img src={m.photoUrl} alt={t('station.photo')} className="max-h-48 max-w-[70%] rounded-sm object-cover" />}
+            {m.text && <p className="ark-t-display-16 max-w-[85%]">{m.text}</p>}
           </li>
         ))}
       </ol>
       <div ref={endRef} />
 
       <div className="sticky bottom-[calc(60px+env(safe-area-inset-bottom))] mt-8 bg-[var(--ark-background)] pt-3 pb-3 sm:bottom-0 sm:pb-6">
-        {voiceMode && (
-          <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-            <button
-              ref={holdRef} type="button" aria-pressed={talking}
-              className="ark-btn ark-btn-primary ark-btn-pill ark-focusable touch-none select-none"
-              onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); talk(true); }}
-              onPointerUp={() => talk(false)} onPointerCancel={() => talk(false)} onBlur={() => talk(false)}
-              onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) talk(true); } }}
-              onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); talk(false); } }}
-              onContextMenu={e => e.preventDefault()}
-            >
-              {talking && <StatusDot tone="amber" halo className="mr-2" />}
-              {talking ? t('station.listening') : t('station.hold')}
-            </button>
-            <TextLink muted onClick={() => { talk(false); setVoiceMode(false); }}>{t('station.typeInstead')}</TextLink>
-          </div>
-        )}
-        <ChatLine placeholder={t('station.placeholder')} onSubmit={send} onPhoto={() => fileRef.current?.click()} onMic={() => setVoiceMode(v => !v)} />
-        <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { void onPhoto(e.target.files?.[0]); e.target.value = ''; }} />
+        <ChatLine
+          placeholder={t('station.placeholder')}
+          onSubmit={send}
+          onPhoto={() => fileRef.current?.click()}
+        />
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { void onPhoto(e.target.files?.[0]); e.target.value = ''; }} />
       </div>
     </div>
   );

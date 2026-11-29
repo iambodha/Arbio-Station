@@ -8,36 +8,38 @@ type Props = {
   onPhoto?(): void;
   onMic?(): void;
   suggestions?: { label: string; onClick(): void }[];
+  /** Shown but cannot send (e.g. nothing to send to). */
+  disabled?: boolean;
 };
 
-const ICON = 'ark-focusable grid size-9 place-items-center rounded-full text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)]';
+const ICON = 'ark-focusable grid size-9 place-items-center rounded-full text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)] disabled:opacity-40';
 
 /** The chat input: an underlined line, never a box. Suggestions are dotted-underline text. */
-export function ChatLine({ placeholder, onSubmit, onPhoto, onMic, suggestions }: Props) {
+export function ChatLine({ placeholder, onSubmit, onPhoto, onMic, suggestions, disabled }: Props) {
   const t = useT();
   const id = useId();
   const [text, setText] = useState('');
-  const submit = () => { const v = text.trim(); if (!v) return; onSubmit(v); setText(''); };
+  const submit = () => { const v = text.trim(); if (!v || disabled) return; onSubmit(v); setText(''); };
 
   return (
     <div>
       <form onSubmit={e => { e.preventDefault(); submit(); }} className="flex items-center gap-1 border-b-[1.5px] border-[var(--ark-text-default)] py-2 focus-within:shadow-[0_2px_0_0_var(--ark-text-default)]">
         <label htmlFor={id} className="sr-only">{placeholder}</label>
         <input
-          id={id} value={text} onChange={e => setText(e.target.value)} placeholder={placeholder} autoComplete="off"
+          id={id} value={text} onChange={e => setText(e.target.value)} placeholder={placeholder} autoComplete="off" maxLength={8000}
           className="ark-t-display-16 min-w-0 flex-1 bg-transparent py-1.5 outline-none placeholder:text-[var(--ark-text-subtle)]"
         />
         {onPhoto && <button type="button" onClick={onPhoto} aria-label={t('shell.chat.photo')} className={ICON}><Camera size={19} strokeWidth={1.5} aria-hidden /></button>}
-        {onMic && <button type="button" onClick={onMic} aria-label={t('shell.chat.mic')} className={ICON}><Mic size={19} strokeWidth={1.5} aria-hidden /></button>}
+        {onMic && <button type="button" onClick={onMic} disabled={disabled} aria-label={t('shell.chat.mic')} className={ICON}><Mic size={19} strokeWidth={1.5} aria-hidden /></button>}
         <button
-          type="submit" aria-label={t('shell.chat.send')}
-          className="ark-focusable ml-1 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--ark-background-inverse)] text-lime [html[data-theme=dark]_&]:text-[var(--ark-dark-100)]"
+          type="submit" aria-label={t('shell.chat.send')} disabled={disabled}
+          className="ark-focusable ml-1 grid size-9 shrink-0 place-items-center rounded-full bg-[var(--ark-background-inverse)] text-lime disabled:opacity-40 [html[data-theme=dark]_&]:text-[var(--ark-dark-100)]"
         >
           <ArrowUp size={18} strokeWidth={1.75} aria-hidden />
         </button>
       </form>
       {suggestions && suggestions.length > 0 && (
-        <div className="ark-t-display-14 mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[var(--ark-text-subtle)]">
+        <div className="ark-t-display-14 mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[var(--ark-text-subtle)] sm:justify-center">
           {suggestions.map((s, i) => (
             <button key={`${i}-${s.label}`} type="button" onClick={s.onClick} className="ark-focusable rounded-sm underline decoration-dotted underline-offset-4 hover:text-[var(--ark-text-default)]">{s.label}</button>
           ))}

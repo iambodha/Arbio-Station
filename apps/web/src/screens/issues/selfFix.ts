@@ -1,6 +1,7 @@
 import type { CaseCategory } from '@arbio-station/voice-contracts';
 import type { GuestStayView } from '../../domain/types';
 import { t } from '../../i18n/i18n';
+import '../../clients/mock/copy';
 
 type Step = { id: string; text: string };
 

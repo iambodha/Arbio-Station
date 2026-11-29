@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { searchGuide } from './search';
-import { toGuestView } from '../../domain/toGuestView';
-import { buildSections } from './sections';
+import { buildSections, searchGuide } from './sections';
 
-const sections = buildSections(toGuestView('rsv-3eeb36b503f1')!, (k) => k);
+const sections = buildSections({ houseRules: [], guide: [{ sourceId: 'src_guide00001', title: 'Electrical', summary: 'The fuse box is in the hallway.' }] }, (k) => k);
 
 describe('searchGuide', () => {
-  it('finds the technical section for "fuse"', () => {
-    expect(searchGuide(sections, 'fuse').map((s) => s.id)).toEqual(['technical']);
+  it('finds the server-provided guide section for "fuse"', () => {
+    expect(searchGuide(sections, 'fuse').map((s) => s.id)).toEqual(['guide']);
   });
   it('is case-insensitive', () => {
-    expect(searchGuide(sections, 'FUSE').map((s) => s.id)).toEqual(['technical']);
+    expect(searchGuide(sections, 'FUSE').map((s) => s.id)).toEqual(['guide']);
   });
   it('empty query returns all', () => {
     expect(searchGuide(sections, '  ')).toEqual(sections);

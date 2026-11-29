@@ -1,97 +1,88 @@
-import { useEffect, useState } from 'react';
+import type { GuestCase } from '@arbio-station/contracts';
+import { useState } from 'react';
 import { Link } from 'react-router';
-import { clients } from '../clients';
-import type { GuestCaseView, Notice } from '../clients/types';
-import { getGuestToken } from '../clients/api/guestToken';
-import { useCaseStream } from '../clients/useCaseStream';
-import { DemoTag } from '../ui/DemoTag';
-import { formatDate, useT } from '../i18n/i18n';
+import { byUpdated, isOpen, toneOf } from '../domain/stage';
+import { isNotImplemented } from '../guest-api/errors';
+import { useCasesQuery } from '../guest-api/queries';
+import { useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { EmptyState } from '../ui/EmptyState';
 import { ErrorState } from '../ui/ErrorState';
 import { Loading } from '../ui/Loading';
+import { NotYet } from '../ui/NotYet';
+import { StaleNote } from '../ui/StaleNote';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
 
-const WHEN = { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
-const TWO_HOURS = 2 * 3600_000;
-
+/** GET /v1/guest/cases (shared cache, polled). Ids are shown and linked verbatim. */
 export default function Issues() {
   const t = useT();
-  const { stay, reservationId } = useStay();
-  const { cases, loading, error, refresh } = useCaseStream(reservationId);
-  const [notices, setNotices] = useState<Notice[]>([]);
+  const { base } = useStay();
+  const cases = useCasesQuery();
   const [show, setShow] = useState<'open' | 'resolved'>('open');
-  const when = (iso: string) => formatDate(iso, WHEN, stay.timeZone);
-
-  useEffect(() => {
-    let live = true;
-    clients.notices.listForReservation(reservationId).then(n => { if (live) setNotices(n); }, () => {});
-    return () => { live = false; };
-  }, [reservationId]);
-
-  const shown = cases.filter(c => (c.stage === 'resolved') === (show === 'resolved'))
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const all = cases.data ?? [];
+  const shown = byUpdated(all.filter((c) => isOpen(c) === (show === 'open')));
   const tab = (v: typeof show) => (
-    <button type="button" aria-pressed={show === v} onClick={() => setShow(v)}
-      className={`ark-focusable rounded-sm ${show === v ? 'underline underline-offset-4' : 'text-[var(--ark-text-subtle)]'}`}>
+    <button
+      type="button"
+      aria-pressed={show === v}
+      onClick={() => setShow(v)}
+      className={`ark-focusable rounded-sm ${show === v ? 'underline underline-offset-4' : 'text-[var(--ark-text-subtle)]'}`}
+    >
       {t(`issues.filter.${v}`)}
     </button>
   );
 
   return (
     <div className="flex flex-col">
-      <h1 className="ark-t-display-40">{t('issues.title')} {!getGuestToken(reservationId) && <DemoTag />}</h1>
+      <h1 className="ark-t-display-40">{t('issues.title')}</h1>
+      <div className="ark-t-display-16 mt-10 flex items-center gap-5" role="group" aria-label={t('issues.filter.label')}>
+        {tab('open')}
+        {tab('resolved')}
+        <TextLink to={`${base}/issues/new`} className="ml-auto">
+          {t('issues.report')}
+        </TextLink>
+      </div>
+      {cases.data && <StaleNote error={cases.error} />}
 
-      {notices.length > 0 && (
-        <ul aria-label={t('issues.notices')} className="mt-8 flex flex-col gap-5">
-          {notices.map(n => (
-            <li key={n.id} className="flex gap-3">
-              <StatusDot tone={n.severity === 'safety' ? 'red' : n.severity === 'disruption' ? 'amber' : 'ink'} className="mt-[7px]" />
-              <div>
-                <p className="ark-t-display-16">{n.title}</p>
-                <p className="ark-t-display-14 mt-0.5 text-[var(--ark-text-subtle)]">
-                  {t(`issues.notice.scope.${n.scope}`)} · {n.expectedEnd
-                    ? t('issues.notice.until', { when: when(n.expectedEnd) })
-                    : t('issues.notice.noEnd', { when: when(new Date(Date.parse(n.updatedAt) + TWO_HOURS).toISOString()) })}
-                </p>
-                <p className="ark-t-display-14 mt-1">{n.whatToDo}</p>
-              </div>
-            </li>
+      {!cases.data ? (
+        cases.loading ? (
+          <Loading />
+        ) : isNotImplemented(cases.error) ? (
+          <NotYet />
+        ) : (
+          <ErrorState message={t('issues.error')} onRetry={() => void cases.refresh()} />
+        )
+      ) : shown.length === 0 ? (
+        <EmptyState title={t(`issues.empty.${show}`)} />
+      ) : (
+        <ul className="mt-4 flex flex-col">
+          {shown.map((c) => (
+            <Row key={c.caseId} c={c} base={base} />
           ))}
         </ul>
       )}
-
-      <div className="ark-t-display-16 mt-10 flex items-center gap-5" role="group" aria-label={t('issues.filter.label')}>
-        {tab('open')}{tab('resolved')}
-        <TextLink to="new" className="ml-auto">{t('issues.report')}</TextLink>
-      </div>
-
-      {loading ? <Loading /> : error ? <ErrorState onRetry={refresh} /> : shown.length === 0
-        ? <EmptyState title={t(`issues.empty.${show}`)} />
-        : (
-          <ul className="mt-4 flex flex-col">
-            {shown.map(c => <Row key={c.id} c={c} when={when} />)}
-          </ul>
-        )}
     </div>
   );
 }
 
-function Row({ c, when }: { c: GuestCaseView; when(iso: string): string }) {
+function Row({ c, base }: { c: GuestCase; base: string }) {
   const t = useT();
-  const yourTurn = c.stage === 'waiting_on_you' && c.question && !c.question.answeredOptionId;
-  const tone = yourTurn ? 'lime' : c.stage === 'resolved' ? 'ink' : 'amber';
-  const next = c.nextMoment
-    ? `${c.nextMoment.text}${c.nextMoment.at ? ` · ${t('issues.by', { when: when(c.nextMoment.at) })}` : ''}`
-    : yourTurn ? t('issues.yourAnswer') : c.updates.at(-1)?.text;
+  const yourTurn = isOpen(c) && c.needsGuestAction;
+  const next = yourTurn ? t('issues.yourAnswer') : c.nextStep || c.timeWindow?.text || null;
   return (
     <li className="border-b border-[var(--ark-divider)] last:border-b-0">
-      <Link to={c.id} className="ark-focusable flex gap-3 py-4">
-        <StatusDot tone={tone} size={9} className="mt-[7px]" label={t(`shell.stage.${c.stage}`)} />
-        <span className="flex flex-col">
-          <span className="ark-t-display-16">{c.title}</span>
-          <span className="ark-t-display-14 mt-0.5 text-[var(--ark-text-subtle)]">{t(`shell.stage.${c.stage}`)}{next ? ` · ${next}` : ''}</span>
+      <Link to={`${base}/issues/${encodeURIComponent(c.caseId)}`} className="ark-focusable flex gap-3 py-4">
+        <StatusDot tone={toneOf(c)} size={9} className="mt-[7px]" label={t(`issues.status.${c.status}`)} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="ark-t-display-16">{c.headline}</span>
+          <span className="ark-t-display-14 mt-0.5 text-[var(--ark-text-subtle)]">
+            {t(`issues.status.${c.status}`)}
+            {next ? ` · ${next}` : ''}
+          </span>
+          <span className="ark-t-mono-11uc mt-1 text-[var(--ark-text-subtle)]">
+            {c.topic} · {t('issues.caseId', { id: c.caseId })}
+          </span>
         </span>
       </Link>
     </li>
