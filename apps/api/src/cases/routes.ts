@@ -8,15 +8,18 @@ import {
   CaseNoteSchema,
   type CaseState,
   CaseWorkspaceSchema,
+  EmptyRequestSchema,
   EscalateCaseRequestSchema,
   type NextEvent,
   OperationsRowPageSchema,
   OperationsViewSchema,
+  OptionalReasonRequestSchema,
   type Priority,
   type ProblemCategory,
   ReasonRequestSchema,
   type RequestContext,
   SavedViewPageSchema,
+  SetAgentModeRequestSchema,
   TimelineItemPageSchema,
 } from '@arbio-station/contracts';
 import type { OperationsSnapshot } from '@arbio-station/tickets';
@@ -244,8 +247,19 @@ export const casesRoutes = (deps: AppDeps): Router => {
 
   // TODO(W3a/packages/tickets): the case core has no assignment, handover, agent-mode or
   // subticket commands yet; these stay 501 until decideCase supports them.
-  r.post('/cases/:caseId/claim', op('claimCase'), notImplemented);
-  r.post('/cases/:caseId/release', op('releaseCase'), notImplemented);
+  r.post(
+    '/cases/:caseId/claim',
+    op('claimCase'),
+    command(EmptyRequestSchema, () => ({ type: 'claim' })),
+  );
+  r.post(
+    '/cases/:caseId/release',
+    op('releaseCase'),
+    command(OptionalReasonRequestSchema, (_ctx, _s, body) => ({
+      type: 'release',
+      reason: body.reason ?? null,
+    })),
+  );
   r.post('/cases/:caseId/handover', op('handoverCase'), notImplemented);
   r.post('/cases/:caseId/handover/accept', op('acceptHandover'), notImplemented);
   r.post('/cases/:caseId/handover/decline', op('declineHandover'), notImplemented);
@@ -329,7 +343,15 @@ export const casesRoutes = (deps: AppDeps): Router => {
     }),
   );
 
-  r.post('/cases/:caseId/agent-mode', op('setCaseAgentMode'), notImplemented);
+  r.post(
+    '/cases/:caseId/agent-mode',
+    op('setCaseAgentMode'),
+    command(SetAgentModeRequestSchema, (_ctx, _s, body) => ({
+      type: 'set_agent_mode',
+      mode: body.mode,
+      reason: body.reason ?? null,
+    })),
+  );
   r.post(
     '/cases/:caseId/subtickets/:subticketId/complete',
     op('completeSubticket'),

@@ -304,6 +304,121 @@ describe('/v1 operations routes', () => {
       );
     });
 
+    it('claimCase: assigns to me, replays on the same key, 409 when taken, 403 for other teams', async () => {
+      const free = await s.seed(200, (x) => {
+        x.case.owner.assigneeStaffId = null;
+      });
+      const path = `/v1/cases/${free.id}/claim`;
+      const key = { 'idempotency-key': 'claim-200' };
+      const ok = await s.call('POST', path, s.member, {}, key);
+      expect(ok.status).toBe(200);
+      const result = CaseCommandResultSchema.parse(await ok.json());
+      expect(result.case.owner.assigneeStaffId).toMatch(/^lena\.hartmann/);
+      expect(result.eventIds).toHaveLength(1);
+      // Same key + same request replays the stored response (no second event).
+      const replay = await s.call('POST', path, s.member, {}, key);
+      expect(replay.status).toBe(200);
+      expect(CaseCommandResultSchema.parse(await replay.json()).eventIds).toEqual(result.eventIds);
+      // Someone else holds it now → invalid transition; a different team cannot touch it.
+      await expectProblem(
+        await s.call('POST', path, s.lead, {}),
+        409,
+        'invalid_transition',
+        'claimCase',
+      );
+      await expectProblem(
+        await s.call('POST', path, s.outsider, {}),
+        403,
+        'forbidden',
+        'claimCase',
+      );
+      // Terminal cases cannot be claimed.
+      const done = await s.seed(201, (x) => {
+        x.case.owner.assigneeStaffId = null;
+      });
+      await s.call('POST', `/v1/cases/${done.id}/cancel`, s.member, { reason: 'not_a_problem' });
+      await expectProblem(
+        await s.call('POST', `/v1/cases/${done.id}/claim`, s.member, {}),
+        409,
+        'invalid_transition',
+        'claimCase',
+      );
+    });
+
+    it('releaseCase: assignee or senior only, must have an assignee, replays on the same key', async () => {
+      const mine = await s.seed(202, (x) => {
+        x.case.owner.assigneeStaffId = null;
+      });
+      const path = `/v1/cases/${mine.id}/release`;
+      await expectProblem(
+        await s.call('POST', path, s.member, {}),
+        409,
+        'invalid_transition',
+        'releaseCase',
+      );
+      await s.call('POST', `/v1/cases/${mine.id}/claim`, s.member, {});
+      // A teammate who is neither assignee nor senior is refused.
+      await expectProblem(await s.call('POST', path, s.lead, {}), 403, 'forbidden', 'releaseCase');
+      const key = { 'idempotency-key': 'release-202' };
+      const ok = await s.call('POST', path, s.member, { reason: 'going on leave' }, key);
+      expect(ok.status).toBe(200);
+      const result = CaseCommandResultSchema.parse(await ok.json());
+      expect(result.case.owner.assigneeStaffId).toBeNull();
+      const replay = await s.call('POST', path, s.member, { reason: 'going on leave' }, key);
+      expect(CaseCommandResultSchema.parse(await replay.json()).eventIds).toEqual(result.eventIds);
+      // A senior may release someone else's case (fixture case is assigned to sophie.wendt).
+      const theirs = await s.seed(203);
+      const forced = await s.call('POST', `/v1/cases/${theirs.id}/release`, s.elevated, {});
+      expect(forced.status).toBe(200);
+      expect(
+        CaseCommandResultSchema.parse(await forced.json()).case.owner.assigneeStaffId,
+      ).toBeNull();
+    });
+
+    it('setCaseAgentMode: take over / hand back, 409 when unchanged, 400 invalid, 403 other team', async () => {
+      const c = await s.seed(204);
+      const path = `/v1/cases/${c.id}/agent-mode`;
+      const key = { 'idempotency-key': 'mode-204' };
+      const ok = await s.call(
+        'POST',
+        path,
+        s.member,
+        { mode: 'paused', reason: 'taking over' },
+        key,
+      );
+      expect(ok.status).toBe(200);
+      const result = CaseCommandResultSchema.parse(await ok.json());
+      expect(result.case.agentMode).toBe('paused');
+      const replay = await s.call(
+        'POST',
+        path,
+        s.member,
+        { mode: 'paused', reason: 'taking over' },
+        key,
+      );
+      expect(CaseCommandResultSchema.parse(await replay.json()).eventIds).toEqual(result.eventIds);
+      await expectProblem(
+        await s.call('POST', path, s.member, { mode: 'paused' }),
+        409,
+        'invalid_transition',
+        'setCaseAgentMode',
+      );
+      await expectProblem(
+        await s.call('POST', path, s.member, { mode: 'turbo' }),
+        400,
+        'validation_failed',
+        'setCaseAgentMode',
+      );
+      await expectProblem(
+        await s.call('POST', path, s.outsider, { mode: 'autonomous' }),
+        403,
+        'forbidden',
+        'setCaseAgentMode',
+      );
+      const back = await s.call('POST', path, s.member, { mode: 'autonomous' });
+      expect(CaseCommandResultSchema.parse(await back.json()).case.agentMode).toBe('autonomous');
+    });
+
     it('cancelCase / reopenCase: final cancel, reopen after resolution with the reason as a note', async () => {
       const c = await s.seed(111);
       const cancel = `/v1/cases/${c.id}/cancel`;

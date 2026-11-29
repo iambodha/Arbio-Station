@@ -1,5 +1,6 @@
 import {
   ActionSchema,
+  AgentModeSchema,
   ApprovalCardSchema,
   actorRefOf,
   CaseNoteSchema,
@@ -128,6 +129,13 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('add_note'), note: CaseNoteSchema }),
   z.strictObject({ type: z.literal('set_next_event'), nextEvent: NextEventSchema }),
   z.strictObject({ type: z.literal('assign_followup'), staffId: z.string().min(1) }),
+  z.strictObject({ type: z.literal('claim') }),
+  z.strictObject({ type: z.literal('release'), reason: z.string().max(1000).nullable() }),
+  z.strictObject({
+    type: z.literal('set_agent_mode'),
+    mode: AgentModeSchema,
+    reason: z.string().max(1000).nullable(),
+  }),
 ]);
 export type OperationsCommand = z.input<typeof OperationsCommandSchema>;
 
@@ -796,6 +804,44 @@ export const decideCase = (
       const previous = { ...s.case.owner };
       s.case.owner.assigneeStaffId = cmd.staffId;
       emit('case.assigned', { caseId, owner: s.case.owner, previous });
+      break;
+    }
+    case 'claim': {
+      const actor = request.actor;
+      if (actor.kind !== 'staff') throw new OperationsError('forbidden', 'Only staff claim cases');
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError('invalid_transition', `A ${s.case.state} case cannot be claimed`);
+      const holder = s.case.owner.assigneeStaffId;
+      if (holder && holder !== actor.staffId)
+        throw new OperationsError('invalid_transition', 'Case is assigned to someone else');
+      const previous = { ...s.case.owner };
+      s.case.owner = { ...s.case.owner, assigneeStaffId: actor.staffId };
+      emit('case.assigned', { caseId, owner: s.case.owner, previous });
+      break;
+    }
+    case 'release': {
+      const actor = request.actor;
+      if (actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Only staff release cases');
+      const holder = s.case.owner.assigneeStaffId;
+      if (!holder) throw new OperationsError('invalid_transition', 'Case has no assignee');
+      if (
+        holder !== actor.staffId &&
+        !actor.roles.some((r) => ['senior', 'manager', 'admin'].includes(r))
+      )
+        throw new OperationsError('forbidden', 'Only the assignee or a senior releases a case');
+      s.case.owner = { ...s.case.owner, assigneeStaffId: null };
+      emit('case.released', { caseId, previousAssigneeStaffId: holder, reason: cmd.reason });
+      break;
+    }
+    case 'set_agent_mode': {
+      if (request.actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Only staff change the agent mode');
+      const from = s.case.agentMode;
+      if (from === cmd.mode)
+        throw new OperationsError('invalid_transition', `Agent mode is already ${from}`);
+      s.case.agentMode = cmd.mode;
+      emit('case.agent_mode_changed', { caseId, from, to: cmd.mode, reason: cmd.reason });
       break;
     }
     case 'add_note':
