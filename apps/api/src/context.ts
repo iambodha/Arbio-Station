@@ -2,6 +2,7 @@ import type { OperationDef, TenantId } from '@arbio-station/contracts';
 import type { Actor, StaffActor } from '@arbio-station/tickets';
 import type { Response } from 'express';
 import { ApiError } from './errors.js';
+import type { Idempotency } from './http/idempotency-store.js';
 import type { Authorizer, Principal } from './v1/authorize.js';
 
 export type GuestActor = Extract<Actor, { source: 'guest' }>;
@@ -39,6 +40,8 @@ export interface AppLocals {
   principal?: Principal;
   /** Installed by createV1Router: the authorize(operation) hook op() calls. */
   authorizer?: Authorizer;
+  /** Installed by createV1Router: Idempotency-Key reservation/replay op() applies to mutations. */
+  idempotency?: Idempotency;
 }
 
 declare global {

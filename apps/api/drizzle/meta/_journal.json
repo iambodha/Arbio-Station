@@ -50,6 +50,13 @@
       "when": 1795916787130,
       "tag": "0006_staff_tenant",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795917363491,
+      "tag": "0007_idempotency_keys",
+      "breakpoints": true
     }
   ]
 }
