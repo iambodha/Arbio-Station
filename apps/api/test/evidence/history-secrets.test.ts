@@ -105,9 +105,6 @@ describe('history writes scrub and vault secrets like the importer (SEC-005)', (
 
   it('recordFeedback and recordResolution leave no canary value in any row, source, evidence or FTS vector', async () => {
     const needles = [NEW_DOOR_CODE, NEW_PASSWORD, NEW_KEYBOX_CODE, knownCode, knownWifi];
-    // Baseline: the import left none of them in plaintext.
-    expect(await scanAllColumns(database, needles)).toEqual([]);
-
     const fb = await history.recordFeedback(staffCtx(), {
       caseId: 'cas_canary00000001',
       target: { kind: 'run', id: 'run_canary00000001' },
@@ -150,11 +147,20 @@ describe('history writes scrub and vault secrets like the importer (SEC-005)', (
       needles.map(() => false),
     );
 
-    expect(await scanAllColumns(database, needles)).toEqual([]);
-    // And the records are really there (the scan would also find the markers).
-    expect(
-      (await scanAllColumns(database, ['quokkamarker', 'quokkaresolution'])).length,
-    ).toBeGreaterThan(3);
+    // One scan of every column; the two markers are the positive control (the same scan does
+    // find the recorded rows in operational tables, sources, evidence and tsvectors).
+    const found = await scanAllColumns(database, [...needles, 'quokkamarker', 'quokkaresolution']);
+    const markerHits = found.filter((h) => /needle #(5|6)\)$/.test(h));
+    expect(found.filter((h) => !markerHits.includes(h))).toEqual([]);
+    for (const column of [
+      'feedback.correction',
+      'feedback.search_vector',
+      'sources.content',
+      'evidence.excerpt',
+      'evidence.search_vector',
+      'historical_resolutions.summary',
+    ])
+      expect(markerHits.some((h) => h.startsWith(`${column} `))).toBe(true);
 
     // Retrieval hands out placeholders only.
     const context = createContextService({ db: database.db, now: () => SNAPSHOT });

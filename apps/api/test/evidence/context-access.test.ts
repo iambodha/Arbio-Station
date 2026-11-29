@@ -26,8 +26,15 @@ const GUEST_A = 'rsv-198d6c3f0eda';
 const UNIT_A = 'unt-04d1cfc2733a';
 const CONV_A = src('conversations', 'd587d360-6b38-477e-abde-294f2156ba58');
 
+/** One imported database for the whole file (the describes only add disjoint rows). */
+let database: Database;
+beforeAll(async () => {
+  ({ database } = await importedDatabase());
+  await addForeignTenant(database);
+});
+afterAll(() => database.close());
+
 describe('getSource: linked case ids are authorized, not leaked (R-W1 major 3)', () => {
-  let database: Database;
   let svc: ContextService;
   let guestB: string;
   /** A guest-visible source both stays may open (unit / building / city knowledge). */
@@ -50,7 +57,6 @@ describe('getSource: linked case ids are authorized, not leaked (R-W1 major 3)',
     });
 
   beforeAll(async () => {
-    ({ database } = await importedDatabase());
     svc = createContextService({ db: database.db, now: () => SNAPSHOT });
     const [other] = await database.db
       .select({ id: reservations.id })
@@ -98,7 +104,6 @@ describe('getSource: linked case ids are authorized, not leaked (R-W1 major 3)',
       from evidence where tenant_id = '${TENANT}' and source_id = '${CONV_A}' limit 1`);
     await link('evd_restrictedlink1', 'cas_restricted0001');
   });
-  afterAll(() => database.close());
 
   it('a guest gets no case ids for their own thread or a shared unit source', async () => {
     const own = await svc.getSource(guestCtx(GUEST_A), CONV_A);
@@ -137,7 +142,6 @@ describe('getSource: linked case ids are authorized, not leaked (R-W1 major 3)',
 });
 
 describe('paging with the per-source cap (R-W1 minor: overfetch)', () => {
-  let database: Database;
   let svc: ContextService;
   const LONG = src('emails', '809c7b4d-424e-4c9c-a73a-828c40769c48');
   const OTHER = src('emails', '9acba215-6b9d-4140-afae-b387688639c7');
@@ -152,13 +156,11 @@ describe('paging with the per-source cap (R-W1 minor: overfetch)', () => {
         generate_series(1, ${count}) g`);
 
   beforeAll(async () => {
-    ({ database } = await importedDatabase());
     svc = createContextService({ db: database.db, now: () => SNAPSHOT });
     // Reviewer probe 4: 100 high-scoring spans of one source, one weak match of another.
     await clone(LONG, 100, 1);
     await clone(OTHER, 1, 0.1);
   });
-  afterAll(() => database.close());
 
   it('a long thread no longer hides later sources or ends paging early', async () => {
     const page = await svc.rankEvidence(
@@ -190,14 +192,11 @@ describe('paging with the per-source cap (R-W1 minor: overfetch)', () => {
 });
 
 describe('case resolution is tenant-scoped (R-W1 major 4)', () => {
-  let database: Database;
   const OWN_CASE = 'cas_legacyown0001';
   const FOREIGN_CASE = 'cas_legacyforeign1';
   const foreignCtx = () => ({ ...staffCtx(), tenantId: FOREIGN.tenantId as never });
 
   beforeAll(async () => {
-    ({ database } = await importedDatabase());
-    await addForeignTenant(database);
     const insert = (id: string, title: string, refs: unknown) =>
       database.db.insert(ticketTree).values({
         ticketId: id,
@@ -216,7 +215,6 @@ describe('case resolution is tenant-scoped (R-W1 major 4)', () => {
       unitIds: [FOREIGN.unitId],
     });
   });
-  afterAll(() => database.close());
 
   it('without an injected resolver, case searches fail closed (no global lookup)', async () => {
     const svc = createContextService({ db: database.db, now: () => SNAPSHOT });
