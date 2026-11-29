@@ -36,23 +36,45 @@ export const RATE_LIMITS = {
 
 const MAX_KEYS = 50_000;
 
-export const createMemoryRateLimiter = (clock: Clock): RateLimiter => {
-  const windows = new Map<string, { start: number; count: number }>();
-  const prune = (now: number, windowMs: number) => {
-    for (const [k, w] of windows) if (now - w.start >= windowMs) windows.delete(k);
+interface WindowEntry {
+  readonly start: number;
+  readonly windowMs: number;
+  count: number;
+}
+
+export const createMemoryRateLimiter = (clock: Clock, maxKeys = MAX_KEYS): RateLimiter => {
+  const windows = new Map<string, WindowEntry>();
+  /** Drops expired windows; returns when the oldest remaining window expires. */
+  const prune = (now: number): number => {
+    let nextExpiry = Number.POSITIVE_INFINITY;
+    for (const [k, w] of windows) {
+      const expires = w.start + w.windowMs;
+      if (expires <= now) windows.delete(k);
+      else nextExpiry = Math.min(nextExpiry, expires);
+    }
+    return nextExpiry;
   };
   return {
     consume: (key, rule) => {
       const now = clock.now().getTime();
-      if (windows.size > MAX_KEYS) prune(now, rule.windowMs);
       const current = windows.get(key);
-      if (!current || now - current.start >= rule.windowMs) {
-        windows.set(key, { start: now, count: 1 });
+      if (!current && windows.size >= maxKeys) {
+        const nextExpiry = prune(now);
+        if (windows.size >= maxKeys) {
+          return {
+            allowed: false,
+            remaining: 0,
+            retryAfterSeconds: Math.max(1, Math.ceil((nextExpiry - now) / 1000)),
+          };
+        }
+      }
+      if (!current || now - current.start >= current.windowMs) {
+        windows.set(key, { start: now, windowMs: rule.windowMs, count: 1 });
         return { allowed: true, remaining: rule.max - 1, retryAfterSeconds: 0 };
       }
       const retryAfterSeconds = Math.max(
         1,
-        Math.ceil((current.start + rule.windowMs - now) / 1000),
+        Math.ceil((current.start + current.windowMs - now) / 1000),
       );
       if (current.count >= rule.max) return { allowed: false, remaining: 0, retryAfterSeconds };
       current.count += 1;

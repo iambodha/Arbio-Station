@@ -41,13 +41,26 @@ describe('GET /stream (server-sent events)', () => {
   let t: TestApp;
 
   beforeEach(async () => {
-    t = await createTestApp({ heartbeatMs: 50 });
+    t = await createTestApp({ heartbeatMs: 50, maxStreamConnections: 2 });
   });
   afterEach(() => t.close());
 
   it('is staff only', async () => {
     const res = await t.request('/stream');
     expect(res.status).toBe(401);
+  });
+
+  it('caps concurrent staff streams', async () => {
+    const cookie = await signInWithTotp(t, await provision(t));
+    const open = () => t.request('/stream', { headers: { cookie, origin: ORIGIN } });
+    const first = await open();
+    const second = await open();
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const third = await open();
+    expect(third.status).toBe(429);
+    expect(third.headers.get('retry-after')).toBe('5');
+    await Promise.all([first.body?.cancel(), second.body?.cancel()]);
   });
 
   it('delivers a published event to a connected client, then heartbeats', async () => {

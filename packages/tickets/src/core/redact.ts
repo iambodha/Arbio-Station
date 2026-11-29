@@ -74,7 +74,10 @@ export const packSecretsOf = (data: ArbioDataSource): readonly string[] => {
 export const redactText = (text: string, names: readonly string[] = []): string => {
   let out = text.replace(EMAIL, '[email]').replace(PHONE, '[phone]');
   for (const name of names)
-    out = out.replace(new RegExp(`\\b${escapeRegExp(name)}\\b`, 'g'), 'the guest');
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${escapeRegExp(name)}(?![\\p{L}\\p{N}\\p{M}])`, 'gu'),
+      'the guest',
+    );
   return out.replace(CODE, '[code]');
 };
 
@@ -152,6 +155,30 @@ export const redactCommand = (
       const note = opt(command.note);
       return note === undefined ? command : { ...command, note };
     }
+    case 'ChangePriority':
+      return {
+        ...command,
+        reason: clean(command.reason),
+        reasons: command.reasons.map((reason) => clean(reason)),
+      };
+    case 'BlockSubticket':
+      return { ...command, reason: clean(command.reason) };
+    case 'CompleteSubticket': {
+      const outcome = opt(command.outcome);
+      return outcome === undefined ? command : { ...command, outcome };
+    }
+    case 'RequestOwnerConsent':
+      return { ...command, purpose: clean(command.purpose) };
+    case 'RecordOwnerReply': {
+      const text = opt(command.text);
+      return text === undefined ? command : { ...command, text };
+    }
+    case 'LinkReservation':
+      return { ...command, reason: clean(command.reason, [command.reservationId]) };
+    case 'SetExpectedResolution':
+      return { ...command, reason: clean(command.reason) };
+    case 'RaiseWarning':
+      return { ...command, message: clean(command.message) };
     case 'ChangeStatus':
     case 'ReleaseTicket':
     case 'DeclineHandover':

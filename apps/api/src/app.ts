@@ -70,6 +70,7 @@ export interface AppDeps {
   readonly replayCache?: ReplayCache;
   readonly bodyLimits?: BodyLimits;
   readonly heartbeatMs?: number;
+  readonly maxStreamConnections?: number;
   readonly clientIp?: ClientIpResolver;
   /**
    * The /v1 authorize(operation) hook (v1/authorize.ts): the role → scope matrix (policy, W3a;
@@ -252,7 +253,15 @@ export const createApp = (deps: AppDeps): Express => {
     res.status(201).json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() });
   });
   app.use('/stream', kit.requireStaff);
-  app.use('/stream', streamRoutes({ bus, clock, heartbeatMs: deps.heartbeatMs }));
+  app.use(
+    '/stream',
+    streamRoutes({
+      bus,
+      clock,
+      heartbeatMs: deps.heartbeatMs,
+      maxConnections: deps.maxStreamConnections,
+    }),
+  );
   app.use('/audit', kit.requireStaff);
   // Events and read tables live in the station's database (the same one outside demo mode).
   app.use(

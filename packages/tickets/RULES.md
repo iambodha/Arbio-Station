@@ -168,7 +168,7 @@ are shown honestly ("Monday 30 November" when only the day is known).
 
 | Rule | Where | Source |
 |---|---|---|
-| A backup code is released only by `ReleaseBackupCode`: approved by a person (one tap, Guest Communication), to the verified guest of exactly that reservation (guest token), inside the booking window (arrival day 00:00 until check-out), when a code is valid now. `ExecuteAction` cannot release it. | `core/decide-access.ts`, `core/booking-window.ts` | Arbio feedback spec Phase 4; HWW §6.1 |
+| A backup code is released only by `ReleaseBackupCode`: approved by a person (one tap, Guest Communication), to the verified guest of exactly that reservation (guest token), inside the booking window (arrival day 00:00 until check-out), when a code is valid now. Once per reservation: an executed release blocks duplicate approved actions. `ExecuteAction` cannot release it. | `core/decide-access.ts`, `core/booking-window.ts` | Arbio feedback spec Phase 4; HWW §6.1 |
 | When unit notes and knowledge disagree on the backup code (Studio 11, D1), nothing is released: a person checks on site. | `decide-access.ts` `findBackupCodeConflict` | D1 |
 | Events record resource ids only (`AccessCodeReleased.resourceRef` = `slc-…`); the code is read from the data pack at response time and returned only to the guest. | `decide-access.ts`; API `Station.releaseBackupCode` | Arbio feedback spec "Never store access codes … in events"; SECURITY.md |
 

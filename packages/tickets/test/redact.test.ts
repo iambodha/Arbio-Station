@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { packSecretsOf, redactForEvent } from '../src/core/redact.js';
+import { packSecretsOf, redactCommand, redactForEvent, redactText } from '../src/core/redact.js';
+import { CommandSchema } from '../src/domain/commands.js';
 import { lena, makeWorld, openAnna, run } from './fixtures.js';
 
 const ANNA = 'rsv-3eeb36b503f1';
@@ -62,5 +63,63 @@ describe('free text is cleaned before it becomes an event (SECURITY.md, finding:
     const text = `codes: ${secrets.join(' | ')}`;
     const cleaned = redactForEvent(text, data, []);
     for (const s of secrets) expect(cleaned).not.toContain(s);
+  });
+
+  it('strips Unicode guest names without ASCII-only word boundaries', () => {
+    const cleaned = redactText('Lucía Martín called; Lucía is locked out.', [
+      'Lucía Martín',
+      'Lucía',
+      'Martín',
+    ]);
+    expect(cleaned).toBe('the guest called; the guest is locked out.');
+    expect(cleaned).not.toContain('Lucía');
+    expect(cleaned).not.toContain('Martín');
+  });
+
+  it('cleans the remaining outside free-text command fields', async () => {
+    const world = await makeWorld();
+    const data = world.service.data;
+    const c = await openAnna(world);
+    const guest = data.reservation(ANNA)?.guest;
+    if (!guest) throw new Error('no guest');
+    const sensitive = `${guest.fullName} at +49 151 2345 6789, code 4242`;
+    const commands = [
+      {
+        type: 'RecordOwnerReply',
+        caseId: c.id,
+        actor: lena,
+        consentId: 'ocs_test',
+        reply: 'question',
+        channel: 'email',
+        text: sensitive,
+      },
+      {
+        type: 'ChangePriority',
+        caseId: c.id,
+        actor: lena,
+        priority: 'high',
+        reason: sensitive,
+        reasons: [sensitive],
+      },
+      {
+        type: 'RaiseWarning',
+        caseId: c.id,
+        actor: lena,
+        code: 'test',
+        message: sensitive,
+        dueAt: null,
+        ref: null,
+      },
+    ] as const;
+    for (const raw of commands) {
+      const cleaned = redactCommand(CommandSchema.parse(raw), c, data);
+      const stored = JSON.stringify(cleaned);
+      expect(stored).not.toContain(guest.fullName);
+      expect(stored).not.toContain('2345 6789');
+      expect(stored).not.toContain('4242');
+      expect(stored).toContain('the guest');
+      expect(stored).toContain('[phone]');
+      expect(stored).toContain('[code]');
+    }
   });
 });

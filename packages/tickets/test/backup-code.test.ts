@@ -188,4 +188,48 @@ describe('ReleaseBackupCode: a backup code only for the verified guest, in the b
     expect(ofType(r.events, 'AccessCodeReleased')).toEqual([]);
     expectNoCodes(r.events, world.service.data);
   });
+
+  it('releases once per reservation, even when a duplicate approved action exists', async () => {
+    const world = await makeWorld();
+    const c = await openAnna(world, {
+      reservationId: ANNA,
+      category: 'access',
+      title: 'Cannot get in',
+    });
+    const proposeAndApprove = async () => {
+      const proposed = await run(world, {
+        type: 'ProposeAction',
+        caseId: c.id,
+        actor: lena,
+        actionType: 'release_backup_code',
+        params: { reservationId: ANNA },
+        reason: 'The guest cannot get in',
+      });
+      const action = proposed.case.actions.at(-1);
+      if (!action) throw new Error('no action');
+      await run(world, { type: 'ApproveAction', caseId: c.id, actor: lena, actionId: action.id });
+      return action.id;
+    };
+    const first = await proposeAndApprove();
+    const second = await proposeAndApprove();
+
+    await run(world, {
+      type: 'ReleaseBackupCode',
+      caseId: c.id,
+      actor: guest(ANNA),
+      actionId: first,
+      channel: 'guest_app',
+    });
+    const duplicate = await run(world, {
+      type: 'ReleaseBackupCode',
+      caseId: c.id,
+      actor: guest(ANNA),
+      actionId: second,
+      channel: 'guest_app',
+    });
+
+    expect(policyEvents(duplicate.events).map((e) => e.payload.rule)).toEqual(['already_released']);
+    expect(ofType(duplicate.events, 'AccessCodeReleased')).toEqual([]);
+    expect(duplicate.case.actions.find((a) => a.id === second)?.state).toBe('approved');
+  });
 });
