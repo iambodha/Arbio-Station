@@ -1,16 +1,15 @@
 import { useState } from 'react';
-import { Navigate, Outlet, ScrollRestoration, createBrowserRouter, useRouteError, type RouteObject } from 'react-router';
+import { Navigate, Outlet, ScrollRestoration, createBrowserRouter, useLocation, useParams, useRouteError, type RouteObject } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { EmptyState, ErrorState } from '@arbio-station/ui';
 import { BuildingDetail, BuildingList } from './buildings/Buildings';
 import LiveList from './conversations/LiveList';
-import Inbox from './decisions/Inbox';
 import GuestLinksPage from './guest-links/GuestLinks';
 import { I18nProvider, useT } from './i18n/i18n';
 import { SessionGate } from './session/SessionGate';
 import Frame from './shell/Frame';
-import TicketSheet from './tickets/TicketSheet';
-import TicketPage from './workspace/TicketPage';
+import TicketsHome, { NoSelection } from './tickets/TicketsHome';
+import TicketPane from './workspace/TicketPage';
 
 function RouteError() {
   const t = useT();
@@ -21,6 +20,13 @@ function RouteError() {
 function NotFound() {
   const t = useT();
   return <EmptyState title={t('shell.notFound')} />;
+}
+
+/** Old links: `/tickets?…` → `/?…`, `/tickets/:id` → `/t/:id`. */
+function OldTickets() {
+  const { ticketId } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={ticketId ? `/t/${encodeURIComponent(ticketId)}${search}` : `/${search}`} replace />;
 }
 
 function Root() {
@@ -49,10 +55,16 @@ export const routes: RouteObject[] = [
           {
             errorElement: <RouteError />,
             children: [
-              { index: true, element: <Inbox /> },
-              { path: 'tickets', element: <TicketSheet /> },
-              { path: 'tickets/:ticketId', element: <TicketPage /> },
-              { path: 'decisions', element: <Navigate to="/" replace /> },
+              {
+                element: <TicketsHome />,
+                children: [
+                  { index: true, element: <NoSelection /> },
+                  { path: 't/:ticketId', element: <TicketPane /> },
+                ],
+              },
+              { path: 'tickets', element: <OldTickets /> },
+              { path: 'tickets/:ticketId', element: <OldTickets /> },
+              { path: 'decisions', element: <Navigate to="/?view=needs_you" replace /> },
               { path: 'learning', lazy: async () => ({ Component: (await import('./learning/Learning')).default }) },
               { path: 'live', element: <LiveList /> },
               { path: 'live/:conversationId', lazy: async () => ({ Component: (await import('./conversations/LiveSession')).default }) },

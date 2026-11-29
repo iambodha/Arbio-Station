@@ -1,6 +1,6 @@
 import type { TicketRow } from '@arbio-station/api-client';
 import type { CaseStatus } from '@arbio-station/tickets';
-import type { ListQuery } from './query';
+import { type ListQuery, WAITING } from './query';
 
 const TERMINAL: readonly CaseStatus[] = ['closed', 'cancelled', 'merged'];
 
@@ -18,8 +18,9 @@ export function stillMatches(row: TicketRow, q: ListQuery, me: { staffId: string
   switch (q.view) {
     case 'mine':
       return row.assignee?.staffId === me.staffId;
-    case 'needs_me':
-      return needsMe(row, me.staffId);
+    // needs_you / on_it share the rows of `all` (filtered on screen), so they never drop a row.
+    case 'waiting':
+      return WAITING.includes(row.status);
     case 'my_team':
       return row.owningTeam === me.team;
     case 'urgent':

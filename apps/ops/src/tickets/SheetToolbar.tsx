@@ -5,26 +5,22 @@ import { label, teamLabel } from '../i18n/format';
 import { useT } from '../i18n/i18n';
 import type { MessageKey } from '../i18n/en';
 import { Menu } from '../ui/Menu';
-import { activeFilters, DEFAULT_QUERY, type ListQuery, PRIORITIES, type SheetView, STATUSES, TEAMS, VIEWS } from './query';
+import { activeFilters, DEFAULT_QUERY, type ListQuery, PRIORITIES, type Segment, SEGMENTS, STATUSES, TEAMS } from './query';
 
-const VIEW_KEY: Record<SheetView, MessageKey> = {
-  all: 'views.all',
-  needs_me: 'views.needs_me',
-  mine: 'views.mine',
-  my_team: 'views.my_team',
-  urgent: 'views.urgent',
-  waiting_on_guest: 'views.waiting_on_guest',
-  overdue: 'views.overdue',
+const SEG_KEY: Record<Segment, MessageKey> = {
+  needs_you: 'seg.needs_you',
+  on_it: 'seg.on_it',
+  waiting: 'seg.waiting',
+  all: 'seg.all',
 };
-const HOT: ReadonlySet<SheetView> = new Set(['needs_me', 'urgent', 'overdue']);
 
-/** Saved views as quiet tabs. */
-export function ViewTabs({ view, counts, onChange }: { view: SheetView; counts: Partial<Record<SheetView, number>>; onChange(v: SheetView): void }) {
+/** The list's segments as one quiet segmented control. */
+export function Segments({ value, counts, onChange }: { value: Segment | null; counts: Partial<Record<Segment, number>>; onChange(v: Segment): void }) {
   const t = useT();
   return (
-    <div role="tablist" aria-label={t('views.label')} className="flex gap-1 overflow-x-auto">
-      {VIEWS.map((id) => {
-        const on = id === view;
+    <div role="tablist" aria-label={t('views.label')} className="flex w-full gap-0.5 overflow-x-auto rounded-full bg-[var(--ark-background-tint)] p-[3px]">
+      {SEGMENTS.map((id) => {
+        const on = id === value;
         const n = counts[id];
         return (
           <button
@@ -33,10 +29,12 @@ export function ViewTabs({ view, counts, onChange }: { view: SheetView; counts: 
             aria-selected={on}
             type="button"
             onClick={() => onChange(id)}
-            className={`ark-focusable flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] transition-colors ${on ? 'bg-[var(--ark-text-default)] text-[var(--ark-background)]' : 'text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]'}`}
+            className={`ark-focusable flex h-7 shrink-0 grow items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[13px] transition-colors ${on ? 'bg-[var(--ark-background)] text-[var(--ark-text-default)] shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)]'}`}
           >
-            <span>{t(VIEW_KEY[id])}</span>
-            {n !== undefined && n > 0 && <span className={`font-mono text-[11px] ${on ? 'opacity-70' : HOT.has(id) ? 'text-[var(--ark-text-default)]' : ''}`}>{n}</span>}
+            <span>{t(SEG_KEY[id])}</span>
+            {n !== undefined && n > 0 && (
+              <span className={`tabular-nums text-[12px] ${id === 'needs_you' ? 'min-w-[18px] rounded-full bg-[var(--ark-brand)] px-1.5 text-center leading-[18px] text-[var(--ark-dark-100)]' : 'opacity-70'}`}>{n}</span>
+            )}
           </button>
         );
       })}
@@ -47,7 +45,7 @@ export function ViewTabs({ view, counts, onChange }: { view: SheetView; counts: 
 function CheckGroup({ title, options, selected, onChange }: { title: string; options: { value: string; label: string }[]; selected: readonly string[]; onChange(next: string[]): void }) {
   return (
     <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-      <legend className="ark-t-mono-11uc mb-1.5 p-0 text-[var(--ark-text-subtle)]">{title}</legend>
+      <legend className="mb-1.5 p-0 text-[12px] text-[var(--ark-text-subtle)]">{title}</legend>
       {options.map((o) => (
         <label key={o.value} className="flex cursor-pointer items-center gap-2 py-0.5 text-[13px]">
           <input
@@ -80,7 +78,7 @@ function FilterPanel({ query, onChange }: { query: ListQuery; onChange(patch: Pa
         </div>
       </div>
       <label className="flex flex-col gap-1.5">
-        <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t('filters.assignee')}</span>
+        <span className="text-[12px] text-[var(--ark-text-subtle)]">{t('filters.assignee')}</span>
         <select
           className="ark-focusable h-9 rounded-[10px] border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] px-2 text-[13px]"
           value={query.assignee[0] ?? ''}
@@ -93,7 +91,7 @@ function FilterPanel({ query, onChange }: { query: ListQuery; onChange(patch: Pa
         </select>
       </label>
       <label className="flex flex-col gap-1.5">
-        <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{t('filters.building')}</span>
+        <span className="text-[12px] text-[var(--ark-text-subtle)]">{t('filters.building')}</span>
         <select
           className="ark-focusable h-9 rounded-[10px] border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] px-2 text-[13px]"
           value={query.buildingId ?? ''}
@@ -143,7 +141,7 @@ function FilterChips({ query, onChange }: { query: ListQuery; onChange(patch: Pa
       <button
         type="button"
         className="ark-focusable ml-1 rounded-sm text-[12px] text-[var(--ark-text-subtle)] underline underline-offset-4"
-        onClick={() => onChange({ ...DEFAULT_QUERY, view: query.view, q: query.q, sort: query.sort, dir: query.dir })}
+        onClick={() => onChange({ status: DEFAULT_QUERY.status, priority: DEFAULT_QUERY.priority, team: DEFAULT_QUERY.team, assignee: DEFAULT_QUERY.assignee, buildingId: null, includeClosed: false })}
       >
         {t('filters.clearAll')}
       </button>
@@ -166,12 +164,13 @@ export function SheetToolbar({ query, onChange, searchRef, onCreate }: { query: 
   }, [text]);
 
   const n = activeFilters(query);
+  const icon = 'ark-focusable relative grid h-8 w-8 shrink-0 place-items-center rounded-full text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]';
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex h-9 min-w-[200px] max-w-[360px] flex-[1_1_240px] items-center gap-2 rounded-full border border-[var(--ark-divider-medium)] px-3.5 focus-within:border-[var(--ark-text-default)]">
-          <Search size={14} aria-hidden className="text-[var(--ark-text-subtle)]" />
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-1">
+        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full px-2.5 focus-within:bg-[var(--ark-background-tint)] hover:bg-[var(--ark-background-tint)]">
+          <Search size={14} aria-hidden className="shrink-0 text-[var(--ark-text-subtle)]" />
           <input
             ref={searchRef}
             type="search"
@@ -183,27 +182,25 @@ export function SheetToolbar({ query, onChange, searchRef, onCreate }: { query: 
               if (e.key === 'Enter') onChange({ q: text });
             }}
             placeholder={t('sheet.searchPlaceholder')}
-            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--ark-text-subtle)]"
           />
-          <kbd aria-hidden className="rounded-[3px] border border-[var(--ark-divider-medium)] px-1 font-mono text-[10px] text-[var(--ark-text-subtle)]">/</kbd>
         </label>
         <Menu
           label={t('filters.title')}
-          align="left"
+          align="right"
           width="w-[440px]"
-          triggerClass={`ark-focusable inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[13px] ${n ? 'border-[var(--ark-text-default)]' : 'border-[var(--ark-divider-medium)] text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)]'}`}
+          triggerClass={`${icon} ${n ? 'text-[var(--ark-text-default)]' : ''}`}
           trigger={
             <>
-              <SlidersHorizontal size={14} aria-hidden /> {t('filters.title')}
-              {n > 0 && <span className="font-mono text-[11px]">{n}</span>}
+              <SlidersHorizontal size={15} aria-hidden />
+              {n > 0 && <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--ark-text-default)]" />}
             </>
           }
         >
           {() => <FilterPanel query={query} onChange={onChange} />}
         </Menu>
-        <span className="flex-1" />
-        <button type="button" onClick={onCreate} className="ark-focusable inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]">
-          <Plus size={14} aria-hidden /> {t('sheet.create')}
+        <button type="button" onClick={onCreate} aria-label={t('sheet.create')} title={`${t('sheet.create')} (n)`} className={icon}>
+          <Plus size={16} aria-hidden />
         </button>
       </div>
       <FilterChips query={query} onChange={onChange} />

@@ -3,6 +3,7 @@ import { EmptyState, ErrorState, Loading } from '@arbio-station/ui';
 import { errorStatus } from '../api';
 import { type AutonomySuggestion, type ConfigChange, type LearningView, type RuleSuggestion, agentApi } from '../agent/api';
 import { StationMark } from '../agent/StationMark';
+import { Stat } from '../agent/StationPill';
 import { cardBtn, cardBtnPrimary } from '../decisions/DecisionCardView';
 import { useDirectory } from '../data/directory';
 import { useResource } from '../data/useResource';
@@ -53,12 +54,12 @@ function Ask({ text, yes, no, onYes, onNo }: { text: string; yes: string; no: st
       .finally(() => setBusy(false));
   };
   return (
-    <li className="rounded-[20px] border border-[var(--ark-divider-medium)] px-5 py-5">
+    <li className="rounded-[18px] bg-[var(--ark-background-tint)] px-5 py-4">
       <div className="flex items-start gap-3">
-        <StationMark size={20} />
-        <p className="ark-t-display-16 m-0 flex-1">{text}</p>
+        <StationMark size={18} />
+        <p className="m-0 flex-1 text-[16px] leading-[1.5]">{text}</p>
       </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2 pl-8">
+      <div className="mt-3 flex flex-wrap items-center gap-2 pl-[30px]">
         <button type="button" className={cardBtnPrimary} disabled={busy} onClick={() => go(onYes)}>
           {busy && !asking && <Spinner />}
           {yes}
@@ -67,7 +68,7 @@ function Ask({ text, yes, no, onYes, onNo }: { text: string; yes: string; no: st
       </div>
       {asking && (
         <form
-          className="mt-3 ml-8 flex flex-col gap-2 rounded-[14px] bg-[var(--ark-background-tint)] p-3"
+          className="mt-3 ml-[30px] flex flex-col gap-2 rounded-[14px] bg-[var(--ark-background)] p-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (reason.trim()) go(() => onNo(reason.trim()));
@@ -76,7 +77,7 @@ function Ask({ text, yes, no, onYes, onNo }: { text: string; yes: string; no: st
           <span className="text-[13px]">{t('learning.whyNot')}</span>
           <div className="flex flex-wrap gap-1.5">
             {QUICK.map((k) => (
-              <button key={k} type="button" disabled={busy} className="ark-focusable rounded-full border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] px-2.5 py-1 text-[12px]" onClick={() => go(() => onNo(t(k)))}>
+              <button key={k} type="button" disabled={busy} className="ark-focusable rounded-full px-2.5 py-1 text-[13px] shadow-[inset_0_0_0_1px_var(--ark-divider-medium)] hover:bg-[var(--ark-background-tint)]" onClick={() => go(() => onNo(t(k)))}>
                 {t(k)}
               </button>
             ))}
@@ -88,39 +89,42 @@ function Ask({ text, yes, no, onYes, onNo }: { text: string; yes: string; no: st
               maxLength={1000}
               aria-label={t('learning.whyNot')}
               placeholder={t('card.rejectPlaceholder')}
-              className="ark-focusable h-9 min-w-0 flex-1 rounded-full border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-3.5 text-[13px]"
+              className="ark-focusable h-9 min-w-0 flex-1 rounded-full bg-[var(--ark-background-tint)] px-3.5 text-[14px] outline-none"
             />
             <button type="submit" className={cardBtn} disabled={busy || !reason.trim()}>{t('card.sendReject')}</button>
           </div>
         </form>
       )}
-      {error ? <p role="alert" className="m-0 mt-2 pl-8 text-[13px] text-[var(--ark-red)]">{errorMessage(t, error)}</p> : null}
+      {error ? <p role="alert" className="m-0 mt-2 pl-[30px] text-[13px] text-[var(--ark-red)]">{errorMessage(t, error)}</p> : null}
     </li>
   );
 }
 
-function Stats({ data }: { data: LearningView }) {
+/** A small stats row: suggestions, confirmed, rules learned, waiting for you. */
+function Stats({ data, pending }: { data: LearningView; pending: number }) {
   const t = useT();
   const week = useResource(() => agentApi.summary(), []);
   const s = week.data;
+  const tiles: { value: string; label: string }[] = [];
   if (s && s.proposals7d > 0) {
-    const confirmed = s.confirmedRate7d === null ? null : Math.round(s.confirmedRate7d * s.proposals7d);
-    return (
-      <p className="ark-t-display-18 m-0">
-        {confirmed === null ? t('learning.headlineWeekOnly', { n: s.proposals7d }) : t('learning.headlineWeek', { n: s.proposals7d, confirmed })}
-        {s.learnedRules > 0 && <span className="text-[var(--ark-text-subtle)]"> {t('learning.headlineRules', { n: s.learnedRules })}</span>}
-      </p>
-    );
+    tiles.push({ value: String(s.proposals7d), label: t('learning.statSuggested') });
+    if (s.confirmedRate7d !== null) tiles.push({ value: `${Math.round(s.confirmedRate7d * 100)}%`, label: t('learning.statConfirmed') });
+  } else {
+    const proposals = data.stats.reduce((n, x) => n + x.proposals, 0);
+    const confirmed = data.stats.reduce((n, x) => n + x.acceptedUnchanged, 0);
+    if (proposals > 0) {
+      tiles.push({ value: String(proposals), label: t('learning.statSuggestedAll') });
+      tiles.push({ value: `${Math.round((confirmed / proposals) * 100)}%`, label: t('learning.statConfirmedAll') });
+    }
   }
-  const proposals = data.stats.reduce((n, x) => n + x.proposals, 0);
-  const confirmed = data.stats.reduce((n, x) => n + x.acceptedUnchanged, 0);
-  const changed = data.stats.reduce((n, x) => n + x.edited, 0);
-  if (proposals === 0) return null;
+  tiles.push({ value: String(s?.learnedRules ?? data.policyVersions.length), label: t('learning.statLearned') });
+  tiles.push({ value: String(pending), label: t('learning.statWaiting') });
   return (
-    <p className="ark-t-display-18 m-0">
-      {t('learning.headline', { n: proposals, confirmed })}
-      {changed > 0 && <span className="text-[var(--ark-text-subtle)]"> {t('learning.headlineChanged', { n: changed })}</span>}
-    </p>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {tiles.map((x) => (
+        <Stat key={x.label} value={x.value} label={x.label} />
+      ))}
+    </div>
   );
 }
 
@@ -159,7 +163,7 @@ export default function Learning() {
     const empty = rules.length === 0 && autos.length === 0 && versions.length === 0;
     body = (
       <>
-        <Stats data={d} />
+        <Stats data={d} pending={rules.length + autos.length} />
         {empty && (
           <div className="flex flex-col items-center gap-3 py-8">
             <StationMark size={36} />
@@ -168,8 +172,8 @@ export default function Learning() {
         )}
         {rules.length > 0 && (
           <section aria-labelledby="noticed-title" className="flex flex-col gap-3">
-            <h2 id="noticed-title" className="ark-t-mono-11uc m-0 text-[var(--ark-text-subtle)]">{t('learning.noticed')}</h2>
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            <h2 id="noticed-title" className="m-0 text-[13px] font-medium text-[var(--ark-text-subtle)]">{t('learning.noticed')}</h2>
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {rules.map((s) => (
                 <Ask
                   key={s.id}
@@ -185,8 +189,8 @@ export default function Learning() {
         )}
         {autos.length > 0 && (
           <section aria-labelledby="alone-title" className="flex flex-col gap-3">
-            <h2 id="alone-title" className="ark-t-mono-11uc m-0 text-[var(--ark-text-subtle)]">{t('learning.readyAlone')}</h2>
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            <h2 id="alone-title" className="m-0 text-[13px] font-medium text-[var(--ark-text-subtle)]">{t('learning.readyAlone')}</h2>
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {autos.map((s) => (
                 <Ask
                   key={s.id}
@@ -202,7 +206,7 @@ export default function Learning() {
         )}
         {versions.length > 0 && (
           <section aria-labelledby="learned-title" className="flex flex-col gap-3">
-            <h2 id="learned-title" className="ark-t-mono-11uc m-0 text-[var(--ark-text-subtle)]">{t('learning.learned')}</h2>
+            <h2 id="learned-title" className="m-0 text-[13px] font-medium text-[var(--ark-text-subtle)]">{t('learning.learned')}</h2>
             <ul className="m-0 flex list-none flex-col p-0">
               {versions.map((v) => (
                 <li key={v.version} className="flex flex-col gap-0.5 border-b border-[var(--ark-divider)] py-3 text-[14px] last:border-b-0">
@@ -224,10 +228,10 @@ export default function Learning() {
   }
 
   return (
-    <section aria-labelledby="learning-title" className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-4 py-8 sm:px-6">
+    <section aria-labelledby="learning-title" className="mx-auto flex w-full max-w-[760px] flex-col gap-8 px-4 py-8 sm:px-6">
       <header>
         <h1 id="learning-title" className="ark-t-display-24 m-0">{t('learning.title')}</h1>
-        <p className="ark-t-display-14 m-0 mt-1 text-[var(--ark-text-subtle)]">{t('learning.intro')}</p>
+        <p className="m-0 mt-1 text-[14px] text-[var(--ark-text-subtle)]">{t('learning.intro')}</p>
       </header>
       {body}
     </section>

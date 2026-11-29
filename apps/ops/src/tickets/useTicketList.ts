@@ -5,7 +5,7 @@ import { useNotices } from '../live/StreamProvider';
 import { planRowRefresh } from '../live/targeting';
 import { useSession } from '../session/session';
 import { mergeFirstPage, removeRow, replaceRow, stillMatches } from './listState';
-import { type ListQuery, serializeQuery, toTicketQuery } from './query';
+import { type ListQuery, toTicketQuery } from './query';
 
 export const PAGE_SIZE = 50;
 
@@ -27,7 +27,8 @@ export interface TicketListState {
  */
 export function useTicketList(query: ListQuery): TicketListState {
   const me = useSession();
-  const key = serializeQuery(query).toString();
+  // Keyed by what the server sees: switching between computed segments never refetches.
+  const key = JSON.stringify(toTicketQuery(query));
   const [rows, setRows] = useState<TicketRow[] | null>(null);
   const [meta, setMeta] = useState<TicketList['meta'] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);

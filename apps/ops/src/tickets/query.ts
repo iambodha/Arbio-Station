@@ -2,8 +2,13 @@ import type { TicketQuery, TicketView } from '@arbio-station/api-client';
 import type { CaseStatus, Priority, TeamId } from '@arbio-station/tickets';
 
 /** The operations sheet's query, as it lives in the URL. The server does the filtering. */
-/** Saved views. `needs_me` is computed here from the rows (decision waiting, or assigned to me). */
-export type SheetView = TicketView | 'needs_me';
+/**
+ * Views. The three segments `needs_you`, `on_it` and `waiting` are computed here from the rows
+ * (the server sees them as `all`, `waiting` with a status filter). The server views stay valid
+ * so older links keep working.
+ */
+export type Segment = 'needs_you' | 'on_it' | 'waiting' | 'all';
+export type SheetView = TicketView | Exclude<Segment, 'all'>;
 
 export interface ListQuery {
   readonly view: SheetView;
@@ -22,8 +27,10 @@ export interface ListQuery {
 
 export type SortKey = NonNullable<TicketQuery['sort']>;
 
-export const VIEWS: readonly SheetView[] = ['all', 'needs_me', 'mine', 'urgent', 'waiting_on_guest', 'overdue'];
-const ALL_VIEWS: readonly SheetView[] = [...VIEWS, 'my_team'];
+export const SEGMENTS: readonly Segment[] = ['needs_you', 'on_it', 'waiting', 'all'];
+const ALL_VIEWS: readonly SheetView[] = ['all', 'needs_you', 'on_it', 'waiting', 'mine', 'my_team', 'urgent', 'waiting_on_guest', 'overdue'];
+/** Statuses of the "Waiting" segment. */
+export const WAITING: readonly CaseStatus[] = ['waiting_on_guest', 'waiting_on_external', 'awaiting_approval'];
 export const SORTS: readonly SortKey[] = ['priority', 'dueAt', 'updatedAt', 'createdAt'];
 export const PRIORITIES: readonly Priority[] = ['urgent', 'high', 'medium', 'low'];
 export const STATUSES: readonly CaseStatus[] = [
@@ -80,7 +87,7 @@ export function parseQuery(p: URLSearchParams): ListQuery {
   const sort = sortRaw && (SORTS as readonly string[]).includes(sortRaw) ? (sortRaw as SortKey) : null;
   const building = p.get('building');
   return {
-    view: pick(p.get('view'), ALL_VIEWS, DEFAULT_QUERY.view),
+    view: pick(p.get('view') === 'needs_me' ? 'needs_you' : p.get('view'), ALL_VIEWS, DEFAULT_QUERY.view),
     q: (p.get('q') ?? '').slice(0, 200),
     status: pickAll(p.get('status'), STATUSES),
     priority: pickAll(p.get('pri'), PRIORITIES),
@@ -117,10 +124,12 @@ export function serializeQuery(q: ListQuery): URLSearchParams {
 /** The `GET /tickets` query for one page. */
 export function toTicketQuery(q: ListQuery, cursor?: string, limit = 50): TicketQuery {
   const statusAsksForClosed = q.status.some((s) => s === 'closed' || s === 'cancelled' || s === 'merged');
+  const local = q.view === 'needs_you' || q.view === 'on_it' || q.view === 'waiting';
+  const status = q.view === 'waiting' ? (q.status.length ? q.status.filter((s) => WAITING.includes(s)) : WAITING) : q.status;
   return {
-    view: q.view === 'needs_me' ? 'all' : q.view,
+    view: local ? 'all' : (q.view as TicketView),
     ...(q.q.trim() ? { q: q.q.trim() } : {}),
-    ...(q.status.length ? { status: q.status } : {}),
+    ...(status.length ? { status } : {}),
     ...(q.priority.length ? { priority: q.priority } : {}),
     ...(q.team.length ? { team: q.team } : {}),
     ...(q.assignee.length ? { assignee: q.assignee } : {}),

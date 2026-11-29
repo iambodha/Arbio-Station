@@ -78,8 +78,8 @@ export default function LiveList() {
             {c.language && <span className="font-mono text-[11px] uppercase text-[var(--ark-text-subtle)]">{c.language}</span>}
             <span className="text-[var(--ark-text-subtle)]">{t('live.since', { ago: ago(c.startedAt, now, t) })}</span>
             <span>{c.handledBy.kind === 'ai' ? t('live.handledByAi') : t('live.handledBy', { name: c.handledBy.name })}</span>
-            {c.ticketIds.map((id) => (
-              <Link key={id} className="ark-focusable font-mono text-[11px] underline underline-offset-4" to={`/tickets/${encodeURIComponent(id)}`}>{id}</Link>
+            {c.ticketIds.map((id, i) => (
+              <Link key={id} className="ark-focusable underline underline-offset-4" to={`/t/${encodeURIComponent(id)}`}>{c.ticketIds.length > 1 ? `${t('activity.openTicket')} ${i + 1}` : t('activity.openTicket')}</Link>
             ))}
             <span className="flex-1" />
             <Link className={btn} to={`/live/${encodeURIComponent(c.conversationId)}`}>
