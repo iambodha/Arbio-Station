@@ -5,6 +5,7 @@ import type { ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-statio
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64, wifiSource, type FakeProviders } from '../../../packages/core/src/testing/fakes';
 import { createArbioStationServer, type ArbioStationServer } from './app';
+import type { PacingClock } from './socket';
 import { capabilitiesFrom, GRADIUM_S2S_MODEL, loadServerConfig, providerConfigFrom } from './config';
 
 const ORIGIN = 'http://localhost:5173';
@@ -23,12 +24,37 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function start(caps: Parameters<typeof createFakeProviders>[0] = {}) {
+/** Snapshot pacing on a clock only the test moves, so budget decisions never depend on machine load. */
+class ManualPacingClock implements PacingClock {
+  private current = 0;
+  private readonly timers = new Set<{ at: number; fn: () => void }>();
+  now(): number { return this.current; }
+  schedule(fn: () => void, ms: number): () => void {
+    const timer = { at: this.current + ms, fn };
+    this.timers.add(timer);
+    return () => { this.timers.delete(timer); };
+  }
+  /** Moves time forward and runs every flush that falls due, in due order. */
+  advance(ms: number): void {
+    const target = this.current + ms;
+    for (let next = this.nextDue(target); next; next = this.nextDue(target)) {
+      this.timers.delete(next);
+      this.current = Math.max(this.current, next.at);
+      next.fn();
+    }
+    this.current = target;
+  }
+  private nextDue(until: number) {
+    return [...this.timers].filter(t => t.at <= until).sort((a, b) => a.at - b.at)[0];
+  }
+}
+
+async function start(caps: Parameters<typeof createFakeProviders>[0] = {}, options: { pacingClock?: PacingClock } = {}) {
   const providers = createFakeProviders(caps);
   const context = createFakeContext();
   const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: ORIGIN });
   const port = await freePort();
-  const app = createArbioStationServer({ controller, allowedOrigins: [ORIGIN], allowedHosts: [`127.0.0.1:${port}`], authTimeoutMs: 300 });
+  const app = createArbioStationServer({ controller, allowedOrigins: [ORIGIN], allowedHosts: [`127.0.0.1:${port}`], authTimeoutMs: 300, ...options });
   running.push(app);
   await new Promise<void>(resolve => app.server.listen(port, '127.0.0.1', () => resolve()));
   const base = `http://127.0.0.1:${port}`;
@@ -549,7 +575,10 @@ describe('WebSocket protocol', () => {
   }, 15_000);
 
   it('charges connect-time snapshots to the byte budget so reconnect churn cannot bypass it', async () => {
-    const { create, port, controller } = await start();
+    // Pacing time moves only when the test says so: under machine load, slow connects must not
+    // refill the budget, and a paced flush must not land inside a connect's observation window.
+    const clock = new ManualPacingClock();
+    const { create, port, controller } = await start({}, { pacingClock: clock });
     const { session, tokens } = await create();
     const guest = await connect(port, session.id, tokens.guest);
     await controller.runtime(session.id).settled();
@@ -557,13 +586,18 @@ describe('WebSocket protocol', () => {
     for (let i = 0; i < 35; i += 1) {
       controller.store.appendTranscript(session.id, { participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: 'en', text: `${i} ${'€'.repeat(7_990)}`, sourceIds: [], delivery: 'generated', recipient: 'guest', provider: 'fake', modeEpoch: 0, final: true });
     }
+    clock.advance(100);
     await guest.waitFor('snapshot', e => e.session.transcript.length >= 35, 2_000);
     const operatorConnect = async () => {
       const client = new Client(port, session.id, { origin: ORIGIN });
       await client.open();
       client.send({ type: 'authenticate', token: tokens.operator });
       await client.waitFor('ready');
-      await settle(150);
+      // A connect-time snapshot is sent right after `ready`, so it precedes the reply to any later
+      // command on the same socket: once that reply is in, no direct snapshot can still arrive.
+      client.send({ type: 'authenticate', token: tokens.operator });
+      await client.waitFor('error', e => e.code === 'already_authenticated', 5_000);
+      clock.advance(150);
       return client;
     };
     // First load stays immediate while within the budget allowance...
@@ -581,6 +615,8 @@ describe('WebSocket protocol', () => {
     // A deferred socket is still served: it receives the next paced, complete snapshot.
     const deferred = await operatorConnect();
     expect(deferred.events.some(e => e.type === 'snapshot')).toBe(false);
+    // Two ~840 KB snapshots charged (guest flush + first operator load) put the paced flush ~6.5 s out.
+    clock.advance(10_000);
     const late = await deferred.waitFor('snapshot', () => true, 9_000);
     expect(late.session.transcript.length).toBeGreaterThanOrEqual(35);
     expect(late.session.status).toBe('active');

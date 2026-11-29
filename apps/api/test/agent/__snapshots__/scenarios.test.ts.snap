@@ -1,0 +1,268 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the 14 scenarios: first guest message → sane plan > S01 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "sla_check",
+    "contact_guest",
+  ],
+  "humanReason": null,
+  "intents": [
+    "ask_status",
+    "report_problem",
+  ],
+  "message": "Any news? It is getting colder. The heater only warms the living room.",
+  "problems": [
+    "heating:reported:insufficient heat",
+  ],
+  "replyLanguage": "en",
+  "tools": [
+    "maintenance.create_work_order",
+  ],
+  "urgency": "high",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S02 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "request_change",
+  ],
+  "message": "Flight delayed, I will be there around 23:40.",
+  "problems": [
+    "arrival:requested:request",
+  ],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S03 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "contact_guest",
+  ],
+  "humanReason": null,
+  "intents": [
+    "ask_status",
+  ],
+  "message": "Any news? We are going out for the day, please tell us before 18:00 what will happen.",
+  "problems": [],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S04 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "contact_guest",
+  ],
+  "humanReason": null,
+  "intents": [
+    "ask_status",
+  ],
+  "message": "Any update? We would like to shower before going out.",
+  "problems": [],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S05 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "request_change",
+    "ask_question",
+  ],
+  "message": "We are at the garage on Kanalgasse. Where is the remote? The message says kitchen drawer, but we are outside with the car.",
+  "problems": [
+    "parking:requested:request",
+  ],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S06 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "greeting",
+    "request_change",
+  ],
+  "message": "Hallo, können wir nun bis 13 Uhr bleiben oder nicht? Wir müssen packen.",
+  "problems": [
+    "stay dates:requested:request",
+  ],
+  "replyLanguage": "de",
+  "tools": [
+    "pms.get_reservation",
+  ],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S07 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "contact_guest",
+  ],
+  "humanReason": null,
+  "intents": [
+    "greeting",
+    "ask_status",
+  ],
+  "message": "Hi, could you confirm today? My company needs to approve the cost by Monday.",
+  "problems": [],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S08 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "greeting",
+    "ask_question",
+  ],
+  "message": "Hi, we land on Dec 3 at 18:00, how do we get the keys?",
+  "problems": [
+    "door lock:requested:request",
+  ],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S09 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "sla_check",
+  ],
+  "humanReason": "provider_outage",
+  "intents": [
+    "report_still_broken",
+    "ask_question",
+  ],
+  "message": "Still nothing. Is there anything else I can try? Otherwise I need to find a café with good wifi.",
+  "problems": [
+    "internet:still_broken:not working",
+  ],
+  "replyLanguage": "en",
+  "tools": [
+    "maintenance.create_work_order",
+  ],
+  "urgency": "normal",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S10 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "greeting",
+    "report_problem",
+    "complaint",
+  ],
+  "message": "Hey, a police officer came last night because of noise. It was just a dinner for 6 people, nothing crazy. The neighbour was very rude.",
+  "problems": [
+    "noise:reported:noise complaint",
+  ],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "normal",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S11 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "sla_check",
+  ],
+  "humanReason": null,
+  "intents": [
+    "report_problem",
+  ],
+  "message": "Here are photos of the bites and the bugs.",
+  "problems": [
+    "pests:reported:bites",
+  ],
+  "replyLanguage": "en",
+  "tools": [
+    "maintenance.create_work_order",
+  ],
+  "urgency": "high",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S12 (rules@1, degraded) 1`] = `
+{
+  "followups": [
+    "contact_guest",
+  ],
+  "humanReason": "provider_outage",
+  "intents": [
+    "ask_status",
+    "complaint",
+  ],
+  "message": "No answer yet. I am writing my review tonight.",
+  "problems": [],
+  "replyLanguage": "en",
+  "tools": [],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S13 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "request_change",
+    "request_change",
+  ],
+  "message": "Falls kein Hund erlaubt ist, möchte ich kostenlos stornieren.",
+  "problems": [
+    "pet:requested:request",
+    "cancellation:requested:request",
+  ],
+  "replyLanguage": "de",
+  "tools": [
+    "pms.get_reservation",
+  ],
+  "urgency": "low",
+}
+`;
+
+exports[`the 14 scenarios: first guest message → sane plan > S14 (rules@1, degraded) 1`] = `
+{
+  "followups": [],
+  "humanReason": "provider_outage",
+  "intents": [
+    "request_change",
+    "thanks",
+  ],
+  "message": "E sarebbe possibile avere anche un seggiolone? Grazie!",
+  "problems": [
+    "high chair:requested:request",
+  ],
+  "replyLanguage": "it",
+  "tools": [],
+  "urgency": "low",
+}
+`;

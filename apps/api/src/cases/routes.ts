@@ -1,6 +1,6 @@
-import { Hono } from 'hono';
+import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
-import { notImplemented, op, type V1Env } from '../v1/kit.js';
+import { notImplemented, op, v1Router } from '../v1/kit.js';
 
 /**
  * v1 routes of the `cases` module (x-module: cases in docs/api/openapi.yaml).
@@ -8,8 +8,8 @@ import { notImplemented, op, type V1Env } from '../v1/kit.js';
  * Paths are relative to /v1. Keep op('<operationId>') first; replace notImplemented with the
  * handler. Adding/removing a route = changing packages/contracts/src/api/operations.ts first.
  */
-export const casesRoutes = (_deps: AppDeps): Hono<V1Env> => {
-  const r = new Hono<V1Env>();
+export const casesRoutes = (_deps: AppDeps): Router => {
+  const r = v1Router();
   r.get('/cases', op('listCases'), notImplemented);
   r.get('/cases/:caseId', op('getCaseWorkspace'), notImplemented);
   r.get('/cases/:caseId/timeline', op('listCaseTimeline'), notImplemented);

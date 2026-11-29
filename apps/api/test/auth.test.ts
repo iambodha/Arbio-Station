@@ -437,7 +437,7 @@ describe('staff cookies in production', () => {
     );
     try {
       const account = await provision(t, staffSpec(), { enrollTotp: false });
-      const res = await t.app.request('/auth/sign-in/email', {
+      const res = await t.request('/auth/sign-in/email', {
         method: 'POST',
         headers: { origin: 'https://staff.arbio.example', 'content-type': 'application/json' },
         body: JSON.stringify({ email: account.spec.email, password: account.password }),
@@ -450,7 +450,7 @@ describe('staff cookies in production', () => {
       expect(sessionCookie).toMatch(/SameSite=Strict/i);
 
       const enrolled = await provision(t, staffSpec());
-      const challenge = await t.app.request('/auth/sign-in/email', {
+      const challenge = await t.request('/auth/sign-in/email', {
         method: 'POST',
         headers: { origin: 'https://staff.arbio.example', 'content-type': 'application/json' },
         body: JSON.stringify({ email: enrolled.spec.email, password: enrolled.password }),

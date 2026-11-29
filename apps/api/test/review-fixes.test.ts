@@ -51,7 +51,11 @@ const ticketsOf = async (t: StationTestApp, reservationId: string) =>
     (c) => c.refs.reservationIds.includes(reservationId) && c.ticketKind === 'case',
   );
 
-describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', () => {
+// Each step replays hours of situations through /demo/advance: well over the 20 s default on a
+// loaded machine (the pre-commit hook runs every workspace's tests in parallel).
+describe('review: the demo path (S07 priority jump, S02 lockout) behaves like the rules say', {
+  timeout: 120_000,
+}, () => {
   let t: StationTestApp;
   let jonas: string;
   let marek: string;
@@ -79,7 +83,7 @@ describe('review: the demo path (S07 priority jump, S02 lockout) behaves like th
     );
     const station = await listAudit(t.holder.db(), { streamId: 'station', limit: 500 });
     expect(station.map((a) => a.eventType)).toContain('OccupancyChangeRecorded');
-  }, 120_000);
+  });
 
   it('S02 23:47: the urgent lockout stays separate from the proactive battery finding', async () => {
     await advance(t, jonas, '2026-11-28T23:50:00+01:00');
@@ -90,7 +94,7 @@ describe('review: the demo path (S07 priority jump, S02 lockout) behaves like th
     expect(new Set(daniel.map((c) => c.problemId)).size).toBe(2);
     expect(lock.priority).toBe('urgent');
     expect(lock.linkedConversationIds.length).toBeGreaterThan(0);
-  }, 120_000);
+  });
 
   it('S02 00:15: asking twice gives one card; the release is refused once, and the app is never told it is ready [review 9]', async () => {
     await advance(t, jonas, '2026-11-29T00:20:00+01:00');

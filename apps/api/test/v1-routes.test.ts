@@ -1,12 +1,37 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {
+  IDEMPOTENCY_EXEMPTIONS,
+  operationById,
+  SignInEmailResponseSchema,
+  STAFF_SESSION_COOKIE,
+  TWO_FACTOR_CHALLENGE_COOKIE,
+  TwoFactorVerifiedSchema,
+} from '@arbio-station/contracts';
+import { systemClock } from '@arbio-station/tickets';
+import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { createTestApp, type TestApp } from './helpers/app.js';
+import { createGuestTokens } from '../src/auth/guest-token.js';
+import { totp } from '../src/auth/totp.js';
+import { loadEnv } from '../src/env.js';
+import { requiresIdempotencyKey } from '../src/http/idempotency.js';
+import {
+  createTestApp,
+  jsonRequest,
+  mergeCookies,
+  ORIGIN,
+  provision,
+  signInWithTotp,
+  type TestApp,
+} from './helpers/app.js';
+import { testEnvVars } from './helpers/env.js';
 
 /**
  * The "one API" guard (E-010): every operation of docs/api/openapi.yaml is registered under
  * /v1 with its method + path and answers as that operationId; nothing else lives under /v1.
+ * Plus the shared /v1 behaviour of op(): authorize(operation) (audience + scopes, default
+ * deny) and the Idempotency-Key requirement, and /v1/auth/* = Better Auth.
  */
 
 type Json = Record<string, unknown>;
@@ -16,13 +41,20 @@ const SPEC = parse(
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 const specOps = Object.entries(SPEC.paths).flatMap(([path, item]) =>
-  METHODS.filter((m) => item[m]).map((method) => ({
-    method: method.toUpperCase(),
-    path,
-    honoPath: path.replace(/\{([A-Za-z0-9_]+)\}/g, ':$1'),
-    operationId: String((item[method] as Json).operationId),
-  })),
+  METHODS.filter((m) => item[m]).map((method) => {
+    const operationId = String((item[method] as Json).operationId);
+    return {
+      method: method.toUpperCase(),
+      path,
+      routePath: path.replace(/\{([A-Za-z0-9_]+)\}/g, ':$1'),
+      operationId,
+      operation: operationById(operationId),
+    };
+  }),
 );
+/** /v1/auth/* is Better Auth, not a skeleton. */
+const betterAuthOps = specOps.filter((o) => o.path.startsWith('/v1/auth/'));
+const skeletonOps = specOps.filter((o) => !o.path.startsWith('/v1/auth/'));
 
 /** A syntactically valid sample value per path parameter. */
 const SAMPLE: Readonly<Record<string, string>> = {
@@ -57,19 +89,99 @@ const concrete = (path: string): string =>
     return value;
   });
 
+// ---------------------------------------------------------------------------------------------
+// Express' router stack: every route as "METHOD /full/path" (mount paths joined).
+// ---------------------------------------------------------------------------------------------
+
+interface StackLayer {
+  readonly rawPath?: unknown;
+  readonly route?: { readonly path: string; readonly methods: Record<string, boolean> };
+  readonly handle?: { readonly stack?: readonly StackLayer[] };
+}
+
+const routesOf = (app: Express): string[] => {
+  const out: string[] = [];
+  const walk = (stack: readonly StackLayer[], prefix: string) => {
+    for (const layer of stack) {
+      if (layer.route) {
+        for (const [method, on] of Object.entries(layer.route.methods)) {
+          if (on && method !== '_all')
+            out.push(`${method.toUpperCase()} ${prefix}${layer.route.path}`);
+        }
+      } else if (layer.handle?.stack) {
+        const mount =
+          typeof layer.rawPath === 'string' && layer.rawPath !== '/' ? layer.rawPath : '';
+        walk(layer.handle.stack, `${prefix}${mount}`);
+      }
+    }
+  };
+  walk((app as unknown as { router: { stack: StackLayer[] } }).router.stack, '');
+  return out;
+};
+
+const SERVICE_HEADER = 'x-test-service';
+
+/** Names of the cookies a response sets (cleared ones, Max-Age=0, excluded). */
+const setCookieNames = (res: Response): string[] =>
+  res.headers
+    .getSetCookie()
+    .filter((c) => !/;\s*max-age=0/i.test(c))
+    .map((c) => c.split('=')[0]?.trim() ?? '');
+
 describe('/v1 = docs/api/openapi.yaml', () => {
   let t: TestApp;
+  let staffCookie: string;
+  let guestToken: string;
   beforeAll(async () => {
-    t = await createTestApp();
+    const env = loadEnv(testEnvVars());
+    t = await createTestApp({
+      // A guest token for any reservation (the routes are skeletons; nothing is looked up).
+      guestTokens: createGuestTokens({
+        secret: env.guestTokenSecret,
+        clock: systemClock,
+        checkOutOf: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      }),
+      // Stand-in for the intakeHmac v1 verifier (not written yet).
+      authorization: {
+        verifyService: async (req) => (req.headers[SERVICE_HEADER] === 'yes' ? 'test' : null),
+      },
+    });
+    staffCookie = await signInWithTotp(t, await provision(t));
+    guestToken = (await t.deps.guestTokens.issue('rsv-3eeb36b503f1')).token;
   });
   afterAll(() => t.close());
 
+  /** The credential each audience accepts. */
+  const credentialsFor = (o: (typeof specOps)[number]): Record<string, string> => {
+    switch (o.operation.audience) {
+      case 'staff':
+      case 'participant':
+        return { cookie: staffCookie };
+      case 'guest':
+        return { authorization: `Bearer ${guestToken}` };
+      case 'intake':
+      case 'service':
+        return { [SERVICE_HEADER]: 'yes' };
+      case 'public':
+        return {};
+    }
+  };
+
+  const send = (o: (typeof specOps)[number], headers: Record<string, string>) => {
+    const init: RequestInit = { method: o.method, headers: { origin: ORIGIN, ...headers } };
+    if (o.method !== 'GET') {
+      init.headers = {
+        ...init.headers,
+        'content-type': 'application/json',
+        'idempotency-key': 'test-key-0001',
+      };
+      init.body = '{}';
+    }
+    return t.request(concrete(o.path), init);
+  };
+
   const registeredV1 = (): Set<string> =>
-    new Set(
-      t.app.routes
-        .filter((r) => r.method !== 'ALL' && r.path.startsWith('/v1/'))
-        .map((r) => `${r.method} ${r.path}`),
-    );
+    new Set(routesOf(t.app).filter((r) => r.split(' ')[1]?.startsWith('/v1/')));
 
   it('the spec is non-trivial', () => {
     expect(specOps.length).toBeGreaterThan(100);
@@ -78,26 +190,21 @@ describe('/v1 = docs/api/openapi.yaml', () => {
   it('registers every spec operation (method + path)', () => {
     const registered = registeredV1();
     const missing = specOps
-      .map((o) => `${o.method} ${o.honoPath}`)
+      .map((o) => `${o.method} ${o.routePath}`)
       .filter((key) => !registered.has(key));
     expect(missing).toEqual([]);
   });
 
   it('registers nothing under /v1 that is not in the spec', () => {
-    const specKeys = new Set(specOps.map((o) => `${o.method} ${o.honoPath}`));
+    const specKeys = new Set(specOps.map((o) => `${o.method} ${o.routePath}`));
     const extra = [...registeredV1()].filter((key) => !specKeys.has(key));
     expect(extra).toEqual([]);
   });
 
   it('every operation answers as itself: 501 problem+json { type: not_implemented, operationId }', async () => {
     const wrong: string[] = [];
-    for (const o of specOps) {
-      const init: RequestInit = { method: o.method };
-      if (o.method !== 'GET') {
-        init.headers = { 'content-type': 'application/json', 'idempotency-key': 'test-key-0001' };
-        init.body = '{}';
-      }
-      const res = await t.app.request(concrete(o.path), init);
+    for (const o of skeletonOps) {
+      const res = await send(o, credentialsFor(o));
       const body = (await res.json()) as Json;
       const ok =
         res.status === 501 &&
@@ -111,26 +218,96 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(wrong).toEqual([]);
   });
 
+  it('denies every non-public operation without a credential (authorize: default deny)', async () => {
+    const expected: Readonly<Record<string, string>> = {
+      staff: 'unauthenticated',
+      participant: 'unauthenticated',
+      guest: 'guest_token_invalid',
+      intake: 'signature_missing',
+      service: 'signature_missing',
+    };
+    const wrong: string[] = [];
+    for (const o of skeletonOps.filter((x) => x.operation.audience !== 'public')) {
+      const res = await send(o, {});
+      const body = (await res.json()) as Json;
+      const ok =
+        res.status === 401 &&
+        (res.headers.get('content-type') ?? '').startsWith('application/problem+json') &&
+        body.type === expected[o.operation.audience] &&
+        body.operationId === o.operationId;
+      if (!ok) wrong.push(`${o.method} ${o.path} → ${res.status} ${JSON.stringify(body)}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('a staff session cannot call guest operations and a guest token cannot call staff ones', async () => {
+    const staffOp = skeletonOps.find((o) => o.operationId === 'listCases');
+    const guestOp = skeletonOps.find((o) => o.operationId === 'getGuestStay');
+    if (!staffOp || !guestOp) throw new Error('spec changed');
+    const asGuest = await send(staffOp, { authorization: `Bearer ${guestToken}` });
+    expect(asGuest.status).toBe(401);
+    expect(await asGuest.json()).toMatchObject({ type: 'unauthenticated' });
+    const asStaff = await send(guestOp, { cookie: staffCookie });
+    expect(asStaff.status).toBe(401);
+    expect(await asStaff.json()).toMatchObject({ type: 'guest_token_invalid' });
+  });
+
+  it('requires an Idempotency-Key on mutations (400 problem+json)', async () => {
+    const claim = `/v1/cases/${SAMPLE.caseId}/claim`;
+    const headers = { origin: ORIGIN, cookie: staffCookie, 'content-type': 'application/json' };
+    const missing = await t.request(claim, { method: 'POST', headers, body: '{}' });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({
+      type: 'idempotency_key_required',
+      operationId: 'claimCase',
+    });
+    const malformed = await t.request(claim, {
+      method: 'POST',
+      headers: { ...headers, 'idempotency-key': 'short' },
+      body: '{}',
+    });
+    expect(malformed.status).toBe(400);
+    // GETs need none.
+    expect((await t.request('/v1/cases', { headers })).status).toBe(501);
+  });
+
+  it('takes the Idempotency-Key requirement from the contract allow-list (IDEMPOTENCY_EXEMPTIONS)', async () => {
+    const exempt = specOps
+      .filter((o) => o.method !== 'GET' && !requiresIdempotencyKey(o.operation))
+      .map((o) => o.operationId);
+    expect(new Set(exempt)).toEqual(new Set(IDEMPOTENCY_EXEMPTIONS.keys()));
+    for (const o of specOps.filter((x) => x.method === 'GET')) {
+      expect(requiresIdempotencyKey(o.operation)).toBe(false);
+    }
+    // An exempt mutation is never refused for a missing key (no session sent: nothing ends).
+    const signOut = await t.request('/v1/auth/sign-out', {
+      method: 'POST',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(await signOut.text()).not.toContain('idempotency_key_required');
+  });
+
   it('answers unknown /v1 paths with 404 problem+json', async () => {
-    const res = await t.app.request('/v1/definitely-not-a-route');
+    const res = await t.request('/v1/definitely-not-a-route');
     expect(res.status).toBe(404);
     expect(res.headers.get('content-type')).toContain('application/problem+json');
     expect(await res.json()).toMatchObject({ type: 'not_found', status: 404, title: 'Not found' });
   });
 
   it('keeps the legacy surface working next to /v1', async () => {
-    const health = await t.app.request('/health');
+    const health = await t.request('/health');
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ status: 'ok', demoMode: false });
-    const legacy404 = await t.app.request('/nope');
+    const legacy404 = await t.request('/nope');
     expect(await legacy404.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Not found' } });
-    const me = await t.app.request('/me');
+    const me = await t.request('/me');
     expect(me.status).toBe(401);
     expect(await me.json()).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
   });
 
   it('lets browsers send the v1 headers (CORS)', async () => {
-    const res = await t.app.request('/v1/cases/cas_01jdq7m3k2a9x8c7v6b5n4m3k2/claim', {
+    const res = await t.request('/v1/cases/cas_01jdq7m3k2a9x8c7v6b5n4m3k2/claim', {
       method: 'OPTIONS',
       headers: {
         origin: 'http://localhost:5173',
@@ -142,5 +319,99 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(allowed).toContain('idempotency-key');
     expect(allowed).toContain('if-match');
     expect(allowed).toContain('last-event-id');
+  });
+
+  it('/v1/auth/* is Better Auth: the six allowlisted endpoints, problem+json errors, same session', async () => {
+    expect(betterAuthOps.map((o) => o.operationId).sort()).toEqual(
+      [
+        'enableTwoFactor',
+        'getAuthSession',
+        'getTotpUri',
+        'signInEmail',
+        'signOut',
+        'verifyTotp',
+      ].sort(),
+    );
+    const account = await provision(t);
+    const wrong = await jsonRequest(t, 'POST', '/v1/auth/sign-in/email', {
+      email: account.spec.email,
+      password: 'wrong-password-123',
+    });
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers.get('content-type')).toContain('application/problem+json');
+    expect(await wrong.json()).toMatchObject({
+      type: 'unauthenticated',
+      operationId: 'signInEmail',
+    });
+
+    const first = await jsonRequest(t, 'POST', '/v1/auth/sign-in/email', {
+      email: account.spec.email,
+      password: account.password,
+    });
+    expect(first.status).toBe(200);
+    const firstBody = await first.json();
+    expect(firstBody).toMatchObject({ twoFactorRedirect: true });
+    expect(SignInEmailResponseSchema.safeParse(firstBody).success).toBe(true);
+    // twoFactorChallenge security scheme: a challenge cookie, no session yet.
+    expect(setCookieNames(first)).toContain(TWO_FACTOR_CHALLENGE_COOKIE);
+    expect(setCookieNames(first)).not.toContain(STAFF_SESSION_COOKIE);
+    const challenge = mergeCookies('', first);
+    // The challenge is not a session: it authorizes nothing but verifyTotp.
+    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, challenge)).status).toBe(401);
+    const verify = await jsonRequest(
+      t,
+      'POST',
+      '/v1/auth/two-factor/verify-totp',
+      { code: totp(account.totpSecret ?? '') },
+      challenge,
+    );
+    expect(verify.status).toBe(200);
+    expect(TwoFactorVerifiedSchema.safeParse(await verify.json()).success).toBe(true);
+    expect(setCookieNames(verify)).toContain(STAFF_SESSION_COOKIE);
+    const cookie = mergeCookies(challenge, verify);
+    // The v1 session is the staff session everywhere.
+    expect((await jsonRequest(t, 'GET', '/me', undefined, cookie)).status).toBe(200);
+    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie)).status).toBe(501);
+    const session = await jsonRequest(t, 'GET', '/v1/auth/get-session', undefined, cookie);
+    const body = (await session.json()) as { session: Json };
+    expect(body.session.mfaVerified).toBe(true);
+    expect(body.session.token).toBeUndefined();
+
+    const notAllowlisted = await jsonRequest(t, 'POST', '/v1/auth/sign-up/email', {}, cookie);
+    expect(notAllowlisted.status).toBe(404);
+    expect(await notAllowlisted.json()).toMatchObject({ type: 'not_found' });
+
+    const out = await jsonRequest(t, 'POST', '/v1/auth/sign-out', undefined, cookie);
+    expect(out.status).toBe(200);
+    expect((await jsonRequest(t, 'GET', '/me', undefined, cookie)).status).toBe(401);
+  });
+});
+
+describe('/v1 authorize(operation): scopes', () => {
+  it('denies with 403 insufficient_scope when scopesFor does not grant x-required-scopes', async () => {
+    const seen: string[] = [];
+    const t = await createTestApp({
+      authorization: {
+        scopesFor: (principal) => {
+          seen.push(principal.kind);
+          return ['me:read'];
+        },
+      },
+    });
+    try {
+      const cookie = await signInWithTotp(t, await provision(t));
+      const res = await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({
+        type: 'insufficient_scope',
+        detail: 'Missing scope: cases:read',
+        operationId: 'listCases',
+      });
+      // me:read is granted → the skeleton answers.
+      expect((await jsonRequest(t, 'GET', '/v1/me', undefined, cookie)).status).toBe(501);
+      expect(seen).toEqual(['staff', 'staff']);
+    } finally {
+      await t.close();
+    }
   });
 });

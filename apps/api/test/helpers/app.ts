@@ -1,5 +1,5 @@
 import { systemClock } from '@arbio-station/tickets';
-import type { Hono } from 'hono';
+import type { Express } from 'express';
 import { type AppDeps, createApp } from '../../src/app.js';
 import { createAuth } from '../../src/auth/better-auth.js';
 import { createGuestTokens } from '../../src/auth/guest-token.js';
@@ -9,18 +9,20 @@ import {
   type StaffAccountSpec,
 } from '../../src/auth/provision.js';
 import { totp } from '../../src/auth/totp.js';
-import type { AppEnv } from '../../src/context.js';
 import { createTestDatabase, type Database } from '../../src/db/client.js';
 import { loadEnv } from '../../src/env.js';
 import { createLogger, memorySink } from '../../src/logging/logger.js';
 import { createEventBus } from '../../src/stream/bus.js';
 import { testEnvVars } from './env.js';
+import { type RequestFn, serve } from './http.js';
 
 /** An allowed browser origin in the test environment (dev default). */
 export const ORIGIN = 'http://localhost:5173';
 
 export interface TestApp {
-  readonly app: Hono<AppEnv>;
+  readonly app: Express;
+  /** A request to the app, served in-process on 127.0.0.1 (app.listen(0) + fetch). */
+  readonly request: RequestFn;
   readonly deps: AppDeps;
   readonly database: Database;
   readonly logs: string[];
@@ -49,7 +51,19 @@ export const createTestApp = async (
     }),
     ...overrides,
   };
-  return { app: createApp(deps), deps, database, logs: lines, close: () => database.close() };
+  const app = createApp(deps);
+  const served = await serve(app);
+  return {
+    app,
+    request: served.request,
+    deps,
+    database,
+    logs: lines,
+    close: async () => {
+      await served.close();
+      await database.close();
+    },
+  };
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -93,18 +107,16 @@ export const jsonRequest = (
   cookie?: string,
   extraHeaders: Record<string, string> = {},
 ): Promise<Response> =>
-  Promise.resolve(
-    t.app.request(path, {
-      method,
-      headers: {
-        origin: ORIGIN,
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(cookie ? { cookie } : {}),
-        ...extraHeaders,
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }),
-  );
+  t.request(path, {
+    method,
+    headers: {
+      origin: ORIGIN,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(cookie ? { cookie } : {}),
+      ...extraHeaders,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 
 /** Merges Set-Cookie headers of a response into an existing cookie header. */
 export const mergeCookies = (existing: string, res: Response): string => {
