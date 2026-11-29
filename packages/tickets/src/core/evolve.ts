@@ -88,6 +88,10 @@ const opened = (e: Extract<CaseEvent, { type: 'CaseOpened' }>): Case => {
   const p = e.payload;
   return {
     id: e.caseId,
+    problemId: `prb_${e.caseId
+      .replace(/[^a-z0-9]/g, '')
+      .slice(-32)
+      .padStart(8, '0')}`,
     ticketKind: p.ticketKind,
     title: p.title,
     category: p.category,
@@ -324,7 +328,19 @@ const apply = (c: Case, e: CaseEvent): Case => {
       };
     }
     case 'AccessCodeReleased':
-      return c;
+      return {
+        ...c,
+        actions: c.actions.map((a) =>
+          a.id === e.payload.actionId
+            ? {
+                ...a,
+                state: 'executed',
+                executedAt: e.occurredAt,
+                executedBy: { source: e.source, actorId: e.actorId },
+              }
+            : a,
+        ),
+      };
     case 'AttachedToIncident':
       return { ...c, parentId: e.payload.incidentId };
     case 'ChildTicketUpdated': {
@@ -425,7 +441,11 @@ const apply = (c: Case, e: CaseEvent): Case => {
             : a,
         ),
       };
+    case 'ActionAuthorized':
+    case 'ActionExecutionStarted':
+      return c;
     case 'ActionExecuted':
+    case 'ActionExecutionConfirmed':
       return {
         ...c,
         actions: c.actions.map((a) =>
@@ -435,6 +455,7 @@ const apply = (c: Case, e: CaseEvent): Case => {
                 state: 'executed',
                 executedAt: e.occurredAt,
                 executedBy: { source: e.source, actorId: e.actorId },
+                ...('proof' in e.payload ? { executionProof: e.payload.proof } : {}),
               }
             : a,
         ),

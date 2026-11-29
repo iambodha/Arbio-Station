@@ -160,9 +160,9 @@ are shown honestly ("Monday 30 November" when only the day is known).
 | Proposals are recorded, never executed: a person decides on a card. Without a person only `safe_auto` actions run, and `one_tap` actions a person approved (once owner consent allows); never a code-sending action. The same proposal is not recorded twice while undecided. | API `Station.#autoExecute`, `#record`, `config/actions.ts` | Arbio feedback spec "human in charge" |
 | A decision edit may change values, never a step's kind, ticket, action type, guest or template; an action is only ever for a guest of the case. | `agent/cards.ts`, `core/decide-actions.ts` | SECURITY.md (cross-guest access) |
 | Free text is cleaned before it becomes an event: guest names, emails, phones, 4–6 digit codes, every pack secret. | `core/redact.ts` (in `decide`) | Arbio feedback spec "personal data … never copied into events" |
-| One problem, one ticket: a guest's report joins the open case for the same reservation and category (e.g. the proactive lock-battery case). | API `Station.#openOrUpdate` | Arbio feedback spec "obvious ownership" |
+| One problem, one case: voice re-extraction joins only through its explicit stable per-problem key. Conversation and category never establish identity. | API `Station.#openOrUpdate` | Arbio feedback spec "obvious ownership" |
 | Cards only for what the person may approve, most urgent first; a decision may only be made on a card in the person's own inbox, and the core re-checks authority. | `agent/cards.ts`; API `Station.decide` | Arbio feedback spec |
-| Same correction 3× → rule suggestion; ≥ 90 % unchanged over ≥ 20 decisions → autonomy suggestion; only a lead approves or promotes; backup codes, remote unlock, refunds, cancellations, flat changes and owner contact never become automatic. | `agent/learning.ts`, `config.learning` | Arbio feedback spec |
+| Same correction 3× → rule suggestion; ≥ 90 % unchanged over ≥ 20 decisions → autonomy suggestion; learning never widens authority; policy alone sets action tiers; backup codes, remote unlock, refunds, cancellations, flat changes and owner contact never become automatic. | `agent/learning.ts`, `config.learning` | Arbio feedback spec |
 
 ## Access codes (Phase 4)
 
@@ -207,3 +207,10 @@ urgent = 5 min; lock battery threshold 20 %; lookaheads: lock 24 h, out-of-order
 double booking 14 days, cleaner day off 14 days, incident guests 24 h; incident merge window
 12 h; "nearby" = same property; S01 technician estimate 340 EUR (180 call-out + 2 h × 80)
 and Monday 160 EUR (scenario mapping only).
+
+| Operational rule | Source |
+|---|---|
+| A reported fix is tracked per problem; only that problem may receive guest confirmation. Bots report fixes but never confirm them. | Blueprint A-008/A-021; W3a review m-2 |
+| Approval expiry follows capability policy; expiry cancels the action, with rejection or takeover still available. Four-eyes partial votes never mean approval. | Blueprint A-019; W3a review M-1/m-4 |
+| Learning cannot widen action authority. Structured tool arguments, receipts and fingerprint labels retain their values; only known free text is redacted. | Blueprint A-023/A-011; W3a review B-2 |
+| Active object and location remain correlation candidates regardless of age; changed symptoms require clarification. Voice intake uses explicit stable problem keys. | Blueprint A-014/A-015; W3a review M-2/m-5 |

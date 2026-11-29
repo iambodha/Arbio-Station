@@ -342,7 +342,7 @@ describe('decideLearning: the policy stream', () => {
     expect(rejected.state.policyVersions).toEqual([]);
   });
 
-  it('promotion to safe_auto: lead only, audited, a new policy version; never for security or human_only', () => {
+  it('learning promotion is denied and audited even for a lead; security tiers never widen', () => {
     const min = defaultConfig.learning.autonomyMinDecisions;
     const observed = runAll(Array.from({ length: min }, () => observe(decision())));
     const byMember = runAll(
@@ -370,35 +370,16 @@ describe('decideLearning: the policy stream', () => {
       ctx(),
       observed.state,
     );
-    expect(types(promoted.events)).toEqual([
-      'LearningPolicyEvaluated',
-      'ActionTypePromoted',
-      'PolicyVersionPublished',
-    ]);
-    expect(promoted.events[1]).toMatchObject({
-      approvedBy: 'jonas.albrecht',
-      payload: {
-        actionType: 'approve_late_checkout',
-        fromTier: 'one_tap',
-        toTier: 'safe_auto',
-        version: 1,
-      },
+    expect(types(promoted.events)).toEqual(['LearningPolicyEvaluated']);
+    expect(promoted.events[0]?.payload).toMatchObject({
+      allowed: false,
+      rule: 'learning_cannot_expand_authority',
     });
-    expect(promoted.state.promoted).toEqual(['approve_late_checkout']);
-    expect(promoted.state.autonomySuggestions[0]?.status).toBe('promoted');
+    expect(promoted.state.promoted).toEqual([]);
+    expect(promoted.state.policyVersions).toEqual([]);
     expect(
-      promoted.events[2]?.type === 'PolicyVersionPublished' &&
-        promoted.events[2].payload.policy.origin,
-    ).toEqual({
-      kind: 'autonomy_promotion',
-      ref: observed.state.autonomySuggestions[0]?.id,
-    });
-    const twice = decideLearning(
-      { type: 'PromoteActionType', actor: lead, actionType: 'approve_late_checkout', reason: 'x' },
-      promoted.state,
-      ctx(),
-    );
-    expect(twice.ok ? 'ok' : twice.error.code).toBe('INVALID_DECISION');
+      applyPolicy(defaultConfig, promoted.state.policyVersions).actions.approve_late_checkout.tier,
+    ).toBe('one_tap');
     for (const actionType of ['release_backup_code', 'refund'] as const) {
       const never = runAll([{ type: 'PromoteActionType', actor: lead, actionType, reason: 'x' }]);
       expect(never.events[0]?.payload).toMatchObject({ allowed: false, rule: 'never_auto' });
@@ -471,7 +452,7 @@ describe('versioned config', () => {
     ];
     const config = applyPolicy(defaultConfig, versions);
     expect(config.compensationShare.severe).toBe(0.75);
-    expect(config.actions.approve_late_checkout.tier).toBe('safe_auto');
+    expect(config.actions.approve_late_checkout.tier).toBe('one_tap');
     expect(config.priorityFloors).toContainEqual({
       category: 'internet',
       minimum: 'medium',

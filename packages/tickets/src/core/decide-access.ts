@@ -147,7 +147,7 @@ export const releaseBackupCode = (
       rule: 'verified_guest_in_booking_window',
       reason: 'Approved, verified guest, inside the booking window, sources agree',
     });
-    draft.emit('ActionExecuted', { actionId: action.id, result: 'Shown to the verified guest' });
+    // AccessCodeReleased below proves the server-side reveal. No delivery/execution claim.
     for (const ref of gate.refs) {
       draft.emit('AccessCodeReleased', {
         reservationId,

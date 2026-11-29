@@ -1,3 +1,4 @@
+import { ExecutionProofSchema } from '@arbio-station/contracts-core';
 import { z } from 'zod';
 import { DecisionSchema, ProposalSchema } from './agent.js';
 import {
@@ -221,6 +222,10 @@ export const CaseEventSchema = z.discriminatedUnion('type', [
   ev('ActionApproved', z.object({ actionId: z.string(), amount: MoneySchema.nullable() })),
   ev('ActionRejected', z.object({ actionId: z.string(), reason: z.string() })),
   ev('ActionExecuted', z.object({ actionId: z.string(), result: z.string().nullable() })),
+  // ActionExecuted is replay-only. Fresh writes require lifecycle events and proof.
+  ev('ActionAuthorized', z.object({ actionId: z.string() })),
+  ev('ActionExecutionStarted', z.object({ actionId: z.string() })),
+  ev('ActionExecutionConfirmed', z.object({ actionId: z.string(), proof: ExecutionProofSchema })),
   ev(
     'ApprovalRerouted',
     z.object({

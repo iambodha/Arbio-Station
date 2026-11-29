@@ -1,6 +1,3 @@
-import { ActionTypeSchema } from '@arbio-station/tickets';
-import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
 import {
   ActionExecutionConfirmedEventSchema,
   ActionExecutionFailedEventSchema,
@@ -18,7 +15,10 @@ import {
   ToolIdSchema,
   ToolReceiptSchema,
   toolDefProblems,
-} from '../src/index.js';
+} from '@arbio-station/contracts-core';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { ActionTypeSchema } from '../src/index.js';
 
 describe('domain event catalogue (A-008)', () => {
   it('has unique <aggregate>.<fact> type names', () => {

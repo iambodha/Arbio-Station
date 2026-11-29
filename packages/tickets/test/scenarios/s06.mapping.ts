@@ -7,6 +7,7 @@ import type { Case } from '../../src/domain/case.js';
 import type { GuestCaseInputDraft } from '../../src/domain/guest-case.js';
 import { type GuestView, toGuestView } from '../../src/guest-view/project.js';
 import type { SituationHandler } from '../../src/simulation/harness.js';
+import { executionProof } from '../execution-proof.js';
 import { bot, katharina, lena, must, system, type TestWorld } from '../fixtures.js';
 
 export const HOFFMANN = 'rsv-20f03ee86992';
@@ -125,12 +126,27 @@ export const handlersS06 = (world: TestWorld, s: S06State): Record<string, Situa
   const { service } = world;
   const exec = async (input: Parameters<typeof service.execute>[0]) =>
     must(await service.execute(input));
+  const readinessCase = async () =>
+    (await service.list())
+      .filter(
+        (c) =>
+          c.origin.detector === 'cleaning_conflict' &&
+          c.refs.reservationIds.includes(BERGER) &&
+          c.expectedResolutionAt,
+      )
+      .sort((a, b) =>
+        (b.expectedResolutionAt ?? '').localeCompare(a.expectedResolutionAt ?? ''),
+      )[0];
   const snapshot = async (name: string) => {
     for (const [key, id, rsv] of [
       ['berger', s.bergerId, BERGER],
       ['hoffmann', s.smokeId, HOFFMANN],
     ] as const) {
-      const c = (await service.get(id)) as Case;
+      const c = (
+        key === 'berger'
+          ? ((await readinessCase()) ?? (await service.get(id)))
+          : await service.get(id)
+      ) as Case;
       s.snapshots[`${key}@${name}`] = c;
       s.views[`${key}@${name}`] = toGuestView(c, rsv, { data: service.data });
     }
@@ -185,6 +201,7 @@ export const handlersS06 = (world: TestWorld, s: S06State): Record<string, Situa
       });
       await exec({
         type: 'ExecuteAction',
+        proof: executionProof(lena),
         caseId: s.lateId,
         actor: lena,
         actionId: action?.id ?? '',
@@ -201,6 +218,16 @@ export const handlersS06 = (world: TestWorld, s: S06State): Record<string, Situa
       await snapshot('10:20');
     },
     'S06 2026-11-28T10:45': async () => {
+      const readiness = await readinessCase();
+      if (!readiness) throw new Error('Expected separate cleaning-readiness problem');
+      await exec({
+        type: 'RecordGuestNotified',
+        caseId: readiness.id,
+        actor: lena,
+        reservationId: BERGER,
+        kind: 'update',
+        channel: 'chat',
+      });
       await exec({
         type: 'RecordGuestNotified',
         caseId: s.bergerId,
@@ -222,8 +249,9 @@ export const handlersS06 = (world: TestWorld, s: S06State): Record<string, Situa
       });
       await exec({
         type: 'ExecuteAction',
+        proof: executionProof(system),
         caseId: s.smokeId,
-        actor: bot,
+        actor: system,
         actionId: tip.case.actions.at(-1)?.id ?? '',
       });
       await exec({

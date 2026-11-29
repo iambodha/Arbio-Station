@@ -35,8 +35,8 @@ import { type Clock, iso } from '../shared/time.js';
  *   RuleSuggestion with a concrete config change. A lead approves (→ a new policy version) or
  *   rejects it.
  * - Acceptance unchanged ≥ autonomyAcceptanceThreshold over ≥ autonomyMinDecisions → an
- *   AutonomySuggestion. Only a lead promotes an action type to safe_auto (audited event and a
- *   new policy version). Denials are LearningPolicyEvaluated events, never silent.
+ *   AutonomySuggestion. Suggestions rank recommendations; authority expansion is denied
+ *   even for a lead. Denials are LearningPolicyEvaluated events, never silent.
  * - Approved rules are versioned config: applyPolicy(base, versions).
  * LearningState.version is the number of events in the stream (like Case.version).
  */
@@ -205,6 +205,12 @@ export const applyPolicy = (base: CoreConfig, versions: readonly PolicyVersion[]
     for (const change of v.changes) {
       switch (change.kind) {
         case 'action_tier':
+          // Historical learning is replayable, but can never widen current authority.
+          if (
+            ['safe_auto', 'one_tap', 'human_only'].indexOf(change.tier) <
+            ['safe_auto', 'one_tap', 'human_only'].indexOf(config.actions[change.actionType].tier)
+          )
+            break;
           config = {
             ...config,
             actions: {
@@ -430,35 +436,10 @@ export const decideLearning = (
         policyCheck(false, 'never_auto', `${cmd.actionType} always needs a person`);
         return ok(events);
       }
-      const version = nextVersion();
-      const pending = s.autonomySuggestions.find(
-        (a) => a.actionType === cmd.actionType && a.status === 'pending',
-      );
-      policyCheck(true, 'lead_promotes', cmd.reason);
-      emit(
-        'ActionTypePromoted',
-        {
-          actionType: cmd.actionType,
-          fromTier: from,
-          toTier: 'safe_auto',
-          version,
-          reason: cmd.reason,
-        },
-        staffId,
-      );
-      emit(
-        'PolicyVersionPublished',
-        {
-          policy: {
-            version,
-            createdAt: iso(now),
-            approvedBy: staffId ?? '',
-            changes: [{ kind: 'action_tier', actionType: cmd.actionType, tier: 'safe_auto' }],
-            reason: cmd.reason,
-            origin: { kind: 'autonomy_promotion', ref: pending?.id ?? cmd.actionType },
-          },
-        },
-        staffId,
+      policyCheck(
+        false,
+        'learning_cannot_expand_authority',
+        'Learning may rank recommendations; a separate reviewed policy change is required to expand authority',
       );
       return ok(events);
     }

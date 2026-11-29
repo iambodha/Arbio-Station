@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor } from '../src/domain/common.js';
 import type { CaseEvent } from '../src/domain/events.js';
 import { expectNoCodes } from './agent/agent-fixtures.js';
+import { executionProof } from './execution-proof.js';
 import {
   lena,
   makeWorld,
@@ -118,7 +119,13 @@ describe('ReleaseBackupCode: a backup code only for the verified guest, in the b
   it('staff, bots and the system cannot release it through ExecuteAction', async () => {
     const world = await makeWorld();
     const { caseId, actionId } = await approvedRelease(world, ANNA);
-    const r = await run(world, { type: 'ExecuteAction', caseId, actor: lena, actionId });
+    const r = await run(world, {
+      type: 'ExecuteAction',
+      proof: executionProof(lena),
+      caseId,
+      actor: lena,
+      actionId,
+    });
     expect(policyEvents(r.events).map((e) => e.payload.rule)).toEqual([
       'release_only_to_verified_guest',
     ]);

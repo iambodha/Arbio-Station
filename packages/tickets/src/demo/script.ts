@@ -16,7 +16,7 @@ export type ExternalEventDraft = z.input<typeof ExternalEventInputSchema>;
 
 export type DemoIntake =
   | { readonly kind: 'guest_case'; readonly payload: GuestCaseInputDraft }
-  | { readonly kind: 'intent'; readonly payload: IntentDraft }
+  | { readonly kind: 'intent'; readonly payload: IntentDraft; readonly ticketExtractionId?: string }
   | { readonly kind: 'external_event'; readonly payload: ExternalEventDraft }
   /** A cleaning partner moves a job (partner email, parsed upstream). */
   | {
@@ -72,8 +72,10 @@ const intent = (
   kind: IntentDraft['kind'],
   occurredAt: string,
   details: IntentDraft['details'] = {},
+  ticketExtractionId?: string,
 ): DemoIntake => ({
   kind: 'intent',
+  ...(ticketExtractionId ? { ticketExtractionId } : {}),
   payload: {
     schemaVersion: 1,
     intentId,
@@ -364,6 +366,8 @@ export const DEMO_EVENT_MAP: Readonly<Record<string, readonly DemoIntake[]>> = {
       RSV.daniel,
       'guest_needs_backup_access',
       berlin('2026-11-28T23:47'),
+      {},
+      'demo-S02-2347',
     ),
   ],
   'S02 2026-11-28T23:52': [
@@ -383,9 +387,16 @@ export const DEMO_EVENT_MAP: Readonly<Record<string, readonly DemoIntake[]>> = {
     }),
   ],
   'S02 2026-11-29T00:15': [
-    intent('demo-S02-0015', RSV.daniel, 'guest_needs_backup_access', berlin('2026-11-29T00:15'), {
-      text: 'Found the key box in the bike room, needs the code.',
-    }),
+    intent(
+      'demo-S02-0015',
+      RSV.daniel,
+      'guest_needs_backup_access',
+      berlin('2026-11-29T00:15'),
+      {
+        text: 'Found the key box in the bike room, needs the code.',
+      },
+      'demo-S02-2347',
+    ),
   ],
   'S02 2026-11-29T00:40': [
     guestCase('demo-S02-0040', {

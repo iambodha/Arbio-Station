@@ -355,8 +355,38 @@ export const executeAction = (
         : 'Owner consent was not requested yet (Property Management only)',
     );
   }
+  if (!cmd.proof)
+    return deny(
+      draft,
+      'execute_action',
+      action,
+      'execution_proof_required',
+      'A receipt or typed human assertion is required; free text is not proof',
+    );
+  if (
+    cmd.proof.kind === 'human_assertion' &&
+    (!isStaff(actor) || cmd.proof.assertion.assertedBy !== actor.staffId)
+  )
+    return deny(
+      draft,
+      'execute_action',
+      action,
+      'assertion_actor_mismatch',
+      'Only the authenticated staff member may assert an effect',
+    );
+  if (
+    cmd.proof.kind === 'receipt' &&
+    (actor.source !== 'system' || cmd.proof.receipt.status !== 'completed')
+  )
+    return deny(
+      draft,
+      'execute_action',
+      action,
+      'receipt_not_completed',
+      'Only a worker may record a completed adapter receipt',
+    );
   return draft.approvedBy(approvingHuman(action, actor), () =>
-    executeApproved(draft, action, cmd.result ?? null),
+    executeApproved(draft, action, cmd.proof as NonNullable<typeof cmd.proof>),
   );
 };
 
@@ -364,10 +394,12 @@ export const executeAction = (
 const executeApproved = (
   draft: Draft,
   action: Action,
-  result: string | null,
+  proof: NonNullable<CommandOf<'ExecuteAction'>['proof']>,
 ): DomainError | null => {
   allow(draft, 'execute_action', action, `tier:${action.tier}`, 'All gates passed');
-  draft.emit('ActionExecuted', { actionId: action.id, result });
+  draft.emit('ActionAuthorized', { actionId: action.id });
+  draft.emit('ActionExecutionStarted', { actionId: action.id });
+  draft.emit('ActionExecutionConfirmed', { actionId: action.id, proof });
   releaseBlocked(draft, { kind: 'action', ref: action.id }, `Action ${action.id} was executed`);
 
   const p = action.params;

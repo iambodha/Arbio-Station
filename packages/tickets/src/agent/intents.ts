@@ -12,7 +12,6 @@ import { type Category, GUEST_OWNER_TEAM } from '../domain/enums.js';
 import { type DomainError, domainError } from '../domain/errors.js';
 import { type Intent, type IntentKind, IntentSchema } from '../domain/intent.js';
 import type { Reason, SourceRef } from '../domain/priority.js';
-import { isTerminal } from '../domain/status.js';
 import { assessArrivalReadiness, assessLateCheckout } from '../jobs/cleaning-rules.js';
 import { buildingsWithOpenIncidents } from '../priority/occupancy.js';
 import { formatLocal, formatLocalDate, reason, source } from '../priority/text.js';
@@ -75,26 +74,6 @@ const RESERVATION_SCOPED: readonly Category[] = ['relocation', 'compensation', '
 /** Root ticket of a ticket id (root or subticket). */
 export const rootTicketOf = (tickets: readonly Case[], ticketId: string): Case | undefined =>
   tickets.find((t) => t.id === ticketId || t.subtickets.some((s) => s.id === ticketId));
-
-/** The open ticket this guest is most likely talking about. */
-const openTicketFor = (tickets: readonly Case[], reservationId: string): Case | undefined =>
-  [...tickets]
-    .filter((t) => !isTerminal(t.status) && t.refs.reservationIds.includes(reservationId))
-    .sort(
-      (a, b) =>
-        Number(
-          b.affectedReservations.some(
-            (r) => r.reservationId === reservationId && r.relation === 'reporter',
-          ),
-        ) -
-          Number(
-            a.affectedReservations.some(
-              (r) => r.reservationId === reservationId && r.relation === 'reporter',
-            ),
-          ) ||
-        b.updatedAt.localeCompare(a.updatedAt) ||
-        a.id.localeCompare(b.id),
-    )[0];
 
 const newTicketFor = (
   intent: Intent,
@@ -738,14 +717,12 @@ export const mapIntent = (
       );
     }
     ticket = found;
-  } else {
-    ticket = openTicketFor(input.tickets, reservation.resourceId) ?? null;
   }
   if (!ticket && NEEDS_TICKET.includes(intent.kind)) {
     return err(
       domainError(
         'UNKNOWN_TICKET',
-        `${intent.kind} needs an open ticket for ${reservation.resourceId}`,
+        `${intent.kind} requires clarification: name a ticket for ${reservation.resourceId}`,
       ),
     );
   }
@@ -813,6 +790,13 @@ export const intentFactCommands = (
     return err(
       domainError('RESERVATION_NOT_IN_CASE', `${intent.reservationId} is not part of ${ticket.id}`),
     );
+  }
+  if (
+    NEEDS_TICKET.includes(intent.kind) &&
+    intent.ticketId !== ticket.id &&
+    !ticket.subtickets.some((t) => t.id === intent.ticketId)
+  ) {
+    return err(domainError('UNKNOWN_TICKET', 'Clarification required: name the affected ticket'));
   }
   const actor = { source: 'bot' as const, botId: intent.botId };
   const moveAction = [...ticket.actions]
