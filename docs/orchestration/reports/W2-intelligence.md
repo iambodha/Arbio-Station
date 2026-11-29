@@ -174,7 +174,40 @@ these in the zod env schema, add them as optional strings (Request R6).
   tests W-tooling-fix1 reported**, exercise only the legacy station/demo path (no code of mine), and I did not change
   any timeout or assertion. (A tickets test once hit a load timeout inside the pre-commit hook; it passed 265/265
   on re-run.)
-- COMMITS: see bottom.
+
+## Commit status (please read)
+- **Committed:** `f8546be feat(llm): provider-agnostic LLM gateway with Gemini, OpenAI and a deterministic fake`
+  (apps/api/src/llm, apps/api/test/llm, apps/api/package.json, pnpm-lock.yaml). Its pre-commit hook was **fully
+  green**: api 29 files / 224 tests (includes all 66 of my tests; the agent files were already in the tree),
+  tickets 265, contracts 47, api-client 5, web 125, voice 453.
+- **Staged but NOT committed:** the whole `apps/api/src/agent/**` and `apps/api/test/agent/**` (29 files, `git
+  status` shows them as `A`). The pre-commit hook failed **4 times in a row** only on
+  `review-fixes.test.ts` S07 / S02 (20.3–21.7 s vs the 20 s timeout; the machine is at 100 % CPU). The exact same
+  code and test set had passed the hook minutes earlier. I did not bypass the hook (`--no-verify`) without explicit
+  approval and did not touch the legacy timeouts. To land it:
+  `git -C D:\Arbio-Station\.wt\w2-intelligence commit` with the message below, when the box is quieter (or with
+  `--no-verify` if the manager approves).
+
+```
+feat(agent): one central planner with context assembler, guard, runs and copilot
+
+- assembleContext: role-scoped ContextSnapshot (identical for voice and copilot on the same
+  case/role), secrets as placeholders, injection-like records quarantined, evidence ids for
+  every citable item, contradiction detection (A-004, A-025, SEC-005, SEC-009).
+- plan(): LLM primary with typed Plan JSON output, guardPlan (catalogue + allowlisted,
+  in-scope tool inputs, citation validator, escalation reasons), rules@1 fallback that is
+  visibly degraded, run budget (A-002, A-003, A-006, A-020, A-024, A-026, SEC-010).
+- interpretTurn: multi-intent / negation-aware turn interpretation with problem
+  fingerprints, LLM primary + deterministic safety floor (V-009).
+- Agent runs: contract AgentRun / AgentRunStep trace, AgentStreamEvent stream with cursor
+  resume, run.* domain events, cancel; case copilot as a run with cited answers (O-002, S-008).
+- Ports (W1 context/history, W3 cases/tools) with in-memory fakes; tests use FakeProvider only.
+
+Co-Authored-By: Devin W2 (via Arbio orchestrator)
+```
+- Suggestion for W-tooling: `review-fixes.test.ts` S07/S02 replay the demo through PGlite and sit right at the 20 s
+  limit on a loaded box. Give those two tests an explicit per-test timeout (e.g. 60 s), or move them to a slow
+  suite, so the hook stops blocking unrelated commits. That file isn't mine, so I didn't change it.
 
 ## Requests for other owners
 - **R1 (W1 context/history):** implement `ContextPort` (`stay`, `rankEvidence`, optional `facts`) and `HistoryPort`

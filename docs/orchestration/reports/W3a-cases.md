@@ -4,7 +4,7 @@ Agent: W3a-Codex. Worktree `D:\Arbio-Station\.wt\w3a-cases`, branch `rb/w3a-case
 
 ## Delivery and integration status
 
-Implemented the framework-independent operations domain and services, with a hardened legacy entry point. No routes, HTTP shell, v1 router, or API test helpers were edited. Nothing was pushed. Final verification/commit results are recorded below after completion.
+Implemented the framework-independent operations domain and services, with a hardened legacy entry point. No routes, HTTP shell, v1 router, or API test helpers were edited. Nothing was pushed. `pnpm verify` passed; Git staging was denied by the sandbox, so changes remain uncommitted for the manager.
 
 **This is a service-layer delivery, not a claim that the running legacy HTTP application has already migrated to the new aggregate.** New `/v1` routes still need wiring after Express lands. Legacy `Station` retains its existing ticket schema/process manager and local orchestration lock; its unsafe correlation, bot confirmation, synthetic execution, and execution-to-occupancy paths have been removed or blocked. The new case service has no process-local serialization lock.
 
@@ -91,7 +91,21 @@ New tests:
 
 Three scripted demo advances exceeded their existing 20-second test timeout under concurrent machine load (observed 25.7/41.6 seconds in `review-fixes.test.ts`, 21.2 seconds in `demo.test.ts`). Their individual limits are now 120 seconds; assertions are unchanged. This is separate from the already-existing 120-second database hook timeout.
 
-Final results will be appended after the full workspace command and commits finish. Earlier checks already passed all 265 migrated legacy ticket tests, 11 upcast tests, canonical contract checks (47 tests), and the new service/real-Station regression suites. No tests make a paid LLM/provider call.
+Final `pnpm verify`: **PASS, exit code 0** on Node 22.23.2 / pnpm 10.30.3. This includes script syntax checks, every workspace build, typechecks, lint, and all tests:
+
+| Workspace | Test files | Tests |
+| --- | ---: | ---: |
+| contracts | 4 | 47 |
+| tickets | 38 | 276 |
+| API | 24 | 173 |
+| api-client | 1 | 5 |
+| web | 22 | 125 |
+| voice | 47 | 453 |
+| **Total** | **136** | **1,079** |
+
+API output: `Test Files 24 passed (24)`, `Tests 173 passed (173)`; duration 289.42 seconds under shared machine load. Voice output: `47 passed`, `453 passed`. The existing 265 ticket tests remain enabled, plus 11 new replay tests. The API adds 14 service tests and one actual Station probe.
+
+Additional checks: `pnpm --filter @arbio-station/contracts check` passed (47 tests); `pnpm --filter @arbio-station/tickets check` passed (276 tests); `git diff --check` passed. Protected-route/helper/contract/OpenAPI/lockfile diffs are empty. No tests make a paid LLM/provider call. Automatic approval review blocked deleting temporary tooling, so it was safely retained under ignored `node_modules/.cache-w3a-verification/`. The successful full verification log is `node_modules/.cache-w3a-verification/verify-pass.log`; the root source diff contains no temporary cache files.
 
 ## Contract/dependency changes
 
@@ -125,6 +139,8 @@ fatal: Unable to create 'D:/Arbio-Station/integration/.git/worktrees/w3a-cases/i
 ```
 
 Per the brief's sandbox rule, changes are left in the worktree for the manager to commit. No attempt was made to bypass the denied index write. No branch was changed and nothing was pushed.
+
+Suggested commit split: ticket domain/replay/legacy test migration, then API services/read models/legacy Station hardening. Required footer for either commit: `Co-Authored-By: W3a-Codex (via Arbio orchestrator)`.
 
 ## S1 defect disposition
 
