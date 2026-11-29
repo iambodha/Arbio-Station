@@ -11,7 +11,11 @@ import {
   evolve,
   type GuestLanguage,
   guestQuestionOf,
+  guestRequestView,
+  type IntentKind,
+  isGuestRequestKind,
   type PmsAdapter,
+  type RequestLanguage,
   type StationEvent,
   toGuestView,
 } from '@arbio-station/tickets';
@@ -126,51 +130,90 @@ export const guestTimelineOf = (
   return { history, notices };
 };
 
-const REQUEST_ACTION: Readonly<Record<GuestRequestKind, string>> = {
-  guest_requests_late_checkout: 'approve_late_checkout',
-  guest_requests_early_checkin: 'approve_early_checkin',
-  guest_requests_extension: 'extend_stay',
-};
+export const isRequestKind = (kind: string): kind is GuestRequestKind =>
+  isGuestRequestKind(kind as IntentKind);
 
-export const isRequestKind = (kind: string): kind is GuestRequestKind => kind in REQUEST_ACTION;
+/** One request as the guest sees it (core templates only, in `lang`). */
+export const guestRequestOf = (
+  e: Extract<StationEvent, { type: 'GuestIntentReceived' }>,
+  tickets: readonly Case[],
+  lang: RequestLanguage,
+): GuestRequest | null => {
+  const kind = e.payload.kind;
+  if (!isGuestRequestKind(kind)) return null;
+  const ticket = e.payload.ticketId
+    ? (tickets.find((t) => t.id === e.payload.ticketId) ?? null)
+    : null;
+  const details = e.payload.details ?? {};
+  const view = guestRequestView(
+    {
+      intentId: e.payload.intentId,
+      kind,
+      ticketId: e.payload.ticketId,
+      details,
+      check: e.payload.check ?? null,
+      occurredAt: new Date(e.occurredAt).toISOString(),
+    },
+    ticket,
+    lang,
+  );
+  return {
+    requestId: e.payload.intentId,
+    kind,
+    ticketId: e.payload.ticketId,
+    status: view.status,
+    details,
+    createdAt: new Date(e.occurredAt).toISOString(),
+    updatedAt: new Date(view.updatedAt).toISOString(),
+    title: view.title,
+    statusText: view.statusText,
+    reason: view.reason,
+    check: view.check,
+    alternative:
+      view.alternative && isGuestRequestKind(view.alternative.kind)
+        ? {
+            kind: view.alternative.kind,
+            details: view.alternative.details,
+            label: view.alternative.label,
+          }
+        : null,
+    timeline: view.timeline.map((x) => ({ ...x, at: new Date(x.at).toISOString() })),
+  };
+};
 
 /** GET /guest/requests: what the guest asked for (station stream) and where it stands. */
 export const guestRequestsOf = (
   station: readonly StationEvent[],
   tickets: readonly Case[],
   reservationId: string,
+  lang: RequestLanguage = 'en',
 ): GuestRequest[] => {
   const out: GuestRequest[] = [];
   for (const e of station) {
     if (e.type !== 'GuestIntentReceived' || e.payload.reservationId !== reservationId) continue;
-    const kind = e.payload.kind;
-    if (!isRequestKind(kind)) continue;
-    const ticket = e.payload.ticketId
-      ? tickets.find((t) => t.id === e.payload.ticketId)
-      : undefined;
-    const actions = (ticket?.actions ?? []).filter(
-      (a) =>
-        a.type === REQUEST_ACTION[kind] &&
-        (a.params.reservationId === undefined || a.params.reservationId === reservationId),
-    );
-    const latest = actions.at(-1);
-    const status: GuestRequest['status'] =
-      latest?.state === 'approved' || latest?.state === 'executed'
-        ? 'approved'
-        : latest?.state === 'rejected'
-          ? 'declined'
-          : 'received';
-    out.push({
-      requestId: e.payload.intentId,
-      kind,
-      ticketId: e.payload.ticketId,
-      status,
-      details: e.payload.details ?? {},
-      createdAt: new Date(e.occurredAt).toISOString(),
-      updatedAt: new Date(
-        latest?.executedAt ?? latest?.decidedAt ?? ticket?.updatedAt ?? e.occurredAt,
-      ).toISOString(),
-    });
+    const request = guestRequestOf(e, tickets, lang);
+    if (request) out.push(request);
   }
   return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 };
+
+/**
+ * In-app notifications for request changes (GET /guest/notifications): one per status the
+ * guest has not seen yet (approved, declined, done). Ids are stable per request and status.
+ */
+export const requestNotificationsOf = (
+  requests: readonly GuestRequest[],
+): Omit<GuestNotification, 'read'>[] =>
+  requests.flatMap((r) =>
+    r.status === 'approved' || r.status === 'declined' || r.status === 'done'
+      ? [
+          {
+            id: `request:${r.requestId}:${r.status}`.slice(0, 300),
+            at: r.updatedAt,
+            ticketId: r.ticketId,
+            kind: r.status === 'approved' || r.status === 'done' ? 'resolution' : 'update',
+            text: `${r.title ?? ''}: ${r.statusText ?? ''}`.replace(/^: /, ''),
+          } as const,
+        ]
+      : [],
+  );

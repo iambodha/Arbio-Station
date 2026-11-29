@@ -297,6 +297,7 @@ export interface GuestIntentInput {
   readonly intentId: string;
   readonly kind: IntentKind;
   readonly ticketId?: string;
+  /** GuestRequestDetails for requests; `text` (≤ 1000) only for an "other" item. */
   readonly details?: Record<string, unknown>;
 }
 
@@ -304,7 +305,12 @@ export interface GuestIntentResult {
   readonly accepted: true;
   readonly duplicate: boolean;
   readonly ticketId: string | null;
+  /** Additive: for requests, the request as it now stands (instant check, status, timeline). */
+  readonly request?: GuestRequest | null;
 }
+
+/** Guest-facing template language for request texts. */
+export type GuestTextLanguage = 'en' | 'de' | 'it' | 'fr';
 
 export type GuestClient = ReturnType<typeof createGuestClient>;
 
@@ -329,8 +335,13 @@ export const createGuestClient = (opts: HttpOptions & { readonly token: string }
       ).data,
     report: async (body: GuestReportRequest) =>
       (await http<GuestReportResult>({ method: 'POST', path: '/guest/reports', body })).data,
-    requests: async () =>
-      (await http<{ requests: GuestRequest[] }>({ method: 'GET', path: '/guest/requests' })).data,
+    requests: async (lang?: GuestTextLanguage) =>
+      (
+        await http<{ requests: GuestRequest[] }>({
+          method: 'GET',
+          path: `/guest/requests${lang ? toQuery({ lang }) : ''}`,
+        })
+      ).data,
     notifications: async () =>
       (
         await http<{ notifications: GuestNotification[] }>({
@@ -356,8 +367,14 @@ export const createGuestClient = (opts: HttpOptions & { readonly token: string }
           ...(fileName ? { headers: { 'x-file-name': encodeURIComponent(fileName) } } : {}),
         })
       ).data,
-    intent: async (body: GuestIntentInput) =>
-      (await http<GuestIntentResult>({ method: 'POST', path: '/guest/intents', body })).data,
+    intent: async (body: GuestIntentInput, lang?: GuestTextLanguage) =>
+      (
+        await http<GuestIntentResult>({
+          method: 'POST',
+          path: `/guest/intents${lang ? toQuery({ lang }) : ''}`,
+          body,
+        })
+      ).data,
     /**
      * The one response that carries a code. Show it to the guest on screen only: never put it
      * into an LLM prompt, a transcript, a log or storage.

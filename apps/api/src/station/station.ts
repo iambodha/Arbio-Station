@@ -16,8 +16,10 @@ import {
   CODE_RELEASE_ACTIONS,
   type CommandInput,
   type CoreConfig,
+  checkGuestRequest,
   checkRepair,
   createRulePlanner,
+  GUEST_REQUEST_KINDS,
   type DecisionCard,
   DecisionSchema,
   type DomainError,
@@ -52,8 +54,11 @@ import {
   type PlannerTrigger,
   type Proposal,
   type Result,
+  type RequestCheck,
+  type RequestDetails,
   reassessOnOccupancyChange,
   redactForEvent,
+  requestRunsOnItsOwn,
   rootTicketOf,
   runDecision,
   STATION_STREAM_ID,
@@ -62,6 +67,7 @@ import {
   type StationEventType,
   SYSTEM_ACTOR,
   stationEvent,
+  stepsToCommands,
   toGuestView,
   validateOccupancyChange,
 } from '@arbio-station/tickets';
@@ -450,7 +456,10 @@ export class Station {
    * with the guest's session (GuestIntentReceived), and the guest's statements become facts
    * as the guest. The reservation always comes from the guest token.
    */
-  guestIntent(guest: GuestActor, raw: unknown): Promise<Result<IntakeResult, DomainError>> {
+  guestIntent(
+    guest: GuestActor,
+    raw: unknown,
+  ): Promise<Result<IntakeResult & { readonly check: RequestCheck | null }, DomainError>> {
     return this.#serial(async () => {
       const parsed = IntentSchema.safeParse(raw);
       if (!parsed.success) return err(validation(parsed.error.issues));
@@ -458,28 +467,38 @@ export class Station {
         return err(domainError('FORBIDDEN', 'An intent is only for the guest’s own reservation'));
       }
       const result = await this.#intakeIntent(parsed.data, guest);
-      if (result.ok && !result.value.duplicate) {
-        await this.#recordStation(
-          'GuestIntentReceived',
-          {
-            intentId: parsed.data.intentId,
-            reservationId: guest.reservationId,
-            kind: parsed.data.kind,
-            ticketId: result.value.ticketId,
-            details: requestDetailsOf(parsed.data.details),
-          },
-          guest,
+      if (!result.ok) return result;
+      if (result.value.duplicate) {
+        // Asking twice shows the first answer again.
+        const first = (await this.stationEvents()).find(
+          (e) => e.type === 'GuestIntentReceived' && e.payload.intentId === parsed.data.intentId,
         );
-        await this.#project();
+        const check =
+          first?.type === 'GuestIntentReceived' ? (first.payload.check ?? null) : null;
+        return ok({ ...result.value, check });
       }
-      return result;
+      const check = result.value.check ?? null;
+      await this.#recordStation(
+        'GuestIntentReceived',
+        {
+          intentId: parsed.data.intentId,
+          reservationId: guest.reservationId,
+          kind: parsed.data.kind,
+          ticketId: result.value.ticketId,
+          details: requestDetailsOf(parsed.data.details),
+          ...(check ? { check } : {}),
+        },
+        guest,
+      );
+      await this.#project();
+      return ok({ ...result.value, check });
     });
   }
 
   async #intakeIntent(
     raw: unknown,
     guest: GuestActor | null,
-  ): Promise<Result<IntakeResult, DomainError>> {
+  ): Promise<Result<IntakeResult & { readonly check?: RequestCheck | null }, DomainError>> {
     const parsed = IntentSchema.safeParse(raw);
     if (!parsed.success) return err(validation(parsed.error.issues));
     const intent = parsed.data;
@@ -488,8 +507,28 @@ export class Station {
     if (seen) return ok({ ticketId: seen.ticketId, duplicate: true, proposalIds: [] });
 
     const { svc, config } = await this.#service();
+    // Guest requests: Station's instant answer, from the same feasibility check as the proposal.
+    let check: RequestCheck | null = null;
+    if (GUEST_REQUEST_KINDS.includes(intent.kind)) {
+      const checked = checkGuestRequest(
+        intent,
+        await this.#input(svc, config, { kind: 'intent', intent }),
+      );
+      if (!checked.ok) return checked;
+      check = checked.value;
+    }
     const mapped = await this.#mapIntent(svc, config, intent, guest);
     if (!mapped.ok) return mapped;
+    // A lead let Station approve feasible requests of this kind on its own: no card.
+    if (requestRunsOnItsOwn(mapped.value, check, config)) {
+      const ticketId = await this.#applyOnItsOwn(svc, mapped.value);
+      if (ticketId) {
+        await this.#afterWrite();
+        await this.#receipt(key, 'intent', ticketId);
+        await this.#project();
+        return ok({ ticketId, duplicate: false, proposalIds: [], check });
+      }
+    }
     const [proposal = mapped.value] = await this.#refine(svc, config, { kind: 'intent', intent }, [
       mapped.value,
     ]);
@@ -501,7 +540,42 @@ export class Station {
     await this.#afterWrite();
     await this.#receipt(key, 'intent', ticketId);
     await this.#project();
-    return ok({ ticketId, duplicate: false, proposalIds });
+    return ok({ ticketId, duplicate: false, proposalIds, check });
+  }
+
+  /**
+   * Carries out a feasible guest request a lead let Station handle on its own: opens the
+   * request ticket and proposes the (safe_auto) action as the planner; #afterWrite runs it.
+   * The core re-checks the policy: anything that no longer fits waits for a person.
+   */
+  async #applyOnItsOwn(svc: CaseService, proposal: Proposal): Promise<string | null> {
+    const opens = newTicketOf(proposal);
+    let target = proposal.ticketId
+      ? (rootTicketOf(await svc.list(), proposal.ticketId)?.id ?? null)
+      : null;
+    let bound = proposal;
+    if (opens) {
+      const opened = await svc.openOrAttach(opens, SYSTEM_ACTOR);
+      if (!opened.ok) return null;
+      target = opened.value.case.id;
+      bound = bindNewTicket(proposal, target);
+      await this.#receipt(`detector:${opens.dedupeKey}`, 'detector', target);
+    }
+    if (!target) return null;
+    const commands = stepsToCommands(bound.steps, {
+      tickets: await svc.list(),
+      actor: { source: 'bot', botId: this.#planner.id },
+      ids: this.#deps.ids,
+    });
+    if (!commands.ok) return target;
+    for (const command of commands.value) {
+      const r = await svc.execute(command);
+      if (!r.ok) {
+        this.#deps.logger.warn('request not carried out on its own', { errorCode: r.error.code });
+        break;
+      }
+    }
+    return target;
   }
 
   /** Technician notes, emails, device events, partner updates, new bookings, cancellations. */
@@ -1721,13 +1795,14 @@ export const hashAddress = (email: string): string =>
   createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
 
 /** The request details worth keeping for GET /guest/requests (times, dates, nights only). */
-const requestDetailsOf = (
-  details: Intent['details'],
-): { requestedTime?: string; requestedDate?: string; nights?: number } => {
-  const d = (details ?? {}) as Record<string, unknown>;
+/** Request details for the station stream: times, dates, nights and the item; never free text. */
+const requestDetailsOf = (details: Intent['details']): RequestDetails => {
+  const d = details ?? {};
   return {
-    ...(typeof d.requestedTime === 'string' ? { requestedTime: d.requestedTime } : {}),
-    ...(typeof d.requestedDate === 'string' ? { requestedDate: d.requestedDate } : {}),
+    ...(d.requestedTime ? { requestedTime: d.requestedTime } : {}),
+    ...(d.requestedDate ? { requestedDate: d.requestedDate } : {}),
     ...(typeof d.nights === 'number' ? { nights: d.nights } : {}),
+    ...(d.untilDate ? { untilDate: d.untilDate } : {}),
+    ...(d.item ? { item: d.item } : {}),
   };
 };
