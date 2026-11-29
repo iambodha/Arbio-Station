@@ -46,7 +46,11 @@ describe('mapIntent: bots send intents, the core maps them to proposals', () => 
       const details =
         kind === 'guest_requests_late_checkout' || kind === 'guest_requests_early_checkin'
           ? { requestedTime: '12:00' }
-          : {};
+          : kind === 'guest_requests_item'
+            ? { item: 'baby_cot' as const }
+            : kind === 'guest_requests_cleaning'
+              ? { requestedDate: '2026-11-29' }
+              : {};
       const r = mapIntent(intent(kind, ANNA, { ticketId: anna.id, details }), input);
       const p = must(r);
       expect(ProposalSchema.parse(p), kind).toEqual(p);
