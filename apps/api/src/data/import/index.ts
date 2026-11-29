@@ -10,6 +10,7 @@ export {
   PACK_FILE_NAMES,
   PackPathError,
   packFilePath,
+  resolvePackFile,
 } from './importer.js';
 export type { ArbioPack } from './pack-types.js';
 export {

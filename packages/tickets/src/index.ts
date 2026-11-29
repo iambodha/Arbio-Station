@@ -74,7 +74,7 @@ export {
   subticketRef,
 } from './core/tree.js';
 export { createArbioDataSource, isActiveReservation } from './data/in-memory.js';
-export { DataPackError, loadArbioDataSource, loadArbioPack } from './data/load.js';
+export { DataPackError, loadArbioDataSource, loadArbioPack, parseArbioPack } from './data/load.js';
 export type { ArbioDataSource, ResolvedUnit, StayInWindow } from './data/source.js';
 export { detectCleanerDayOff } from './detectors/cleaner-day-off.js';
 export { detectCleaningConflicts } from './detectors/cleaning-conflict.js';

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { loadArbioPack } from '@arbio-station/tickets';
+import { parseArbioPack } from '@arbio-station/tickets';
 import type { AccessSecretCipher } from '../../db/access-secrets.js';
 import type { Db } from '../../db/client.js';
 import {
@@ -87,28 +87,48 @@ export class PackPathError extends Error {
   }
 }
 
+const assertInside = (root: string, path: string): void => {
+  const rel = relative(root, path);
+  if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) throw new PackPathError();
+};
+
 /**
- * Resolves a pack file inside `dataDir` and refuses anything that would land outside it
- * (`..` segments, absolute names, other drives), so only files of the pack directory are read.
+ * Resolves a pack file inside `dataDir` lexically and refuses anything that would land outside
+ * it (`..` segments, absolute names, other drives). See `resolvePackFile` for the symlink check.
  */
 export const packFilePath = (dataDir: string, name: string): string => {
   const root = resolve(dataDir);
   const path = resolve(root, name);
-  const rel = relative(root, path);
-  if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) throw new PackPathError();
+  assertInside(root, path);
   return path;
 };
 
-const readChecksums = async (dir: string) => {
+/**
+ * The real path of a pack file, symlink-safe: the lexical check above, then `realpath` of both
+ * the data directory and the file, and the real file must still be inside the real directory
+ * (a symlink in the pack pointing elsewhere is refused). The returned path is the one to read.
+ */
+export const resolvePackFile = async (dataDir: string, name: string): Promise<string> => {
+  const lexical = packFilePath(dataDir, name);
+  const root = await realpath(resolve(dataDir));
+  const real = await realpath(lexical);
+  assertInside(root, real);
+  return real;
+};
+
+/** Reads every pack file once through `resolvePackFile`; checksums and parsing use these bytes. */
+const readPackFiles = async (dir: string) => {
   const files: Record<string, { sha256: string; bytes: number }> = {};
+  const json: Record<string, unknown> = {};
   for (const name of PACK_FILE_NAMES) {
-    const bytes = await readFile(packFilePath(dir, name));
+    const bytes = await readFile(await resolvePackFile(dir, name));
     files[name] = { sha256: `sha256:${createHashHex(bytes)}`, bytes: bytes.length };
+    json[name] = JSON.parse(bytes.toString('utf8'));
   }
   const packChecksum = `sha256:${sha256Hex(
     PACK_FILE_NAMES.map((n) => `${n}=${files[n]?.sha256 ?? ''}`).join('\n'),
   )}`;
-  return { files, packChecksum };
+  return { files, packChecksum, pack: parseArbioPack(json) };
 };
 
 /** sha256 of the raw bytes (not decoded text), so CRLF/LF differences show up. */
@@ -146,8 +166,8 @@ const checkReferences = (pack: ArbioPack, warnings: string[]): ArbioPack => {
  */
 export const importArbioPack = async (db: Db, options: ImportOptions): Promise<ImportReport> => {
   const warnings: string[] = [];
-  const { files, packChecksum } = await readChecksums(options.dataDir);
-  const original = checkReferences(await loadArbioPack(options.dataDir), warnings);
+  const { files, packChecksum, pack } = await readPackFiles(options.dataDir);
+  const original = checkReferences(pack, warnings);
   const meta = original.meta as Record<string, unknown>;
   const organisationId = typeof meta.organisationId === 'string' ? meta.organisationId : '';
   const tenantId = tenantIdFromOrganisationId(organisationId);
