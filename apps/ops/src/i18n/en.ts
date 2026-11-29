@@ -147,6 +147,7 @@ export const en = {
   'time.minutes': '{n}m',
   'time.hours': '{n}h',
   'time.days': '{n}d',
+  'sla.in': 'in',
   'sla.overdue': 'overdue',
 
   'actor.guest': 'The guest',

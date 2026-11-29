@@ -149,6 +149,7 @@ export const de: Record<MessageKey, string> = {
   'time.minutes': '{n} Min.',
   'time.hours': '{n} Std.',
   'time.days': '{n} T.',
+  'sla.in': 'in',
   'sla.overdue': 'überfällig',
 
   'actor.guest': 'Der Gast',

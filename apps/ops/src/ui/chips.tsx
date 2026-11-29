@@ -1,6 +1,6 @@
 import type { CaseStatus, NextActor, Priority, SubticketStatus } from '@arbio-station/tickets';
-import { label, nextActorText, sla } from '../i18n/format';
-import { useT } from '../i18n/i18n';
+import { label, nextActorText, sla, stamp } from '../i18n/format';
+import { useLocale, useT } from '../i18n/i18n';
 
 const PRI: Record<Priority, string> = {
   urgent: 'bg-[var(--ark-red)] text-white',
@@ -58,13 +58,19 @@ export function NextActorChip({ actor, names, withReason = false }: { actor: Nex
 
 const SLA_COLOR = { none: '', amber: 'text-[var(--ark-amber)]', red: 'text-[var(--ark-red)]' } as const;
 
+/** Due time as a clock time ("23:00", or "Mon 09:00" on another day) plus the time left or overdue. */
 export function SlaCell({ dueAt, now }: { dueAt: string | null; now: Date }) {
   const t = useT();
+  const loc = useLocale();
   const s = sla(dueAt, now);
+  if (!dueAt || s.text === '—') return <span className="font-mono tabular-nums">—</span>;
+  const left = Math.abs(Date.parse(dueAt) - now.getTime());
+  const mins = Math.round(left / 60_000);
+  const rel = mins < 60 ? t('time.minutes', { n: mins }) : mins < 1440 ? t('time.hours', { n: Math.round(mins / 60) }) : t('time.days', { n: Math.round(mins / 1440) });
   return (
-    <span className={`font-mono tabular-nums ${SLA_COLOR[s.tone]}`} title={s.overdue ? t('sla.overdue') : undefined}>
-      {s.text}
-      {s.overdue && <span className="sr-only"> {t('sla.overdue')}</span>}
+    <span className={`whitespace-nowrap tabular-nums ${SLA_COLOR[s.tone]}`} title={new Date(dueAt).toLocaleString()}>
+      <span className="font-mono">{stamp(dueAt, loc, now)}</span>
+      <span className="text-[var(--ark-text-subtle)]"> · {s.overdue ? `${t('sla.overdue')} ${rel}` : `${t('sla.in')} ${rel}`}</span>
     </span>
   );
 }
