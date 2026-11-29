@@ -136,16 +136,23 @@ export const AuthUserSchema = component(
   }),
   'Better Auth user (staff account).',
 );
+export const TwoFactorMethodSchema = component(
+  'TwoFactorMethod',
+  z.enum(['totp', 'vonage_email']),
+  'Second-factor verification method (authenticator TOTP or Vonage Verify v2 email OTP).',
+);
+export type TwoFactorMethod = z.infer<typeof TwoFactorMethodSchema>;
 export const SignInEmailResponseSchema = component(
   'SignInEmailResponse',
   z.union([
     z
       .object({
         twoFactorRedirect: z.literal(true),
-        twoFactorMethods: z.array(z.literal('totp')),
+        twoFactorMethods: z.array(TwoFactorMethodSchema),
+        preferredTwoFactorMethod: TwoFactorMethodSchema.optional(),
       })
       .describe(
-        'TOTP-enrolled: no session yet; the twoFactorChallenge cookie is set. POST /v1/auth/two-factor/verify-totp.',
+        '2FA-enrolled: no session yet; the twoFactorChallenge cookie is set. Continue with verifyTotp or (when vonage_email is advertised) sendVonageTwoFactor + verifyVonageTwoFactor.',
       ),
     z
       .object({ redirect: z.boolean(), user: AuthUserSchema })
@@ -190,6 +197,35 @@ export const VerifyTotpRequestSchema = component(
   z.strictObject({ code: z.string().regex(/^\d{6}$/) }),
   'TOTP code. Trusted devices are disabled: every sign-in needs a code.',
 );
+export const VonageChallengeSentSchema = component(
+  'VonageChallengeSent',
+  z.object({
+    sent: z.literal(true),
+    channel: z.literal('email'),
+    maskedTo: z.string().min(3).max(320),
+    expiresInSeconds: z.number().int().min(1),
+    resendAfterSeconds: z.number().int().min(0),
+    remainingSends: z.number().int().min(0),
+  }),
+  'Vonage Verify v2 OTP dispatched; neither the code nor the provider request_id leaves the server.',
+);
+export type VonageChallengeSent = z.infer<typeof VonageChallengeSentSchema>;
+export const VerifyVonageRequestSchema = component(
+  'VerifyVonageRequest',
+  z.strictObject({ code: z.string().regex(/^\d{6}$/) }),
+  '6-digit OTP delivered by Vonage Verify v2. Trusted devices are disabled.',
+);
+export const VonageStepUpVerifiedSchema = component(
+  'VonageStepUpVerified',
+  z.object({
+    verified: z.literal(true),
+    method: z.literal('vonage_email'),
+    verifiedAt: UtcTimestampSchema,
+    expiresAt: UtcTimestampSchema,
+  }),
+  'Fresh Vonage Verify v2 step-up confirmation bound to the current staff session.',
+);
+export type VonageStepUpVerified = z.infer<typeof VonageStepUpVerifiedSchema>;
 export const SuccessSchema = component(
   'Success',
   z.object({ success: z.literal(true) }),

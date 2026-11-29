@@ -21,7 +21,7 @@ info:
     - **Time** is ISO-8601 UTC with `Z` (`2026-11-28T09:00:00.000Z`). Stay dates/times are local to the property and always come with its IANA time zone. Money is integer minor units + ISO 4217 currency.
     - **Pagination**: `?cursor=&limit=` → `{ "data": [...], "meta": { "nextCursor": "..." | null, "limit": 50, "hasMore": true | false } }`. Cursors are opaque. Default limit 50, max 200. Single-resource responses stay bare objects.
     - **Errors**: RFC 9457 `application/problem+json` (`ProblemDetails`) with a stable snake_case `type` code (`ErrorType`). Clients branch on `type`. Validation errors list paths, never input values. Every response carries `X-Request-Id`.
-    - **Idempotency**: `Idempotency-Key` is REQUIRED on every non-GET call. The only exemptions are listed by operationId with their reason (`x-idempotency-exemption`): `signInEmail`, `verifyTotp` (credential exchange), `enableTwoFactor`, `getTotpUri` (responses carry the TOTP secret, which must not be stored for replay) and `signOut` (naturally idempotent). Same key + same body replays the original response (`Idempotency-Replayed: true`); same key + different body → 422 `idempotency_key_reused`; still running → 409 `idempotency_in_progress`. Conversation turns use `<turnId>:<revision>`; intake uses the source event id.
+    - **Idempotency**: `Idempotency-Key` is REQUIRED on every non-GET call. The only exemptions are listed by operationId with their reason (`x-idempotency-exemption`): `signInEmail`, `verifyTotp`, `sendVonageTwoFactor`, `verifyVonageTwoFactor`, `sendVonageStepUp`, `verifyVonageStepUp` (OTP dispatch / credential exchange), `enableTwoFactor`, `getTotpUri` (responses carry the TOTP secret, which must not be stored for replay) and `signOut` (naturally idempotent). Same key + same body replays the original response (`Idempotency-Replayed: true`); same key + different body → 422 `idempotency_key_reused`; still running → 409 `idempotency_in_progress`. Conversation turns use `<turnId>:<revision>`; intake uses the source event id.
     - **Concurrency**: case commands accept `If-Match: "<version>"` (ETag of GET /v1/cases/{caseId}); stale → 412 `version_conflict`. Invalid state-machine moves → 409 `invalid_transition`.
     - **Async work**: `202 Accepted` means durably stored and processing, never "done". Outcomes arrive as events (an action is only confirmed by a receipt or an explicit human assertion).
     - **Streams**: Server-Sent Events. Each frame has `id: <cursor>`, `event: <type>` and `data: {"id","type","occurredAt","data"}`. Resume with `Last-Event-ID` (or `?cursor=` on first connect); replay never re-runs actions; dedupe by `id`. Frames additionally carry eventId = id plus resource/action derived from the dotted type (change notices use data.eventType). Keep-alive comment every 15 s.
@@ -1894,6 +1894,245 @@ paths:
       x-mfa-required: false
       x-error-types:
         - bad_request
+        - forbidden
+        - insufficient_scope
+        - internal_error
+        - not_implemented
+        - rate_limited
+        - unauthenticated
+        - validation_failed
+  /v1/auth/two-factor/vonage/send:
+    post:
+      operationId: sendVonageTwoFactor
+      tags:
+        - auth
+      summary: Staff sign-in, send Vonage Verify v2 email OTP
+      description: Requires VONAGE_2FA_ENABLED=true and the twoFactorChallenge cookie from signInEmail.
+        Dispatches a 6-digit OTP via Vonage Verify v2 (email channel), cancels any superseded
+        request_id, and enforces resend cooldowns and per-challenge send caps.
+      security:
+        - twoFactorChallenge: []
+        - staffSession: []
+      responses:
+        "200":
+          description: Staff sign-in, send Vonage Verify v2 email OTP
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VonageChallengeSent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+      x-audience: staff
+      x-required-scopes: []
+      x-module: platform
+      x-idempotency: none
+      x-idempotency-exemption: "OTP challenge dispatch: authenticated only by the pre-session
+        twoFactorChallenge cookie (no principal yet) and rotates/supersedes the active Vonage
+        request_id."
+      x-mfa-required: false
+      x-error-types:
+        - adapter_unavailable
+        - forbidden
+        - insufficient_scope
+        - internal_error
+        - not_implemented
+        - rate_limited
+        - unauthenticated
+        - unprocessable
+  /v1/auth/two-factor/vonage/step-up/send:
+    post:
+      operationId: sendVonageStepUp
+      tags:
+        - auth
+      summary: Step-up re-verification, send Vonage Verify v2 email OTP
+      description: Requires an already MFA-verified staffSession and VONAGE_2FA_ENABLED=true. Triggers an
+        in-session Vonage Verify v2 email OTP challenge before high-risk operations.
+      security:
+        - staffSession: []
+      responses:
+        "200":
+          description: Step-up re-verification, send Vonage Verify v2 email OTP
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VonageChallengeSent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/UnprocessableContent"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+      x-audience: staff
+      x-required-scopes: []
+      x-module: platform
+      x-idempotency: none
+      x-idempotency-exemption: "OTP challenge dispatch: each invocation cancels the previous Vonage
+        request_id and sends a fresh single-use OTP with server-enforced cooldown."
+      x-mfa-required: true
+      x-error-types:
+        - adapter_unavailable
+        - forbidden
+        - insufficient_scope
+        - internal_error
+        - mfa_required
+        - not_implemented
+        - not_staff
+        - rate_limited
+        - unauthenticated
+        - unprocessable
+  /v1/auth/two-factor/vonage/step-up/verify:
+    post:
+      operationId: verifyVonageStepUp
+      tags:
+        - auth
+      summary: Step-up re-verification, verify Vonage Verify v2 email OTP
+      description: Requires an already MFA-verified staffSession and VONAGE_2FA_ENABLED=true. Verifies the
+        6-digit code with Vonage Verify v2 and issues a short-lived step-up grant bound to the
+        current session.
+      security:
+        - staffSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyVonageRequest"
+      responses:
+        "200":
+          description: Step-up re-verification, verify Vonage Verify v2 email OTP
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VonageStepUpVerified"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+      x-audience: staff
+      x-required-scopes: []
+      x-module: platform
+      x-idempotency: none
+      x-idempotency-exemption: "Credential exchange: single-use Vonage Verify v2 check that mints a
+        short-lived step-up grant cookie and must never be replayed."
+      x-mfa-required: true
+      x-error-types:
+        - adapter_unavailable
+        - bad_request
+        - conflict
+        - forbidden
+        - insufficient_scope
+        - internal_error
+        - mfa_required
+        - not_implemented
+        - not_staff
+        - rate_limited
+        - unauthenticated
+        - validation_failed
+  /v1/auth/two-factor/vonage/verify:
+    post:
+      operationId: verifyVonageTwoFactor
+      tags:
+        - auth
+      summary: Staff sign-in, verify Vonage Verify v2 email OTP
+      description: Requires VONAGE_2FA_ENABLED=true and the twoFactorChallenge cookie from signInEmail.
+        Checks the 6-digit code against Vonage Verify v2; on success consumes the challenge cookie
+        and issues a new MFA-verified staffSession cookie. Trusted devices are refused and account
+        lockout is shared across factors.
+      security:
+        - twoFactorChallenge: []
+        - staffSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyVonageRequest"
+      responses:
+        "200":
+          description: Staff sign-in, verify Vonage Verify v2 email OTP
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorVerified"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        default:
+          $ref: "#/components/responses/Problem"
+      x-audience: staff
+      x-required-scopes: []
+      x-module: platform
+      x-idempotency: none
+      x-idempotency-exemption: "Credential exchange: single-use Vonage Verify v2 check that consumes the
+        challenge cookie and issues an MFA-verified session cookie."
+      x-mfa-required: false
+      x-error-types:
+        - adapter_unavailable
+        - bad_request
+        - conflict
         - forbidden
         - insufficient_scope
         - internal_error
@@ -20799,13 +21038,15 @@ components:
             twoFactorMethods:
               type: array
               items:
-                type: string
-                const: totp
+                $ref: "#/components/schemas/TwoFactorMethod"
+            preferredTwoFactorMethod:
+              $ref: "#/components/schemas/TwoFactorMethod"
           required:
             - twoFactorRedirect
             - twoFactorMethods
-          description: "TOTP-enrolled: no session yet; the twoFactorChallenge cookie is set. POST
-            /v1/auth/two-factor/verify-totp."
+          description: "2FA-enrolled: no session yet; the twoFactorChallenge cookie is set. Continue with
+            verifyTotp or (when vonage_email is advertised) sendVonageTwoFactor +
+            verifyVonageTwoFactor."
         - type: object
           properties:
             redirect:
@@ -22047,6 +22288,12 @@ components:
         - language
         - translation
       description: Original text plus optional translation.
+    TwoFactorMethod:
+      type: string
+      enum:
+        - totp
+        - vonage_email
+      description: Second-factor verification method (authenticator TOTP or Vonage Verify v2 email OTP).
     TwoFactorVerified:
       type: object
       properties:
@@ -22302,6 +22549,16 @@ components:
         - code
       additionalProperties: false
       description: "TOTP code. Trusted devices are disabled: every sign-in needs a code."
+    VerifyVonageRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          pattern: ^\d{6}$
+      required:
+        - code
+      additionalProperties: false
+      description: 6-digit OTP delivered by Vonage Verify v2. Trusted devices are disabled.
     Visibility:
       type: string
       enum:
@@ -22310,6 +22567,56 @@ components:
         - restricted
         - secret
       description: Who may see a source/evidence item (D-011, SEC-005).
+    VonageChallengeSent:
+      type: object
+      properties:
+        sent:
+          type: boolean
+          const: true
+        channel:
+          type: string
+          const: email
+        maskedTo:
+          type: string
+          minLength: 3
+          maxLength: 320
+        expiresInSeconds:
+          type: integer
+          minimum: 1
+        resendAfterSeconds:
+          type: integer
+          minimum: 0
+        remainingSends:
+          type: integer
+          minimum: 0
+      required:
+        - sent
+        - channel
+        - maskedTo
+        - expiresInSeconds
+        - resendAfterSeconds
+        - remainingSends
+      description: Vonage Verify v2 OTP dispatched; neither the code nor the provider request_id leaves
+        the server.
+    VonageStepUpVerified:
+      type: object
+      properties:
+        verified:
+          type: boolean
+          const: true
+        method:
+          type: string
+          const: vonage_email
+        verifiedAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+        expiresAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+      required:
+        - verified
+        - method
+        - verifiedAt
+        - expiresAt
+      description: Fresh Vonage Verify v2 step-up confirmation bound to the current staff session.
     WaitingOn:
       type: string
       enum:

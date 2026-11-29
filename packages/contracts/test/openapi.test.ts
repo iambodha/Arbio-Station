@@ -240,7 +240,17 @@ describe('operations', () => {
   it('requires Idempotency-Key on every non-GET call except the explicit, justified allow-list', () => {
     // Exactly these, each justified in ADR 0005 (W0-fix1 amendment). Adding one is a reviewed decision.
     expect([...IDEMPOTENCY_EXEMPTIONS.keys()].sort()).toEqual(
-      ['enableTwoFactor', 'getTotpUri', 'signInEmail', 'signOut', 'verifyTotp'].sort(),
+      [
+        'enableTwoFactor',
+        'getTotpUri',
+        'sendVonageStepUp',
+        'sendVonageTwoFactor',
+        'signInEmail',
+        'signOut',
+        'verifyTotp',
+        'verifyVonageStepUp',
+        'verifyVonageTwoFactor',
+      ].sort(),
     );
     for (const reason of IDEMPOTENCY_EXEMPTIONS.values()) expect(reason.length).toBeGreaterThan(20);
     const exemptInSpec: string[] = [];
@@ -367,19 +377,35 @@ describe('operations', () => {
       expect(opOf(id).security, id).toEqual([{ staffSession: [] }]);
       expect(opOf(id)['x-mfa-required'], id).toBe(false);
     }
-    // The challenge cookie authorizes verifyTotp and nothing else.
+    // The challenge cookie authorizes only the 2FA challenge bootstrap endpoints (TOTP + Vonage).
     const challengeUsers = operations
       .filter(({ op }) => JSON.stringify(op.security).includes('twoFactorChallenge'))
-      .map(({ op }) => op.operationId);
-    expect(challengeUsers).toEqual(['verifyTotp']);
-    expect(OPERATIONS.filter((o) => o.twoFactorChallenge).map((o) => o.operationId)).toEqual([
-      'verifyTotp',
-    ]);
+      .map(({ op }) => op.operationId)
+      .sort();
+    expect(challengeUsers).toEqual(
+      ['sendVonageTwoFactor', 'verifyTotp', 'verifyVonageTwoFactor'].sort(),
+    );
+    expect(
+      OPERATIONS.filter((o) => o.twoFactorChallenge)
+        .map((o) => o.operationId)
+        .sort(),
+    ).toEqual(['sendVonageTwoFactor', 'verifyTotp', 'verifyVonageTwoFactor'].sort());
+    for (const id of ['sendVonageStepUp', 'verifyVonageStepUp']) {
+      expect(opOf(id).security, id).toEqual([{ staffSession: [] }]);
+      expect(opOf(id)['x-mfa-required'], id).toBe(true);
+    }
 
     // Both password-step outcomes parse; the enrolled one carries no session data.
     expect(
       SignInEmailResponseSchema.safeParse({ twoFactorRedirect: true, twoFactorMethods: ['totp'] })
         .success,
+    ).toBe(true);
+    expect(
+      SignInEmailResponseSchema.safeParse({
+        twoFactorRedirect: true,
+        twoFactorMethods: ['vonage_email', 'totp'],
+        preferredTwoFactorMethod: 'vonage_email',
+      }).success,
     ).toBe(true);
     const user = { id: 'u1', email: 'a@arbio-demo.test', name: 'A', twoFactorEnabled: false };
     expect(SignInEmailResponseSchema.safeParse({ redirect: false, user }).success).toBe(true);

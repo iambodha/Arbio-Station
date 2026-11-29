@@ -485,15 +485,19 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(allowed).toContain('last-event-id');
   });
 
-  it('/v1/auth/* is Better Auth: the six allowlisted endpoints, problem+json errors, same session', async () => {
+  it('/v1/auth/* is Better Auth: the allowlisted auth endpoints, problem+json errors, same session', async () => {
     expect(betterAuthOps.map((o) => o.operationId).sort()).toEqual(
       [
         'enableTwoFactor',
         'getAuthSession',
         'getTotpUri',
+        'sendVonageStepUp',
+        'sendVonageTwoFactor',
         'signInEmail',
         'signOut',
         'verifyTotp',
+        'verifyVonageStepUp',
+        'verifyVonageTwoFactor',
       ].sort(),
     );
     const account = await provision(t);

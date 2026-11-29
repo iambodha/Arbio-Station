@@ -1,3 +1,4 @@
+import type { Clock } from '@arbio-station/tickets';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
@@ -6,23 +7,27 @@ import type { Db } from '../db/client.js';
 import { authSchema } from '../db/schema.js';
 import type { Env } from '../env.js';
 import type { Logger } from '../logging/logger.js';
+import { VONAGE_VERIFY_PATH, vonageTwoFactor } from './vonage-two-factor.js';
+import { createLazyVonageVerifyClient, type VonageVerifyClient } from './vonage-verify.js';
 
 /**
- * Better Auth for staff: email + password, mandatory TOTP.
+ * Better Auth for staff: email + password + mandatory 2FA (Vonage Verify v2 Email OTP when
+ * `VONAGE_2FA_ENABLED=true`, or deterministic local TOTP when `VONAGE_2FA_ENABLED=false`).
  *
- * How 2FA is enforced (and why it cannot be bypassed):
- * - Every session row has `mfaVerified`, an additional field with input: false (no request
- *   can set it). A database hook sets it on creation: true only when the session is created
- *   by `/two-factor/verify-totp` (the sign-in challenge, or finishing enrolment), false for
- *   every other path (password sign-in of a not-yet-enrolled user, trusted device, …).
- * - Sessions are never cached in cookies (cookieCache off): each request reads the row.
- * - requireStaff (staff.ts) admits only sessions with mfaVerified = true.
- * - Trusted devices are refused (they would skip the TOTP step), 2FA cannot be disabled and
- *   backup codes / email OTP are not exposed (see AUTH_ROUTES in routes.ts).
+ * Unbypassable MFA enforcement architecture:
+ * - Every session row carries `mfaVerified` with `input: false` (clients can never supply it).
+ * - `databaseHooks.session.create.before` sets `mfaVerified = true` ONLY when created by
+ *   `/two-factor/verify-totp` or (when `VONAGE_2FA_ENABLED=true`) `/two-factor/vonage/verify`.
+ * - `databaseHooks.session.update.before` refuses any write touching `mfaVerified`.
+ * - `cookieCache` is disabled: every staff request checks the authoritative SQL session row.
+ * - `requireStaff` (staff.ts) admits only sessions with `mfaVerified === true`.
+ * - Trusted devices are disabled (`TRUST_DEVICE_DISABLED`), 2FA cannot be disabled via HTTP,
+ *   and only strictly allowlisted `/auth/*` routes are mounted (see `AUTH_ROUTES` in routes.ts).
  */
 
 export const AUTH_BASE_PATH = '/auth';
 export const TOTP_VERIFY_PATH = '/two-factor/verify-totp';
+const MFA_VERIFIED_PATHS: ReadonlySet<string> = new Set([TOTP_VERIFY_PATH, VONAGE_VERIFY_PATH]);
 /** Header the API sets (and strips from clients) with the resolved client IP for Better Auth. */
 export const CLIENT_IP_HEADER = 'x-arbio-client-ip';
 
@@ -34,6 +39,8 @@ export interface AuthOptions {
   readonly db: Db;
   readonly env: Env;
   readonly logger: Logger;
+  readonly clock?: Clock;
+  readonly vonageVerify?: VonageVerifyClient;
   /**
    * Server-side sign-up for provisioning (seed script, tests). The app's instance keeps it
    * off, and /auth/sign-up is not routed at all.
@@ -41,7 +48,14 @@ export interface AuthOptions {
   readonly allowSignUp?: boolean;
 }
 
-export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions) =>
+export const createAuth = ({
+  db,
+  env,
+  logger,
+  clock,
+  vonageVerify,
+  allowSignUp = false,
+}: AuthOptions) =>
   betterAuth({
     appName: 'Arbio Station',
     baseURL: env.betterAuthUrl,
@@ -95,7 +109,12 @@ export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions
       session: {
         create: {
           before: async (session, context) => ({
-            data: { ...session, mfaVerified: context?.path === TOTP_VERIFY_PATH },
+            data: {
+              ...session,
+              mfaVerified:
+                context?.path === TOTP_VERIFY_PATH ||
+                (env.vonage2faEnabled && context?.path === VONAGE_VERIFY_PATH),
+            },
           }),
         },
         update: {
@@ -106,7 +125,11 @@ export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path === TOTP_VERIFY_PATH && ctx.body?.trustDevice === true) {
+        if (
+          ctx.path &&
+          MFA_VERIFIED_PATHS.has(ctx.path) &&
+          (ctx.body as { trustDevice?: unknown } | undefined)?.trustDevice === true
+        ) {
           throw new APIError('BAD_REQUEST', {
             code: 'TRUST_DEVICE_DISABLED',
             message: 'Trusted devices are disabled: every sign-in needs a TOTP code',
@@ -119,6 +142,14 @@ export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions
         issuer: 'Arbio Station',
         totpOptions: { digits: 6, period: 30 },
         skipVerificationOnEnable: false,
+      }),
+      vonageTwoFactor({
+        env,
+        logger,
+        clock,
+        client: vonageVerify ?? createLazyVonageVerifyClient(env),
+        clientIpHeader: CLIENT_IP_HEADER,
+        isProvisioner: allowSignUp,
       }),
     ],
     logger: {

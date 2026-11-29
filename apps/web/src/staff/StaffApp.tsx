@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet } from 'react-router';
+import type { SignInResult, StaffTwoFactorMethod, VonageChallengeSentResult } from '@arbio-station/api-client';
 import { Button } from '../ui/Button';
 import { Divider } from '../ui/Divider';
 import { ErrorState } from '../ui/ErrorState';
@@ -10,19 +11,46 @@ import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLe
 import { MOCK_MODE, getClient, resetClient, isProblem } from './client';
 import type { LiveState } from './types';
 
-export type Session = { context?: import('./types').Actor['session']; name: string; initials: string; lead: boolean; demoMode: boolean };
+export type Session = {
+  context?: import('./types').Actor['session'];
+  name: string;
+  initials: string;
+  lead: boolean;
+  demoMode: boolean;
+  /** Reflects server-side `VONAGE_2FA_ENABLED` flag (no client env var required). */
+  vonage2faEnabled: boolean;
+};
 const SessionCtx = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionCtx)!;
 export const useOptionalSession = () => useContext(SessionCtx);
+
+type ChallengeState = {
+  methods: readonly StaffTwoFactorMethod[];
+  active: StaffTwoFactorMethod;
+  sent: VonageChallengeSentResult | null;
+  initialError: string | null;
+};
 
 type Gate =
   | { step: 'loading' }
   | { step: 'unavailable'; message: string }
   | { step: 'forbidden'; message: string }
   | { step: 'login' }
-  | { step: 'totp' }
+  | { step: 'two_factor'; challenge: ChallengeState }
   | { step: 'mfa_setup' }
   | { step: 'in'; session: Session };
+
+/** Maps typed backend 2FA error codes (Vonage Verify v2 + Better Auth TOTP) to actionable copy. */
+const friendlyTwoFactorError = (err: unknown): string => {
+  const code = errorCode(err);
+  if (code === 'INVALID_CODE') return 'Incorrect verification code. Check the code and try again.';
+  if (code === 'OTP_HAS_EXPIRED') return 'This code expired or reached its attempt limit. Request a new code.';
+  if (code === 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE') return 'Too many incorrect attempts. Request a new verification code.';
+  if (code === 'ACCOUNT_TEMPORARILY_LOCKED') return 'Too many failed attempts. Account temporarily locked for 15 minutes.';
+  if (code === 'CHALLENGE_CONTEXT_MISMATCH') return 'Your network changed during verification. Request a new code.';
+  if (errorStatus(err) === 429) return errorText(err) || 'Too many attempts. Wait a moment and try again.';
+  return errorText(err);
+};
 
 export function formatGuestLinkUrl(origin: string, reservationId: string, token: string): string {
   return `${origin.replace(/\/$/, '')}/s/${encodeURIComponent(reservationId)}#t=${encodeURIComponent(token)}`;
@@ -40,13 +68,24 @@ export default function StaffApp() {
   const check = useCallback(async () => {
     if (MOCK_MODE) {
       const a = await getClient().me();
-      setGate({ step: 'in', session: { name: a.name, initials: a.initials, lead: true, demoMode: false } });
+      setGate({ step: 'in', session: { name: a.name, initials: a.initials, lead: true, demoMode: false, vonage2faEnabled: false } });
       return;
     }
     try {
       const a = await getClient().me();
+      const authSession = await staff.auth.getSession().catch(() => null);
       const actor = a.session?.actor;
-      setGate({ step: 'in', session: { context: a.session, name: a.name, initials: a.initials, lead: actor?.kind === 'staff' && isLead(actor.roles), demoMode: a.session?.runtime.demo === true } });
+      setGate({
+        step: 'in',
+        session: {
+          context: a.session,
+          name: a.name,
+          initials: a.initials,
+          lead: actor?.kind === 'staff' && isLead(actor.roles),
+          demoMode: a.session?.runtime.demo === true,
+          vonage2faEnabled: authSession?.vonage2faEnabled === true,
+        },
+      });
     } catch (e) {
       if ((isProblem(e) && e.type === 'mfa_setup_required') || errorCode(e) === 'MFA_SETUP_REQUIRED') {
         setGate({ step: 'mfa_setup' });
@@ -77,8 +116,34 @@ export default function StaffApp() {
 
   if (gate.step === 'unavailable') return <Centre><ErrorState message={gate.message} onRetry={() => void check()} /></Centre>;
   if (gate.step === 'loading') return <Centre><Loading /></Centre>;
-  if (gate.step === 'login') return <Login onDone={r => (r ? setGate({ step: 'totp' }) : void check())} />;
-  if (gate.step === 'totp') return <Totp onDone={() => void check()} onBack={() => setGate({ step: 'login' })} />;
+  if (gate.step === 'login') return <Login onChallenge={challenge => setGate({ step: 'two_factor', challenge })} onSignedIn={() => void check()} />;
+  if (gate.step === 'two_factor') {
+    const { challenge } = gate;
+    const canSwitchToTotp = challenge.methods.includes('totp');
+    const canSwitchToVonage = challenge.methods.includes('vonage_email');
+    if (challenge.active === 'vonage_email') {
+      return (
+        <VonageEmailChallenge
+          initialSent={challenge.sent}
+          initialError={challenge.initialError}
+          onDone={() => void check()}
+          onBack={() => setGate({ step: 'login' })}
+          onUseTotp={canSwitchToTotp ? () => setGate({ step: 'two_factor', challenge: { ...challenge, active: 'totp' } }) : undefined}
+        />
+      );
+    }
+    return (
+      <Totp
+        onDone={() => void check()}
+        onBack={() => setGate({ step: 'login' })}
+        onUseVonage={
+          canSwitchToVonage
+            ? () => setGate({ step: 'two_factor', challenge: { ...challenge, active: 'vonage_email' } })
+            : undefined
+        }
+      />
+    );
+  }
   if (gate.step === 'mfa_setup') {
     return (
       <Centre>
@@ -110,12 +175,48 @@ function Centre({ children }: { children: ReactNode }) {
 }
 const INPUT = 'ark-focusable ark-t-display-18 w-full border-0 border-b border-[var(--ark-divider-strong)] bg-transparent py-2 outline-none focus:border-[var(--ark-text-default)]';
 
-function Login({ onDone }: { onDone(twoFactor: boolean): void }) {
+/**
+ * Staff Login (2FA Trigger): dispatches initial Vonage Verify v2 OTP inside the submit
+ * transition (never in a mount useEffect) so React 19 StrictMode can never double-send or trip
+ * the 60-second resend cooldown.
+ */
+function Login({
+  onChallenge,
+  onSignedIn,
+}: {
+  onChallenge(challenge: ChallengeState): void;
+  onSignedIn(): void;
+}) {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null);
-    staff.auth.signIn(email.trim(), password).then(r => onDone(r?.twoFactorRedirect === true), (err: unknown) => setError(errorStatus(err) === 429 ? 'Too many attempts. Wait a minute and try again.' : errorText(err))).finally(() => setBusy(false));
+    staff.auth
+      .signIn(email.trim(), password)
+      .then(async (r: SignInResult) => {
+        if (r?.twoFactorRedirect !== true) {
+          onSignedIn();
+          return;
+        }
+        const methods: readonly StaffTwoFactorMethod[] =
+          r.twoFactorMethods && r.twoFactorMethods.length > 0 ? r.twoFactorMethods : ['totp'];
+        const active: StaffTwoFactorMethod =
+          r.preferredTwoFactorMethod && methods.includes(r.preferredTwoFactorMethod)
+            ? r.preferredTwoFactorMethod
+            : (methods[0] ?? 'totp');
+        if (active === 'vonage_email') {
+          try {
+            const sent = await staff.auth.sendVonageOtp();
+            onChallenge({ methods, active, sent, initialError: null });
+          } catch (sendErr: unknown) {
+            onChallenge({ methods, active, sent: null, initialError: friendlyTwoFactorError(sendErr) });
+          }
+          return;
+        }
+        onChallenge({ methods, active, sent: null, initialError: null });
+      })
+      .catch((err: unknown) => setError(errorStatus(err) === 429 ? 'Too many attempts. Wait a minute and try again.' : errorText(err)))
+      .finally(() => setBusy(false));
   };
   return (
     <Centre>
@@ -131,11 +232,11 @@ function Login({ onDone }: { onDone(twoFactor: boolean): void }) {
   );
 }
 
-function Totp({ onDone, onBack }: { onDone(): void; onBack(): void }) {
+function Totp({ onDone, onBack, onUseVonage }: { onDone(): void; onBack(): void; onUseVonage?: () => void }) {
   const [code, setCode] = useState(''); const [error, setError] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError(null);
-    staff.auth.verifyTotp(code).then(onDone, (err: unknown) => setError(errorText(err))).finally(() => setBusy(false));
+    staff.auth.verifyTotp(code).then(onDone, (err: unknown) => setError(friendlyTwoFactorError(err))).finally(() => setBusy(false));
   };
   return (
     <Centre>
@@ -146,7 +247,110 @@ function Totp({ onDone, onBack }: { onDone(): void; onBack(): void }) {
           aria-label="6-digit code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
         {error && <p role="alert" className="ark-t-display-14 text-red">{error}</p>}
         <Button type="submit" size="lg" disabled={busy || code.length !== 6}>{busy ? 'Checking' : 'Verify'}</Button>
-        <TextLink muted onClick={onBack}>Back</TextLink>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TextLink muted onClick={onBack}>Back</TextLink>
+          {onUseVonage && <TextLink muted onClick={onUseVonage}>Send email code via Vonage</TextLink>}
+        </div>
+      </form>
+    </Centre>
+  );
+}
+
+/** Vonage Verify v2 Email 2FA verification screen (masked destination, cooldown timer, TOTP fallback). */
+function VonageEmailChallenge({
+  initialSent,
+  initialError,
+  onDone,
+  onBack,
+  onUseTotp,
+}: {
+  initialSent: VonageChallengeSentResult | null;
+  initialError: string | null;
+  onDone(): void;
+  onBack(): void;
+  onUseTotp?: () => void;
+}) {
+  const [sent, setSent] = useState<VonageChallengeSentResult | null>(initialSent);
+  const [cooldown, setCooldown] = useState<number>(initialSent?.resendAfterSeconds ?? 0);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState<string | null>(initialError);
+  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setCooldown(prev => (prev <= 1 ? 0 : prev - 1));
+    }, 1_000);
+    return () => window.clearInterval(id);
+  }, [cooldown]);
+
+  const requestCode = () => {
+    setSending(true);
+    setError(null);
+    staff.auth
+      .sendVonageOtp()
+      .then(next => {
+        setSent(next);
+        setCooldown(next.resendAfterSeconds);
+        setCode('');
+      })
+      .catch((err: unknown) => setError(friendlyTwoFactorError(err)))
+      .finally(() => setSending(false));
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    staff.auth
+      .verifyVonageOtp(code)
+      .then(onDone, (err: unknown) => setError(friendlyTwoFactorError(err)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Centre>
+      <div className="flex items-center gap-2">
+        <span className="ark-t-mono-11uc rounded bg-[var(--ark-background-tint)] px-2 py-0.5 text-[var(--ark-text-subtle)]">Vonage Verify</span>
+        <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Email 2FA</span>
+      </div>
+      <h1 className="ark-t-display-40">Check your email</h1>
+      <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">
+        {sent
+          ? `We sent a 6-digit verification code to ${sent.maskedTo}. It expires in ${Math.round(sent.expiresInSeconds / 60)} minutes.`
+          : 'Send a 6-digit verification code via Vonage Verify to finish signing in.'}
+      </p>
+      <form onSubmit={submit} className="flex flex-col gap-6">
+        <input
+          className={`${INPUT} tracking-[0.4em]`}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          required
+          autoFocus
+          aria-label="6-digit code"
+          value={code}
+          onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
+        />
+        {error && <p role="alert" className="ark-t-display-14 text-red">{error}</p>}
+        <Button type="submit" size="lg" disabled={busy || sending || !sent || code.length !== 6}>
+          {busy ? 'Verifying with Vonage…' : 'Verify code'}
+        </Button>
+        <div className="ark-t-display-14 flex flex-wrap items-center justify-between gap-3">
+          <TextLink muted onClick={onBack}>Back</TextLink>
+          {sent && sent.remainingSends === 0 ? (
+            <span className="text-[var(--ark-text-subtle)]">Max resends used — sign in again if needed</span>
+          ) : cooldown > 0 ? (
+            <span role="status" className="text-[var(--ark-text-subtle)]">Resend in {cooldown}s</span>
+          ) : (
+            <TextLink disabled={sending || busy} onClick={requestCode}>
+              {sending ? 'Sending…' : sent ? 'Resend email code' : 'Send email code'}
+            </TextLink>
+          )}
+          {onUseTotp && <TextLink muted onClick={onUseTotp}>Use authenticator app</TextLink>}
+        </div>
       </form>
     </Centre>
   );
@@ -169,7 +373,7 @@ function LiveIndicator() {
 }
 
 function Frame({ onSignOut }: { onSignOut(): void }) {
-  const { name, initials, lead, demoMode } = useSession();
+  const { name, initials, lead, demoMode, vonage2faEnabled } = useSession();
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsRef = useRef<HTMLDetailsElement>(null);
 
@@ -203,6 +407,7 @@ function Frame({ onSignOut }: { onSignOut(): void }) {
             {toolsOpen && (
               <div className="absolute right-0 top-8 z-10 w-[min(560px,90vw)] rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] p-4 shadow-lg">
                 {demoMode && lead && <DemoBar />}
+                {vonage2faEnabled && <VonageStepUpTool />}
                 <GuestLinkTool />
               </div>
             )}
@@ -213,6 +418,79 @@ function Frame({ onSignOut }: { onSignOut(): void }) {
       </header>
       <main id="main" className="flex h-[calc(100dvh-48px)] min-h-0 flex-col"><Outlet /></main>
     </div>
+  );
+}
+
+/** Step-up re-verification trigger (Vonage Verify v2 Email OTP) for sensitive in-session actions. */
+function VonageStepUpTool() {
+  const [sent, setSent] = useState<VonageChallengeSentResult | null>(null);
+  const [verifiedUntil, setVerifiedUntil] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const send = () => {
+    setBusy(true);
+    setError(null);
+    staff.auth
+      .sendVonageStepUp()
+      .then(res => {
+        setSent(res);
+        setCode('');
+      })
+      .catch((err: unknown) => setError(friendlyTwoFactorError(err)))
+      .finally(() => setBusy(false));
+  };
+
+  const verify = (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    staff.auth
+      .verifyVonageStepUp(code)
+      .then(res => {
+        setVerifiedUntil(new Date(res.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        setSent(null);
+        setCode('');
+      })
+      .catch((err: unknown) => setError(friendlyTwoFactorError(err)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <section aria-label="Step-up 2FA" className="ark-t-display-14 mb-6 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Vonage Step-Up 2FA</span>
+        {verifiedUntil ? (
+          <span role="status" className="inline-flex items-center gap-2 text-[var(--ark-text-subtle)]">
+            <StatusDot tone="lime" /> Verified until {verifiedUntil}
+          </span>
+        ) : !sent ? (
+          <TextLink disabled={busy} onClick={send}>{busy ? 'Sending…' : 'Re-verify identity via email'}</TextLink>
+        ) : null}
+      </div>
+      {sent && (
+        <form onSubmit={verify} className="flex flex-wrap items-center gap-3">
+          <span className="text-[var(--ark-text-subtle)]">Code sent to {sent.maskedTo}:</span>
+          <input
+            aria-label="Step-up 6-digit code"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            placeholder="000000"
+            value={code}
+            onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
+            className="ark-focusable w-24 border-0 border-b border-[var(--ark-divider-strong)] bg-transparent py-1 tracking-[0.25em]"
+          />
+          <TextLink disabled={busy || code.length !== 6} onClick={() => verify({ preventDefault() {} } as FormEvent)}>
+            {busy ? 'Checking…' : 'Verify'}
+          </TextLink>
+          <TextLink muted onClick={() => { setSent(null); setCode(''); setError(null); }}>Cancel</TextLink>
+        </form>
+      )}
+      {error && <p role="alert" className="text-red">{error}</p>}
+      <Divider />
+    </section>
   );
 }
 

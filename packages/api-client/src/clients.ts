@@ -41,10 +41,30 @@ export interface StaffActorView {
   readonly [k: string]: unknown;
 }
 
+export type StaffTwoFactorMethod = 'totp' | 'vonage_email';
+
 export interface SignInResult {
-  /** True: password accepted, now call verifyTotp (the 2FA challenge cookie is set). */
+  /** True: password accepted, now complete the 2FA challenge cookie step. */
   readonly twoFactorRedirect?: boolean;
+  readonly twoFactorMethods?: readonly StaffTwoFactorMethod[];
+  readonly preferredTwoFactorMethod?: StaffTwoFactorMethod;
   readonly [k: string]: unknown;
+}
+
+export interface VonageChallengeSentResult {
+  readonly sent: true;
+  readonly channel: 'email';
+  readonly maskedTo: string;
+  readonly expiresInSeconds: number;
+  readonly resendAfterSeconds: number;
+  readonly remainingSends: number;
+}
+
+export interface VonageStepUpVerifiedResult {
+  readonly verified: true;
+  readonly method: 'vonage_email';
+  readonly verifiedAt: string;
+  readonly expiresAt: string;
 }
 
 export interface DecisionRequest {
@@ -150,9 +170,20 @@ export const createStaffClient = (opts: HttpOptions) => {
       /** Step 1: email + password. Enrolled users get `{ twoFactorRedirect: true }`. */
       signIn: (email: string, password: string) =>
         post<SignInResult>('/auth/sign-in/email', { email, password }),
-      /** Step 2: the 6-digit TOTP code → the 2FA-verified session cookie. */
+      /** Step 2a (default local demo): 6-digit TOTP code → 2FA-verified session cookie. */
       verifyTotp: (code: string) => post<unknown>('/auth/two-factor/verify-totp', { code }),
-      getSession: () => get<unknown>('/auth/get-session'),
+      /** Step 2b (Vonage production 2FA): dispatch 6-digit email OTP via Vonage Verify v2. */
+      sendVonageOtp: () => post<VonageChallengeSentResult>('/auth/two-factor/vonage/send'),
+      /** Step 2b (Vonage production 2FA): verify 6-digit email OTP → 2FA-verified session cookie. */
+      verifyVonageOtp: (code: string) => post<unknown>('/auth/two-factor/vonage/verify', { code }),
+      /** Step-up 2FA: dispatch in-session Vonage Verify v2 email OTP for sensitive actions. */
+      sendVonageStepUp: () =>
+        post<VonageChallengeSentResult>('/auth/two-factor/vonage/step-up/send'),
+      /** Step-up 2FA: verify in-session Vonage Verify v2 email OTP → 10-minute step-up grant. */
+      verifyVonageStepUp: (code: string) =>
+        post<VonageStepUpVerifiedResult>('/auth/two-factor/vonage/step-up/verify', { code }),
+      getSession: () =>
+        get<{ vonage2faEnabled?: boolean; [k: string]: unknown }>('/auth/get-session'),
       signOut: () => post<unknown>('/auth/sign-out'),
     },
     me: () => get<{ actor: StaffActorView }>('/me'),

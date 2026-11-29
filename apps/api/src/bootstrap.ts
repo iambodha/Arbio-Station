@@ -46,7 +46,7 @@ export const createRuntime = async (
   const deps: AppDeps = {
     env,
     db: database.db,
-    auth: createAuth({ db: database.db, env, logger }),
+    auth: createAuth({ db: database.db, env, logger, clock }),
     bus,
     station,
     pack: data,

@@ -9,6 +9,7 @@ import {
   type StaffAccountSpec,
 } from '../../src/auth/provision.js';
 import { totp } from '../../src/auth/totp.js';
+import type { VonageVerifyClient } from '../../src/auth/vonage-verify.js';
 import { createTestDatabase, type Database } from '../../src/db/client.js';
 import { loadEnv } from '../../src/env.js';
 import { createLogger, memorySink } from '../../src/logging/logger.js';
@@ -36,18 +37,25 @@ export interface TestApp {
 export const createTestApp = async (
   overrides: Partial<AppDeps> = {},
   envVars: Record<string, string> = {},
-  options: { readonly database?: Database } = {},
+  options: { readonly database?: Database; readonly vonageVerify?: VonageVerifyClient } = {},
 ): Promise<TestApp> => {
   const env = loadEnv({ ...testEnvVars(), ...envVars });
   const database = options.database ?? (await createTestDatabase());
   const { lines, sink } = memorySink();
   const logger = createLogger({ sink, level: 'debug' });
+  const clock = overrides.clock ?? systemClock;
   const deps: AppDeps = {
     env,
     db: database.db,
-    auth: createAuth({ db: database.db, env, logger }),
+    auth: createAuth({
+      db: database.db,
+      env,
+      logger,
+      clock,
+      vonageVerify: options.vonageVerify,
+    }),
     bus: createEventBus(),
-    clock: systemClock,
+    clock,
     logger,
     guestTokens: createGuestTokens({
       secret: env.guestTokenSecret,

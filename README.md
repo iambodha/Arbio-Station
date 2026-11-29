@@ -21,6 +21,7 @@ has already been investigated, and approve, correct or take over in one click.
 - [What Station does](#what-station-does)
 - [The three surfaces](#the-three-surfaces)
 - [Architecture](#architecture)
+- [Vonage Verify v2 2FA & Video integration](#vonage-verify-v2-2fa--video-integration)
 - [Repository map](#repository-map)
 - [Core concepts](#core-concepts)
 - [Run it locally](#run-it-locally)
@@ -116,11 +117,46 @@ from it: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 | Area | Choice |
 |---|---|
 | Language | TypeScript everywhere, pnpm monorepo, Node 24 (22.7+ supported) |
-| API | Hono, Drizzle ORM, PostgreSQL (PGlite in-memory for demo/dev), Better Auth (email + password + mandatory TOTP) |
+| API | Express 5, Drizzle ORM, PostgreSQL (PGlite in-memory for demo/dev), Better Auth + **Vonage Verify API v2 Email 2FA** (feature-flagged via `VONAGE_2FA_ENABLED`, with local TOTP fallback) |
 | Web | React 19, react-router 8, Tailwind 4, Ark design tokens, Vite |
-| Voice | Node WebSocket server, Gemini Live (native audio), Gradium STT and speech-to-speech, optional Vonage Video rooms |
+| Voice | Node WebSocket server, Gemini Live (native audio), Gradium STT and speech-to-speech, **Vonage Video API** rooms |
 | AI | Gemini through a provider-agnostic LLM gateway with a per-task model policy (OpenAI optional as fallback) |
-| Quality | Vitest, Biome, GitHub Actions CI, a pre-commit gate, Aikido security scans on every merge |
+| Quality | Vitest, Biome, GitHub Actions CI, a pre-commit gate, Aikido Zen runtime firewall & diff scans on every merge |
+
+## Vonage Verify v2 2FA & Video integration
+
+> **Prize Track — "Lock It Down with 2FA by Vonage":** Arbio Station integrates **two Vonage APIs** (`@vonage/server-sdk` + `@vonage/verify2` with RS256 Application JWT authentication): **Vonage Verify API v2** for production staff two-factor authentication (both sign-in and in-session step-up) and the **Vonage Video API** for live guest ↔ staff handover rooms. Full technical dossier & threat model: **[docs/integrations/VONAGE.md](docs/integrations/VONAGE.md)**.
+
+### Complete 4-Step Vonage Verify v2 Flow (Two Security Triggers)
+
+1. **Trigger (Sign-In + Step-Up):**
+   - *Staff Sign-In (`POST /auth/sign-in/email` / `/v1/auth/sign-in/email`):* Validating email + password NEVER issues a session cookie; it sets only a signed `HttpOnly; SameSite=Strict` challenge cookie (`arbio.two_factor`) and advertises `preferredTwoFactorMethod: "vonage_email"` when `VONAGE_2FA_ENABLED=true` — protecting even staff accounts that never enrolled a TOTP authenticator.
+   - *In-Session Step-Up (`POST /v1/auth/two-factor/vonage/step-up/send`):* Already MFA-verified staff can re-verify identity from `More tools (⋯) → Vonage Step-Up 2FA` before high-risk operations.
+2. **Delivery (`POST https://api.nexmo.com/v2/verify`):**
+   - [`vonage-verify.ts`](apps/api/src/auth/vonage-verify.ts) dispatches a 6-digit OTP over Vonage Verify v2's **Email** channel (`Channels.EMAIL`, 5-minute TTL) using asymmetric RS256 Bearer JWT auth.
+   - Before resending, Station actively revokes the superseded request via **`DELETE https://api.nexmo.com/v2/verify/{request_id}`** (`vonage.verify2.cancel`), immediately invalidating older emailed codes.
+   - Only a privacy-masked destination (`l***n@a***o.com`), cooldown timer, and remaining send count return to the browser — never the PIN or `request_id`.
+3. **Verification (`POST https://api.nexmo.com/v2/verify/{request_id}`):**
+   - [`vonage-two-factor.ts`](apps/api/src/auth/vonage-two-factor.ts) verifies the HMAC-bound challenge record and constant-time client IP hash, then delegates code verification to `vonage.verify2.checkCode(requestId, code)` with exact status mapping (`200 completed`, `400` wrong code, `404/410` expired/max attempts, `409` conflict, `429` rate limit, `503` outage).
+4. **Result (Access Granted or Denied):**
+   - *Granted:* Challenge cookie is atomically consumed (single-use), failure counters reset, and Better Auth's `databaseHooks.session.create.before` stamps `mfaVerified = true` on a new SQL session row (`arbio.session_token`) — or mints a 10-minute HMAC-SHA256 signed `arbio.vonage_step_up` cookie for step-up.
+   - *Denied:* Zero session issued; wrong attempts increment both the per-code cap (3 attempts → auto-cancel `request_id`) and the shared cross-factor account lockout counter.
+
+### Feature Flag (`VONAGE_2FA_ENABLED`)
+
+- **`VONAGE_2FA_ENABLED=false` (default):** Runs deterministic local TOTP for offline development, CI, and E2E scripts; all four Vonage 2FA routes fail closed (`403 VONAGE_2FA_DISABLED`) with zero external credentials required.
+- **`VONAGE_2FA_ENABLED=true`:** Fails fast at boot if `VONAGE_APPLICATION_ID` or `VONAGE_PRIVATE_KEY` / `VONAGE_PRIVATE_KEY_PATH` is missing, switches [StaffApp.tsx](apps/web/src/staff/StaffApp.tsx) automatically to the Vonage Verify Email 2FA screen (retaining TOTP as a secondary fallback when enrolled) with zero `VITE_` client env variables, and supports a non-production-only `VONAGE_2FA_TO_EMAIL` override for testing seeded `@arbio-demo.test` accounts against a real or temporary inbox (strictly rejected when `NODE_ENV=production`).
+
+### Security Hardening & Edge-Case Verification
+
+Every critical 2FA attack vector and operational edge case is mitigated in code and verified by automated regression tests ([`apps/api/test/vonage-2fa.test.ts`](apps/api/test/vonage-2fa.test.ts), [`apps/api/test/auth.test.ts`](apps/api/test/auth.test.ts), [`apps/api/test/v1-routes.test.ts`](apps/api/test/v1-routes.test.ts), [`packages/contracts/test/openapi.test.ts`](packages/contracts/test/openapi.test.ts), and [`apps/web/src/staff/StaffApp.test.tsx`](apps/web/src/staff/StaffApp.test.tsx)):
+
+- **Zero PIN storage & opaque ID isolation:** Vonage owns PIN generation and verification; neither OTP codes nor Vonage `request_id` values are stored in plaintext, echoed to clients, or written to logs.
+- **Unbypassable DB-enforced `mfaVerified` gate:** `mfaVerified` is `input: false`, set `true` only by verified 2FA paths in `databaseHooks.session.create.before`, immutable on update, and checked against SQL on every request (`cookieCache: false`). Trusted devices (`trustDevice: true`) are unconditionally refused (`400 TRUST_DEVICE_DISABLED`), and session tokens are stripped from JSON bodies.
+- **Cryptographic context binding & anti-hijacking:** Challenge state is keyed by `HMAC-SHA256(BETTER_AUTH_SECRET, flow:key:userId)` and bound to `SHA-256(clientIp)` verified via `crypto.timingSafeEqual`. Cross-user replay or mid-challenge IP switching rejects with `401` and actively cancels the Vonage `request_id`.
+- **NIST SP 800-63B cross-factor lockout & credit protection:** Layered per-IP rate limiting (`10/min`), Better Auth burst limiting (`3/10s`), **60-second resend cooldown** (`429 OTP_RESEND_COOLDOWN`), **max 3 sends per login challenge**, **max 3 wrong attempts per PIN**, and **shared cross-factor lockout** (10 consecutive failures across TOTP + Vonage Email lock the account for 15 minutes and block `/send` before spending Vonage credits).
+- **Bounded timeouts, key hygiene & strict domain guards:** Every Vonage HTTP call enforces explicit timeouts (`8s` send/check, `5s` cancel) with guaranteed timer cleanup and `503 adapter_unavailable` RFC 9457 errors on outage; PEM file reads reject NUL bytes, restrict filenames to `.key`/`.pem`, use a single TOCTOU-free file descriptor bounded to `<= 16 KiB`, and validate PEM structure before SDK init; all errors pass through [`redactString()`](apps/api/src/logging/redact.ts); RFC 2606/6761 reserved domains (`.test`, `.example`, `.invalid`, `.localhost`) are rejected with `422 UNROUTABLE_RECIPIENT`; and the React 19 UI triggers initial send inside the submit transition so StrictMode never double-sends.
+- **Second Vonage API (Video Rooms):** [`apps/voice/packages/providers/src/vonage.ts`](apps/voice/packages/providers/src/vonage.ts) creates routed Vonage Video sessions and per-role scoped tokens for live guest ↔ human call handovers with honest fallback notices if unconfigured.
 
 ## Repository map
 
@@ -214,7 +250,9 @@ Full walkthrough: [`docs/dev/golden-path.md`](docs/dev/golden-path.md).
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `GEMINI_MODEL`, `GEMINI_FAST_MODEL` | api | Central planner, turn interpretation and copilot. Defaults: `gemini-2.5-pro` (reasoning) and `gemini-2.5-flash` (fast). |
 | `GOOGLE_API_KEY`, `GEMINI_LIVE_MODEL`, `GEMINI_SUPERVISOR_MODEL`, `GEMINI_DECISION_MODEL`, `GEMINI_VOICE_NAME` | voice | Realtime voice. Defaults: `gemini-3.8-live`, supervisor `gemini-3.5-flash`, voice `Puck`. |
 | `GRADIUM_API_KEY`, `GRADIUM_API_URL` | voice | Streaming STT (`/api/speech/asr`) and speech-to-speech interpretation (`/api/speech/s2s`). |
-| `VONAGE_APPLICATION_ID`, `VONAGE_PRIVATE_KEY_PATH` | voice | Optional Vonage Video room transport for guest ↔ human calls. |
+| `VONAGE_2FA_ENABLED` | api | Feature flag: `false` (default, local TOTP demo) · `true` (production **Vonage Verify v2 Email 2FA** for sign-in + step-up). |
+| `VONAGE_APPLICATION_ID`, `VONAGE_PRIVATE_KEY_PATH` (or `VONAGE_PRIVATE_KEY`), `VONAGE_VERIFY_BRAND` | api & voice | RS256 Application JWT credentials powering **Vonage Verify API v2** (2FA) and **Vonage Video API** (handover rooms). |
+| `VONAGE_2FA_TO_EMAIL` | api | Non-production only (`development`/`test`): routes seeded `@arbio-demo.test` 2FA emails to a real/temp test inbox (refused in `production`). |
 | `TAVILY_API_KEY` | voice | Location-aware local search for the concierge. |
 | `VITE_STAFF_MOCK=1` | web | Run the staff UI on the typed mock client. |
 
@@ -234,9 +272,7 @@ These are enforced in code and tests, not just promised:
   Nothing falls back from live to fake.
 - **Least data.** Access codes never reach the model, the UI or the search index. Guest PII is minimised. Evidence is
   visibility-filtered before context assembly. The guest API has its own safe projection of each case.
-- **Accountability.** Staff authenticate with a password plus mandatory TOTP. Every approval, command and tool call
-  lands in an append-only, hash-chained audit log, with the human owner and the agent contributor recorded
-  separately.
+- **Accountability.** Staff authenticate with a password plus mandatory 2FA (**Vonage Verify v2 Email OTP** when `VONAGE_2FA_ENABLED=true`, or local TOTP fallback) with zero PIN storage, IP-bound single-use challenges, active OTP revocation on resend, and cross-factor lockout. Every approval, command and tool call lands in an append-only, hash-chained audit log, with the human owner and the agent contributor recorded separately.
 - **Security gate.** Every merge into `main` went through cross-vendor code review and an Aikido diff scan with no new
   finding scored ≥ 70 ([`docs/orchestration`](docs/orchestration/README.md)).
 
@@ -248,14 +284,14 @@ corepack pnpm verify    # scripts check + build + check
 corepack pnpm e2e       # end-to-end scenario against the API
 ```
 
-On `main` (29 Nov 2026), **1,469 tests in 193 files pass**:
+On `main` (29 Nov 2026), **1,605 tests in 209 files pass** (1 skipped):
 
 | Package | Files | Tests |
 |---|---:|---:|
-| `apps/api` | 60 | 505 |
-| `apps/voice` | 44 | 369 |
-| `packages/tickets` | 40 | 307 |
-| `apps/web` (guest + staff) | 44 | 249 |
+| `apps/api` | 68 | 573 |
+| `apps/voice` | 45 | 381 |
+| `packages/tickets` | 40 | 310 |
+| `apps/web` (guest + staff) | 51 | 302 |
 | `packages/contracts` | 4 | 34 |
 | `packages/api-client` | 1 | 5 |
 
@@ -273,7 +309,7 @@ runs `pnpm check`, and CI runs it on every push.
 | Staff Operations Sheet + Case Workspace | Wired to `/v1`; mock mode for UI work |
 | Guest portal on `/v1` | Implemented |
 | External adapters (PMS, smart locks, vendors, payments) | **Simulated**, behind the adapter registry, and badged in the UI. Real providers need credentials and authorization. |
-| Vonage | Video room transport is implemented. A Vonage-based 2FA flow is not built yet: see [docs/integrations/VONAGE.md](docs/integrations/VONAGE.md). |
+| Vonage (**Verify API v2** + **Video API**) | **Implemented & verified.** Production-hardened **Vonage Verify v2 Email 2FA** (staff sign-in + in-session step-up, feature-flagged via `VONAGE_2FA_ENABLED`) and **Vonage Video** handover rooms with dedicated unit, security-integration, OpenAPI contract, and React UI test coverage: see [docs/integrations/VONAGE.md](docs/integrations/VONAGE.md). |
 
 ## Further reading
 

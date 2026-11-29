@@ -8,9 +8,9 @@ import type { ClientIpResolver } from '../security/client-ip.js';
 import { AUTH_BASE_PATH, type Auth, CLIENT_IP_HEADER } from './better-auth.js';
 
 /**
- * The only Better Auth endpoints reachable over HTTP. Everything else under /auth (sign-up,
- * update-user, change-email, 2FA disable, backup codes, email OTP, …) answers 404.
- * Staff accounts are provisioned by the seed script, never by self-service sign-up.
+ * Strict allowlist of Better Auth HTTP endpoints (TOTP + Vonage Verify v2 login & step-up).
+ * Everything else under /auth (sign-up, update-user, change-email, 2FA disable, backup codes,
+ * generic email OTP, …) answers 404. Staff accounts are provisioned server-side only.
  */
 export const AUTH_ROUTES = [
   { method: 'POST', path: '/sign-in/email' },
@@ -19,6 +19,10 @@ export const AUTH_ROUTES = [
   { method: 'POST', path: '/two-factor/enable' },
   { method: 'POST', path: '/two-factor/get-totp-uri' },
   { method: 'POST', path: '/two-factor/verify-totp' },
+  { method: 'POST', path: '/two-factor/vonage/send' },
+  { method: 'POST', path: '/two-factor/vonage/verify' },
+  { method: 'POST', path: '/two-factor/vonage/step-up/send' },
+  { method: 'POST', path: '/two-factor/vonage/step-up/verify' },
 ] as const;
 export type AuthRoutePath = (typeof AUTH_ROUTES)[number]['path'];
 
@@ -27,7 +31,10 @@ const STATUS_CODE: Readonly<Record<number, string>> = {
   401: 'UNAUTHENTICATED',
   403: 'FORBIDDEN',
   404: 'NOT_FOUND',
+  409: 'CONFLICT',
+  422: 'UNPROCESSABLE',
   429: 'RATE_LIMITED',
+  503: 'ADAPTER_UNAVAILABLE',
 };
 
 const PROBLEM_TYPE: Readonly<Record<number, ErrorType>> = {
@@ -35,9 +42,11 @@ const PROBLEM_TYPE: Readonly<Record<number, ErrorType>> = {
   401: 'unauthenticated',
   403: 'forbidden',
   404: 'not_found',
+  409: 'conflict',
   413: 'payload_too_large',
   422: 'unprocessable',
   429: 'rate_limited',
+  503: 'adapter_unavailable',
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

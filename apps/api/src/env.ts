@@ -60,6 +60,27 @@ const RawEnvSchema = z.object({
    * boot, so `pnpm e2e` can sign in. Never set it outside a local demo.
    */
   DEMO_CREDENTIALS_FILE: z.string().min(1).optional(),
+  /**
+   * Master feature flag for Vonage Verify v2 Email 2FA (`true` = production Vonage Email 2FA
+   * for sign-in + step-up; `false` default = deterministic local TOTP demo/e2e with zero
+   * outbound provider dependency).
+   */
+  VONAGE_2FA_ENABLED: bool,
+  /** Vonage Application UUID used to mint RS256 Bearer JWTs for Verify v2 API calls. */
+  VONAGE_APPLICATION_ID: z.string().min(1).optional(),
+  /** Path to the Vonage RSA private key PEM file (bounded read <= 16 KiB, never logged). */
+  VONAGE_PRIVATE_KEY_PATH: z.string().min(1).optional(),
+  /** Inline Vonage RSA private key PEM string (supports \n escapes for cloud secret managers). */
+  VONAGE_PRIVATE_KEY: z.string().min(1).optional(),
+  /** Brand shown in Vonage Verify v2 messages (Verify v2 enforces max 18 characters). */
+  VONAGE_VERIFY_BRAND: z.string().trim().min(1).max(18).default('Arbio Station'),
+  /**
+   * Non-production only: routes Vonage 2FA emails (e.g. seeded @arbio-demo.test accounts)
+   * to a real/temporary test inbox. Explicitly rejected by `loadEnv()` when NODE_ENV=production.
+   */
+  VONAGE_2FA_TO_EMAIL: z
+    .email({ error: 'VONAGE_2FA_TO_EMAIL must be a valid email address' })
+    .optional(),
 });
 
 export interface Env {
@@ -79,6 +100,12 @@ export interface Env {
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly arbioDataDir: string | null;
   readonly demoCredentialsFile: string | null;
+  readonly vonage2faEnabled: boolean;
+  readonly vonageApplicationId: string | null;
+  readonly vonagePrivateKeyPath: string | null;
+  readonly vonagePrivateKey: string | null;
+  readonly vonageVerifyBrand: string;
+  readonly vonage2faToEmail: string | null;
 }
 
 export class EnvError extends Error {
@@ -150,6 +177,21 @@ export const loadEnv = (
   if (raw.DEMO_CREDENTIALS_FILE && isProduction) {
     problems.push('DEMO_CREDENTIALS_FILE: not allowed in production');
   }
+  // Fail-fast Vonage Verify v2 configuration guard: never boot with 2FA enabled and missing keys.
+  if (raw.VONAGE_2FA_ENABLED) {
+    if (!raw.VONAGE_APPLICATION_ID?.trim()) {
+      problems.push('VONAGE_APPLICATION_ID: required when VONAGE_2FA_ENABLED=true');
+    }
+    if (!raw.VONAGE_PRIVATE_KEY?.trim() && !raw.VONAGE_PRIVATE_KEY_PATH?.trim()) {
+      problems.push(
+        'VONAGE_PRIVATE_KEY_PATH: set VONAGE_PRIVATE_KEY_PATH or VONAGE_PRIVATE_KEY when VONAGE_2FA_ENABLED=true',
+      );
+    }
+  }
+  // Production recipient isolation: a global test inbox override is strictly forbidden in prod.
+  if (raw.VONAGE_2FA_TO_EMAIL && isProduction) {
+    problems.push('VONAGE_2FA_TO_EMAIL: recipient override is not allowed in production');
+  }
   if (problems.length > 0) throw new EnvError(problems);
 
   return {
@@ -169,5 +211,11 @@ export const loadEnv = (
     logLevel: raw.LOG_LEVEL,
     arbioDataDir: raw.ARBIO_DATA_DIR ?? null,
     demoCredentialsFile: raw.DEMO_CREDENTIALS_FILE ?? null,
+    vonage2faEnabled: raw.VONAGE_2FA_ENABLED,
+    vonageApplicationId: raw.VONAGE_APPLICATION_ID?.trim() ?? null,
+    vonagePrivateKeyPath: raw.VONAGE_PRIVATE_KEY_PATH?.trim() ?? null,
+    vonagePrivateKey: raw.VONAGE_PRIVATE_KEY ?? null,
+    vonageVerifyBrand: raw.VONAGE_VERIFY_BRAND,
+    vonage2faToEmail: raw.VONAGE_2FA_TO_EMAIL?.trim() ?? null,
   };
 };

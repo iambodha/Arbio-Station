@@ -179,6 +179,26 @@ export const platformRoutes = (deps: AppDeps): Router => {
 
   r.post('/auth/sign-in/email', op('signInEmail'), auth('/sign-in/email'));
   r.post('/auth/two-factor/verify-totp', op('verifyTotp'), auth('/two-factor/verify-totp'));
+  r.post(
+    '/auth/two-factor/vonage/send',
+    op('sendVonageTwoFactor'),
+    auth('/two-factor/vonage/send'),
+  );
+  r.post(
+    '/auth/two-factor/vonage/verify',
+    op('verifyVonageTwoFactor'),
+    auth('/two-factor/vonage/verify'),
+  );
+  r.post(
+    '/auth/two-factor/vonage/step-up/send',
+    op('sendVonageStepUp'),
+    auth('/two-factor/vonage/step-up/send'),
+  );
+  r.post(
+    '/auth/two-factor/vonage/step-up/verify',
+    op('verifyVonageStepUp'),
+    auth('/two-factor/vonage/step-up/verify'),
+  );
   r.post('/auth/two-factor/enable', op('enableTwoFactor'), auth('/two-factor/enable'));
   r.post('/auth/two-factor/get-totp-uri', op('getTotpUri'), auth('/two-factor/get-totp-uri'));
   r.get('/auth/get-session', op('getAuthSession'), auth('/get-session'));
