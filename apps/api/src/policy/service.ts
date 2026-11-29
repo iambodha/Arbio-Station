@@ -21,8 +21,10 @@ import {
 import {
   ACTION_POLICY,
   ActionTypeSchema,
+  GUEST_OWNER_TEAM,
   NEVER_AUTO_ACTION_TYPES,
   OperationsError,
+  STAFF_DIRECTORY,
 } from '@arbio-station/tickets';
 
 export const APPROVAL_EXPIRY_MS = {
@@ -122,6 +124,7 @@ export const scopesFor = (principal: Actor): Scope[] => {
         for (const s of LEAD) scopes.add(s);
       if (principal.roles.some((r) => ['manager', 'admin'].includes(r)))
         for (const s of MANAGER) scopes.add(s);
+      if (principal.team === GUEST_OWNER_TEAM) scopes.add('guest_links:issue');
       // Admin is operational administration, not an intake key, guest credential or job runner.
       if (principal.roles.includes('admin')) scopes.add('demo:control');
       return [...scopes];
@@ -267,10 +270,88 @@ export const authorize = (
     policyVersion: POLICY_VERSION,
     reason: rule?.why ?? `Registered tool policy: ${tier}.`,
     requiredApprover: needsApproval
-      ? (approver ?? { kind: 'team_lead', team: c.owner.team })
+      ? (approver ??
+        (teamHasLead(c.owner.team)
+          ? { kind: 'team_lead', team: c.owner.team }
+          : { kind: 'team', team: c.owner.team }))
       : null,
     evaluatedAt: now,
   });
+};
+
+const teamHasLead = (team: string): boolean =>
+  STAFF_DIRECTORY.some((m) => m.team === team && m.roles.includes('lead'));
+
+const IMMUTABLE_INPUT_KEYS = new Set([
+  'reservationId',
+  'unitId',
+  'buildingId',
+  'propertyId',
+  'caseId',
+  'problemId',
+  'lockId',
+  'providerRef',
+  'conversationId',
+  'url',
+]);
+
+export type EditableApprovalField = NonNullable<ApprovalCard['editableFields']>[number];
+
+export const editableFieldsOf = (
+  card: Pick<ApprovalCard, 'action' | 'editableFields'>,
+): EditableApprovalField[] => {
+  const input = card.action.input;
+  if (card.editableFields && card.editableFields.length > 0) {
+    return card.editableFields.map((f) => ({
+      ...f,
+      value: input[f.key] !== undefined && input[f.key] !== null ? String(input[f.key]) : f.value,
+    }));
+  }
+  const out: EditableApprovalField[] = [];
+  for (const [key, val] of Object.entries(input)) {
+    if (IMMUTABLE_INPUT_KEYS.has(key) || val === null || val === undefined) continue;
+    if (key === 'channel' && typeof val === 'string') {
+      out.push({
+        key,
+        label: 'Channel',
+        kind: 'select',
+        value: val,
+        options: ['sms', 'whatsapp', 'email', 'ota_message'],
+      });
+    } else if (key === 'outcome' && typeof val === 'string') {
+      out.push({
+        key,
+        label: 'Outcome',
+        kind: 'select',
+        value: val,
+        options: ['accept', 'decline'],
+      });
+    } else if (key === 'amountEur' && typeof val === 'number') {
+      out.push({ key, label: 'Amount (EUR)', kind: 'money', value: String(val) });
+    } else if (['from', 'to', 'until'].includes(key) && typeof val === 'string') {
+      out.push({
+        key,
+        label: key.charAt(0).toUpperCase() + key.slice(1),
+        kind: 'datetime',
+        value: val,
+      });
+    } else if (typeof val === 'string') {
+      const label =
+        key === 'text'
+          ? 'Message'
+          : key === 'description'
+            ? 'Description'
+            : key === 'reason'
+              ? 'Reason'
+              : key === 'query'
+                ? 'Query'
+                : key;
+      out.push({ key, label, kind: 'text', value: val });
+    } else if (typeof val === 'number') {
+      out.push({ key, label: key, kind: 'money', value: String(val) });
+    }
+  }
+  return out;
 };
 
 export interface ApprovalCardInput {
@@ -300,20 +381,22 @@ export const approvalCard = (
     throw new OperationsError('validation_failed', 'Approval not required');
   if (input.expiresAt <= now)
     throw new OperationsError('validation_failed', 'Approval must expire in the future');
+  const action = {
+    actionId: input.action.id,
+    toolId: input.action.toolId,
+    label: input.action.toolId,
+    preview: input.action.inputPreview,
+    input: input.action.input,
+    automationTier: input.policy.tier,
+  };
   return ApprovalCardSchema.parse({
     approvalId: input.approvalId,
     status: 'pending',
     caseId: input.case.id,
     caseTitle: input.case.title,
     priority: input.case.priority,
-    action: {
-      actionId: input.action.id,
-      toolId: input.action.toolId,
-      label: input.action.toolId,
-      preview: input.action.inputPreview,
-      input: input.action.input,
-      automationTier: input.policy.tier,
-    },
+    action,
+    editableFields: editableFieldsOf({ action }),
     recommendation: {
       text: input.action.rationale ?? 'Review this proposed action.',
       confidence: null,
@@ -341,7 +424,9 @@ export const mayApprove = (ctx: RequestContext, requirement: ApproverRequirement
       return a.team === requirement.team;
     case 'team_lead':
       return (
-        a.team === requirement.team && a.roles.some((r) => ['lead', 'manager', 'admin'].includes(r))
+        a.team === requirement.team &&
+        (!teamHasLead(requirement.team) ||
+          a.roles.some((r) => ['lead', 'manager', 'admin'].includes(r)))
       );
     case 'role':
       return a.roles.includes(requirement.role);
@@ -349,6 +434,21 @@ export const mayApprove = (ctx: RequestContext, requirement: ApproverRequirement
     case 'finops_and_senior':
       return a.team === 'finops' || a.roles.includes('senior');
   }
+};
+
+export const approvalCardForViewer = (ctx: RequestContext, card: ApprovalCard): ApprovalCard => {
+  const decidable = card.status === 'pending' && mayApprove(ctx, card.requiredApprover);
+  const editableFields = editableFieldsOf(card);
+  return ApprovalCardSchema.parse({
+    ...card,
+    canTakeOver: decidable,
+    allowedDecisions: decidable
+      ? editableFields.length > 0
+        ? ['approve', 'modify', 'reject']
+        : ['approve', 'reject']
+      : [],
+    editableFields,
+  });
 };
 
 export const policyActorOf = (ctx: RequestContext) => actorRefOf(ctx.actor);

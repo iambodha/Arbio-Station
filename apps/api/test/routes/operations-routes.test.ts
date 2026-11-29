@@ -10,12 +10,34 @@ import {
   OperationsRowPageSchema,
   ProblemSchema,
   ResolutionSchema,
+  SavedViewPageSchema,
+  SavedViewSchema,
   VerificationResultSchema,
 } from '@arbio-station/contracts';
 import { and, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { agentRuns } from '../../src/agent/schema.js';
 import { caseHistory, caseSnapshots } from '../../src/cases/schema.js';
-import { action, context, NOW, nextEvent, worker } from '../cases/fixtures.js';
+import {
+  conversations,
+  conversationTurns,
+  guests,
+  properties,
+  reservations,
+  units,
+} from '../../src/db/evidence-schema.js';
+import { toolOf } from '../../src/tools/registry.js';
+import {
+  action,
+  context,
+  fixture,
+  NOW,
+  nextEvent,
+  problemOf,
+  tool,
+  worker,
+} from '../cases/fixtures.js';
+import { provision, signInWithTotp, staffSpec } from '../helpers/app.js';
 import { OTHER_TENANT, readFrames, routeTestApp, TENANT } from './support.js';
 
 type Json = Record<string, unknown>;
@@ -172,6 +194,8 @@ describe('/v1 operations routes', () => {
       const workspace = CaseWorkspaceSchema.parse(await res.json());
       expect(workspace.case.id).toBe('cas_00000101');
       expect(workspace.timeline.data.length).toBeGreaterThan(0);
+      expect(workspace.evidence.data).toEqual([]);
+      expect(workspace.allowedCommands).toBeDefined();
       await expectProblem(
         await s.call('GET', '/v1/cases/cas_99999999', s.member),
         404,
@@ -190,6 +214,40 @@ describe('/v1 operations routes', () => {
         'validation_failed',
         'getCaseWorkspace',
       );
+    });
+
+    it('getCaseWorkspace composes the first ranked evidence page', async () => {
+      const item = {
+        evidenceId: 'evd_test0001',
+        sourceId: 'src_test0001',
+        sourceType: 'device_event' as const,
+        kind: 'other' as const,
+        title: 'Radiator reading',
+        excerpt: 'Radiator reported cold',
+        relevanceReason: 'same case',
+        score: null,
+        rank: 1,
+        visibility: 'staff' as const,
+        sourceTimestamp: NOW,
+        verifiedOutcome: null,
+      };
+      const spy = vi.spyOn(s.ops.contextService, 'rankEvidence').mockResolvedValue({
+        data: [item],
+        meta: { nextCursor: null, limit: 50, hasMore: false },
+      });
+      try {
+        const res = await s.call('GET', '/v1/cases/cas_00000101', s.member);
+        expect(res.status).toBe(200);
+        const workspace = CaseWorkspaceSchema.parse(await res.json());
+        expect(workspace.evidence.data).toEqual([item]);
+        expect(spy).toHaveBeenCalledWith(
+          expect.objectContaining({ tenantId: TENANT }),
+          { caseId: 'cas_00000101' },
+          { limit: 50 },
+        );
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('listCaseTimeline: newest first, kind filter, validation', async () => {
@@ -734,7 +792,21 @@ describe('/v1 operations routes', () => {
       );
       expect((byCase.data as Json[]).map((a) => a.approvalId)).toEqual([card.approvalId]);
       const one = await s.call('GET', `/v1/approvals/${card.approvalId}`, s.member);
-      expect(ApprovalCardSchema.parse(await one.json()).approvalId).toBe(card.approvalId);
+      const memberCard = ApprovalCardSchema.parse(await one.json());
+      expect(memberCard.approvalId).toBe(card.approvalId);
+      expect(memberCard.allowedDecisions).toEqual([]);
+      expect(memberCard.canTakeOver).toBe(false);
+      const leadOne = await s.call('GET', `/v1/approvals/${card.approvalId}`, s.lead);
+      const leadCard = ApprovalCardSchema.parse(await leadOne.json());
+      expect(leadCard.allowedDecisions).toEqual(['approve', 'reject']);
+      expect(leadCard.canTakeOver).toBe(true);
+      const workspace = CaseWorkspaceSchema.parse(
+        await (await s.call('GET', `/v1/cases/${card.caseId}`, s.lead)).json(),
+      );
+      expect(workspace.approvals.find((a) => a.approvalId === card.approvalId)).toMatchObject({
+        allowedDecisions: ['approve', 'reject'],
+        canTakeOver: true,
+      });
       await expectProblem(
         await s.call('GET', `/v1/approvals/${card.approvalId}`, s.outsider),
         403,
@@ -833,6 +905,517 @@ describe('/v1 operations routes', () => {
         'validation_failed',
         'batchApproveApprovals',
       );
+    });
+  });
+
+  describe('Lane 4 hydration, case commands, saved views, modifyApproval & resolution history', () => {
+    const lineage = (id: string) => ({
+      sourceSystem: 'station' as const,
+      sourceFile: 'test/routes/operations-routes.test.ts',
+      sourceRecordId: id,
+      sourcePath: null,
+      snapshotAt: null,
+      importBatchId: null,
+      contentSha256: '0'.repeat(64),
+    });
+
+    it('hydrates getCaseWorkspace (stay, brief, plan, conversations, allowedCommands) and enriches/filters listCases', async () => {
+      const db = s.t.deps.db;
+      await db
+        .insert(properties)
+        .values([
+          {
+            tenantId: TENANT,
+            id: 'cty-hydrate01',
+            layer: 'city',
+            parentId: null,
+            pmsId: 'pms-cty-hydrate01',
+            idReference: 'VIE-HYD',
+            name: 'Vienna',
+            cityName: 'Vienna',
+            countryCode: 'AT',
+            timeZone: 'Europe/Vienna',
+            ordinal: 0,
+            sourceLineage: lineage('cty-hydrate01'),
+          },
+          {
+            tenantId: TENANT,
+            id: 'prp-hydrate01',
+            layer: 'property',
+            parentId: 'cty-hydrate01',
+            pmsId: 'pms-prp-hydrate01',
+            idReference: 'ALP-1',
+            name: 'Alpenblick Residence',
+            fullAddress: 'Mariahilfer Str. 10',
+            zipCode: '1060',
+            cityName: 'Vienna',
+            countryCode: 'AT',
+            timeZone: 'Europe/Vienna',
+            ordinal: 1,
+            sourceLineage: lineage('prp-hydrate01'),
+          },
+          {
+            tenantId: TENANT,
+            id: 'bld-hydrate01',
+            layer: 'building',
+            parentId: 'prp-hydrate01',
+            pmsId: 'pms-bld-hydrate01',
+            idReference: 'ALP-1-A',
+            name: 'Alpenblick Wing A',
+            cityName: 'Vienna',
+            countryCode: 'AT',
+            timeZone: 'Europe/Vienna',
+            ordinal: 2,
+            sourceLineage: lineage('bld-hydrate01'),
+          },
+        ])
+        .onConflictDoNothing();
+      await db
+        .insert(units)
+        .values({
+          tenantId: TENANT,
+          id: 'unt-hydrate01',
+          cityId: 'cty-hydrate01',
+          propertyId: 'prp-hydrate01',
+          buildingId: 'bld-hydrate01',
+          pmsId: 'pms-unt-hydrate01',
+          idReference: 'ALP-402',
+          name: 'Suite 402',
+          unitType: 'suite',
+          locationInBuilding: '4th floor',
+          maxOccupancy: 4,
+          bedrooms: 2,
+          maxPetsAllowed: 0,
+          timeZone: 'Europe/Vienna',
+          ordinal: 1,
+          sourceLineage: lineage('unt-hydrate01'),
+        })
+        .onConflictDoNothing();
+      await db
+        .insert(guests)
+        .values({
+          tenantId: TENANT,
+          id: 'gst_hydrate0001',
+          fullName: 'Clara Lindner',
+          firstName: 'Clara',
+          lastName: 'Lindner',
+          preferredLanguage: 'de',
+          sourceLineage: lineage('gst_hydrate0001'),
+        })
+        .onConflictDoNothing();
+      await db
+        .insert(reservations)
+        .values({
+          tenantId: TENANT,
+          id: 'rsv-hydrate01',
+          unitId: 'unt-hydrate01',
+          guestId: 'gst_hydrate0001',
+          lifecycleState: 'during_stay',
+          paymentState: 'paid',
+          channelName: 'booking.com',
+          arrivalDate: '2026-11-27',
+          departureDate: '2026-12-01',
+          checkInTime: '15:00',
+          checkOutTime: '11:00',
+          checkInAt: new Date('2026-11-27T14:00:00.000Z'),
+          checkOutAt: new Date('2026-12-01T10:00:00.000Z'),
+          timeZone: 'Europe/Vienna',
+          adults: 2,
+          children: 0,
+          infants: 0,
+          pets: 0,
+          language: 'de',
+          ordinal: 1,
+          sourceLineage: lineage('rsv-hydrate01'),
+        })
+        .onConflictDoNothing();
+      await db
+        .insert(conversations)
+        .values({
+          tenantId: TENANT,
+          id: 'cnv_hydrate0001',
+          externalId: 'ext-hydrate-1',
+          channel: 'whatsapp',
+          status: 'active',
+          reservationId: 'rsv-hydrate01',
+          unitId: 'unt-hydrate01',
+          guestId: 'gst_hydrate0001',
+          language: 'de',
+          startedAt: new Date(NOW),
+          lastTurnAt: new Date(NOW),
+          ordinal: 1,
+          sourceLineage: lineage('cnv_hydrate0001'),
+        })
+        .onConflictDoNothing();
+      await db
+        .insert(conversationTurns)
+        .values({
+          tenantId: TENANT,
+          id: 'trn_hydrate0001',
+          revision: 1,
+          conversationId: 'cnv_hydrate0001',
+          ordinal: 1,
+          speaker: 'guest',
+          speakerName: 'Clara Lindner',
+          textOriginal: 'Die Heizung im Wohnzimmer bleibt kalt.',
+          language: 'de',
+          observedAt: new Date(NOW),
+          acceptedAt: new Date(NOW),
+          sourceLineage: lineage('trn_hydrate0001'),
+        })
+        .onConflictDoNothing();
+
+      const c = await s.seed(201, (snap) => {
+        snap.case.title = 'Radiator cold in living room';
+        snap.case.owner = { team: 'property_management_de', assigneeStaffId: null };
+        snap.case.scope = {
+          reservationIds: ['rsv-hydrate01'],
+          unitIds: ['unt-hydrate01'],
+          buildingId: 'bld-hydrate01',
+          propertyId: 'prp-hydrate01',
+        };
+        const firstProb = snap.problems[0];
+        if (firstProb) {
+          firstProb.reservationId = 'rsv-hydrate01';
+          firstProb.unitId = 'unt-hydrate01';
+          firstProb.propertyId = 'prp-hydrate01';
+        }
+      });
+
+      const runId = 'run_hydrate0001';
+      await db.insert(agentRuns).values({
+        tenantId: TENANT,
+        runId,
+        caseId: c.id,
+        status: 'completed',
+        triggerKind: 'manual',
+        requestedBy: 'system:station',
+        createdAt: NOW,
+        run: {
+          id: runId,
+          tenantId: TENANT,
+          caseId: c.id,
+          conversationId: null,
+          purpose: 'plan',
+          trigger: { kind: 'manual', ref: null },
+          status: 'completed',
+          plannerId: 'rules@1',
+          degraded: false,
+          degradedReason: null,
+          model: null,
+          promptTemplateId: 'plan@1',
+          policyVersion: 'operations@1',
+          contextSnapshotId: null,
+          budget: { maxModelCalls: 2, maxToolCalls: 4, maxCost: null, wallClockMs: 15000 },
+          usage: { modelCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, cost: null },
+          instruction: null,
+          requestedBy: { kind: 'system', id: 'station', displayName: null },
+          createdAt: NOW,
+          startedAt: NOW,
+          finishedAt: NOW,
+          outcome: {
+            summary: 'Check bleed valve and dispatch heating technician if pressure is low.',
+            plan: {
+              problemUpdate: null,
+              evidenceNeeded: [],
+              proposedActions: [],
+              followups: [],
+              confidence: 0.86,
+              humanReason: null,
+              humanReasonDetail: null,
+              guestReply: null,
+            },
+            proposedActionIds: [],
+            error: null,
+          },
+        },
+      });
+
+      const wsRes = await s.call('GET', `/v1/cases/${c.id}`, s.member);
+      expect(wsRes.status).toBe(200);
+      const ws = CaseWorkspaceSchema.parse(await wsRes.json());
+      expect(ws.stay?.guest?.fullName).toBe('Clara Lindner');
+      expect(ws.stay?.unit?.name).toBe('Suite 402');
+      expect(ws.stay?.property?.name).toBe('Alpenblick Residence');
+      expect(ws.plan?.confidence).toBe(0.86);
+      expect(ws.planRunId).toBe(runId);
+      expect(ws.brief?.summary).toContain('Check bleed valve');
+      expect(ws.allowedCommands).toContain('claim');
+      expect(ws.allowedCommands).toContain('takeOver');
+      expect(ws.conversations.map((cv) => cv.id)).toContain('cnv_hydrate0001');
+      expect(ws.case.conversationIds).toContain('cnv_hydrate0001');
+      expect(ws.recentTurns.map((t) => t.text.original)).toContain(
+        'Die Heizung im Wohnzimmer bleibt kalt.',
+      );
+
+      // listCases enrichment + propertyIds, assigneeIds, aiState, q (guest name), sort, needs_me & viewCounts
+      const listRes = await s.call(
+        'GET',
+        `/v1/cases?propertyIds=prp-hydrate01&assigneeIds=unassigned&aiState=idle&q=Clara&sort=confidence`,
+        s.member,
+      );
+      expect(listRes.status).toBe(200);
+      const page = OperationsRowPageSchema.parse(await listRes.json());
+      expect(page.data).toHaveLength(1);
+      expect(page.data[0]).toMatchObject({
+        caseId: c.id,
+        property: { id: 'prp-hydrate01', name: 'Alpenblick Residence' },
+        unit: { id: 'unt-hydrate01', name: 'Suite 402' },
+        guest: { reservationId: 'rsv-hydrate01', displayName: 'Clara Lindner' },
+        confidence: 0.86,
+        channel: 'whatsapp',
+      });
+      expect(page.meta.total).toBe(1);
+      expect(page.meta.viewCounts?.needs_me).toBe(1);
+
+      const needsMe = OperationsRowPageSchema.parse(
+        await (
+          await s.call('GET', '/v1/cases?propertyIds=prp-hydrate01&view=needs_me', s.member)
+        ).json(),
+      );
+      expect(needsMe.data.map((r) => r.caseId)).toEqual([c.id]);
+
+      for (const sortKey of ['title', 'property', 'updated_at']) {
+        const sortedRes = await s.call(
+          'GET',
+          `/v1/cases?propertyIds=prp-hydrate01&sort=${sortKey}`,
+          s.member,
+        );
+        expect(sortedRes.status).toBe(200);
+      }
+    });
+
+    it('supports claim, release, agent-mode, handover/accept/decline, addCaseNote If-Match, and saved views CRUD', async () => {
+      const c = await s.seed(202, (snap) => {
+        snap.case.owner = { team: 'property_management_de', assigneeStaffId: null };
+      });
+
+      // Stale If-Match on addCaseNote -> 412
+      await expectProblem(
+        await s.call(
+          'POST',
+          `/v1/cases/${c.id}/notes`,
+          s.member,
+          { text: 'Stale note' },
+          { 'if-match': '"1"' },
+        ),
+        412,
+        'version_conflict',
+        'addCaseNote',
+      );
+      const noteOk = await s.call(
+        'POST',
+        `/v1/cases/${c.id}/notes`,
+        s.member,
+        { text: 'Fresh note' },
+        { 'if-match': `"${c.version}"` },
+      );
+      expect(noteOk.status).toBe(201);
+
+      // Claim & release
+      const claimed = await s.call('POST', `/v1/cases/${c.id}/claim`, s.member, {});
+      expect(claimed.status).toBe(200);
+      expect(
+        CaseCommandResultSchema.parse(await claimed.json()).case.owner.assigneeStaffId,
+      ).toBeTruthy();
+
+      const released = await s.call('POST', `/v1/cases/${c.id}/release`, s.member, {
+        reason: 'Going off shift',
+      });
+      expect(released.status).toBe(200);
+      expect(
+        CaseCommandResultSchema.parse(await released.json()).case.owner.assigneeStaffId,
+      ).toBeNull();
+
+      // Agent mode
+      const paused = await s.call('POST', `/v1/cases/${c.id}/agent-mode`, s.member, {
+        mode: 'paused',
+        reason: 'Taking over manually',
+      });
+      expect(paused.status).toBe(200);
+      expect(CaseCommandResultSchema.parse(await paused.json()).case.agentMode).toBe('paused');
+
+      // Handover -> decline -> handover -> accept by receiving team (s.outsider is guest_comm_de_at)
+      const handover1 = await s.call('POST', `/v1/cases/${c.id}/handover`, s.member, {
+        toTeam: 'guest_comm_de_at',
+        reason: 'Guest communication follow-up needed',
+      });
+      expect(handover1.status).toBe(200);
+      expect(
+        CaseCommandResultSchema.parse(await handover1.json()).case.pendingHandover?.toTeam,
+      ).toBe('guest_comm_de_at');
+
+      // Receiving team can view & decline pending handover
+      const outsiderView = await s.call('GET', `/v1/cases/${c.id}`, s.outsider);
+      expect(outsiderView.status).toBe(200);
+      const declined = await s.call('POST', `/v1/cases/${c.id}/handover/decline`, s.outsider, {
+        reason: 'Repair still open with PM',
+      });
+      expect(declined.status).toBe(200);
+      expect(CaseCommandResultSchema.parse(await declined.json()).case.pendingHandover).toBeNull();
+
+      const handover2 = await s.call('POST', `/v1/cases/${c.id}/handover`, s.member, {
+        toTeam: 'guest_comm_de_at',
+        reason: 'Repair done, send guest follow-up',
+      });
+      expect(handover2.status).toBe(200);
+      const accepted = await s.call('POST', `/v1/cases/${c.id}/handover/accept`, s.outsider, {});
+      expect(accepted.status).toBe(200);
+      expect(CaseCommandResultSchema.parse(await accepted.json()).case.owner.team).toBe(
+        'guest_comm_de_at',
+      );
+
+      // Saved views create (201), list, delete (204)
+      const createdRes = await s.call('POST', '/v1/case-views', s.member, {
+        name: 'Urgent Berlin',
+        query: { priority: ['urgent'], sort: 'priority' },
+        shared: true,
+      });
+      expect(createdRes.status).toBe(201);
+      const createdView = SavedViewSchema.parse(await createdRes.json());
+      expect(createdView).toMatchObject({ name: 'Urgent Berlin', builtIn: false, shared: true });
+
+      const listedViews = SavedViewPageSchema.parse(
+        await (await s.call('GET', '/v1/case-views', s.member)).json(),
+      );
+      expect(listedViews.data.some((v) => v.id === createdView.id)).toBe(true);
+
+      await expectProblem(
+        await s.call('DELETE', '/v1/case-views/vw_builtinall', s.member),
+        403,
+        'forbidden',
+        'deleteSavedView',
+      );
+      const delRes = await s.call('DELETE', `/v1/case-views/${createdView.id}`, s.member);
+      expect(delRes.status).toBe(204);
+      await expectProblem(
+        await s.call('DELETE', `/v1/case-views/${createdView.id}`, s.member),
+        404,
+        'not_found',
+        'deleteSavedView',
+      );
+    });
+
+    it('modifyApproval validates editableFields and policy limits; confirmFix resolves from investigating and records history', async () => {
+      const originalToolFn = s.ops.cases.options.tool;
+      (s.ops.cases.options as { tool?: typeof originalToolFn }).tool = (id) =>
+        toolOf(id) ?? tool(id, id === 'maintenance.test_change' ? 'approval' : 'safe_auto');
+      try {
+        // Seed a guest_comm_de_at case with compensation approval card (editable amountEur & reason)
+        const rawGc = fixture(203);
+        rawGc.case.owner = { team: 'guest_comm_de_at', assigneeStaffId: null };
+        let gcCase = (
+          await s.ops.cases.execute(
+            worker(),
+            rawGc.case.id,
+            { type: 'open', case: rawGc.case, problem: problemOf(rawGc) },
+            { ifMatch: 0 },
+          )
+        ).case;
+        const gcSnap = await s.ops.cases.snapshot(worker(), gcCase.id);
+        const compAction = {
+          ...action(gcSnap, 'payments.offer_compensation'),
+          id: 'act_comp000203',
+          idempotencyKey: 'action:comp000203',
+          input: {
+            reservationId: 'rsv-000000000001',
+            amountEur: 80,
+            reason: 'Cold radiator inconvenience',
+          },
+        };
+        gcCase = (
+          await s.ops.cases.execute(
+            worker(),
+            gcCase.id,
+            { type: 'propose_action', action: compAction },
+            { ifMatch: gcCase.version },
+          )
+        ).case as typeof gcCase;
+        await s.ops.cases.execute(
+          worker(),
+          gcCase.id,
+          { type: 'authorize_action', actionId: compAction.id },
+          { ifMatch: gcCase.version },
+        );
+        const card = (await s.ops.cases.snapshot(worker(), gcCase.id)).approvals[0];
+        if (!card) throw new Error('expected approval card');
+
+        const gcStaff = await signInWithTotp(
+          s.t,
+          await provision(
+            s.t,
+            staffSpec({ team: 'guest_comm_de_at', role: 'member', tenantId: TENANT }),
+          ),
+        );
+
+        // Viewer decoration shows modify is allowed because editableFields is non-empty
+        const gotCard = ApprovalCardSchema.parse(
+          await (await s.call('GET', `/v1/approvals/${card.approvalId}`, gcStaff)).json(),
+        );
+        expect(gotCard.allowedDecisions).toEqual(['approve', 'modify', 'reject']);
+        expect(gotCard.editableFields?.map((f) => f.key).sort()).toEqual(['amountEur', 'reason']);
+
+        // Editing immutable reservationId to another reservation is forbidden
+        await expectProblem(
+          await s.call('POST', `/v1/approvals/${card.approvalId}/modify`, gcStaff, {
+            input: { reservationId: 'rsv-other999999', amountEur: 60 },
+            note: 'Wrong reservation',
+          }),
+          403,
+          'forbidden',
+          'modifyApproval',
+        );
+
+        // Increasing compensation to 250 EUR exceeds guest_comm_de_at authority (needs guest_experience)
+        await expectProblem(
+          await s.call('POST', `/v1/approvals/${card.approvalId}/modify`, gcStaff, {
+            input: { amountEur: 250 },
+            note: 'Too high for GC',
+          }),
+          403,
+          'forbidden',
+          'modifyApproval',
+        );
+
+        // Valid modification within authority (60 EUR) approves with status 'modified' and moves case out of needs_human
+        const modOk = await s.call('POST', `/v1/approvals/${card.approvalId}/modify`, gcStaff, {
+          input: { amountEur: 60, reason: 'Adjusted goodwill credit' },
+          note: 'Approved at 60 EUR',
+        });
+        expect(modOk.status).toBe(200);
+        const modRes = ApprovalDecisionResultSchema.parse(await modOk.json());
+        expect(modRes.approval.status).toBe('modified');
+        expect(modRes.approval.decision).toMatchObject({
+          outcome: 'modified',
+          note: 'Approved at 60 EUR',
+          modifiedInput: {
+            reservationId: 'rsv-000000000001',
+            amountEur: 60,
+            reason: 'Adjusted goodwill credit',
+          },
+        });
+        expect(modRes.action.state).toBe('authorized');
+        expect(modRes.action.input).toMatchObject({ amountEur: 60 });
+        const afterDecision = await s.ops.cases.snapshot(worker(), gcCase.id);
+        expect(afterDecision.case.state).toBe('investigating');
+
+        // Staff confirmFix directly from 'investigating' (without prior report_fix) -> 'resolved' + history recorded
+        const fixRes = await s.call('POST', `/v1/cases/${gcCase.id}/confirm-fix`, gcStaff, {
+          method: 'human_override',
+          summary: 'Technician bled radiator and guest confirmed heat restored',
+        });
+        expect(fixRes.status).toBe(200);
+        const verified = VerificationResultSchema.parse(await fixRes.json());
+        expect(verified.case.state).toBe('resolved');
+
+        const historyHits = await s.ops.historyService.searchResolutions(context(), {
+          q: 'radiator',
+          category: 'equipment',
+        });
+        expect(historyHits.data.some((h) => h.resolutionId === verified.resolution.id)).toBe(true);
+      } finally {
+        (s.ops.cases.options as { tool?: typeof originalToolFn }).tool = originalToolFn;
+      }
     });
   });
 });

@@ -1,5 +1,7 @@
 import type {
+  AiState,
   Case,
+  ConversationChannel,
   DomainEvent,
   GuestCase,
   OperationsRow,
@@ -62,29 +64,58 @@ export const guestCaseOf = (c: Case): GuestCase => {
   };
 };
 
-export const operationsRowOf = (s: OperationsSnapshot): OperationsRow => {
+export interface RowEnrichment {
+  readonly property?: OperationsRow['property'];
+  readonly unit?: OperationsRow['unit'];
+  readonly guest?: OperationsRow['guest'];
+  readonly assigneeDisplayName?: string | null;
+  readonly aiState?: AiState;
+  readonly confidence?: number | null;
+  readonly channel?: ConversationChannel | null;
+}
+
+export const operationsRowOf = (
+  s: OperationsSnapshot,
+  enrichment?: RowEnrichment,
+): OperationsRow => {
   const c = s.case;
   return {
     caseId: c.id,
     title: c.title,
+    escalationReason: c.escalation?.reason ?? null,
+    channel: enrichment?.channel ?? null,
     primaryProblemId: c.primaryProblemId,
     problemCount: c.problemIds.length,
     category: c.category,
-    property: c.scope.propertyId ? { id: c.scope.propertyId, name: c.scope.propertyId } : null,
-    unit: c.scope.unitIds[0] ? { id: c.scope.unitIds[0], name: c.scope.unitIds[0] } : null,
-    guest: null,
+    property:
+      enrichment?.property !== undefined
+        ? enrichment.property
+        : c.scope.propertyId
+          ? { id: c.scope.propertyId, name: c.scope.propertyId }
+          : null,
+    unit:
+      enrichment?.unit !== undefined
+        ? enrichment.unit
+        : c.scope.unitIds[0]
+          ? { id: c.scope.unitIds[0], name: c.scope.unitIds[0] }
+          : null,
+    guest: enrichment?.guest ?? null,
     priority: c.priority,
     state: c.state,
     aiState:
-      c.agentMode === 'paused'
+      enrichment?.aiState ??
+      (c.agentMode === 'paused'
         ? 'paused_by_human'
-        : c.state === 'needs_human'
-          ? 'needs_human'
-          : c.state === 'executing'
-            ? 'waiting_on_tool'
-            : c.state === 'investigating'
-              ? 'working'
-              : 'idle',
+        : s.actions.some((a) => a.state === 'awaiting_approval') ||
+            s.approvals.some((a) => a.status === 'pending')
+          ? 'awaiting_approval'
+          : c.state === 'needs_human'
+            ? 'needs_human'
+            : c.state === 'executing'
+              ? 'waiting_on_tool'
+              : c.state === 'investigating'
+                ? 'working'
+                : 'idle'),
     nextAction: c.nextEvent
       ? {
           label: c.nextEvent.description.slice(0, 200),
@@ -103,9 +134,12 @@ export const operationsRowOf = (s: OperationsSnapshot): OperationsRow => {
     sla: c.sla,
     owningTeam: c.owner.team,
     assignee: c.owner.assigneeStaffId
-      ? { staffId: c.owner.assigneeStaffId, displayName: c.owner.assigneeStaffId }
+      ? {
+          staffId: c.owner.assigneeStaffId,
+          displayName: enrichment?.assigneeDisplayName ?? c.owner.assigneeStaffId,
+        }
       : null,
-    confidence: null,
+    confidence: enrichment?.confidence ?? null,
     incidentId: c.incidentId,
     pendingApprovals: s.actions.filter((a) => a.state === 'awaiting_approval').length,
     updatedAt: c.updatedAt,
@@ -124,11 +158,13 @@ export const timelineItemOf = (event: DomainEvent): TimelineItem => ({
       ? 'verification'
       : event.type === 'case.note_added'
         ? 'note'
-        : event.type.includes('linked') || event.type.startsWith('problem.')
-          ? 'link'
-          : event.type.startsWith('approval.')
-            ? 'approval'
-            : 'state_change',
+        : event.type.startsWith('case.handover_')
+          ? 'handoff'
+          : event.type.includes('linked') || event.type.startsWith('problem.')
+            ? 'link'
+            : event.type.startsWith('approval.')
+              ? 'approval'
+              : 'state_change',
   actor: event.actor,
   onBehalfOf: null,
   title: event.type,

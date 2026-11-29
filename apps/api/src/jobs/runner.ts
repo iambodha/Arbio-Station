@@ -1,4 +1,9 @@
-import { actorRefOf, type RequestContext, ToolReceiptSchema } from '@arbio-station/contracts';
+import {
+  actorRefOf,
+  type DomainEvent,
+  type RequestContext,
+  ToolReceiptSchema,
+} from '@arbio-station/contracts';
 import { OperationsError } from '@arbio-station/tickets';
 import { eq } from 'drizzle-orm';
 import { caseWorkOutbox } from '../cases/schema.js';
@@ -19,6 +24,7 @@ export interface RunnerPorts {
   callback(job: Job): Promise<void>;
   detectors(tenantId: string): Promise<void>;
   timers?(): Promise<void>;
+  publishEvents?(tenantId: string, caseId: string, events: readonly DomainEvent[]): void;
 }
 export class JobRunner {
   readonly queue: JobQueue;
@@ -103,8 +109,15 @@ export class JobRunner {
       const noteId = stableId('nte', job.id);
       if (snapshot.notes.some((n) => n.id === noteId)) return;
       // One transaction prevents a retry from assigning or announcing the reminder twice.
+      const emitted: DomainEvent[] = [];
       await this.db.transaction(async (db) => {
-        const writer = new CaseService({ ...this.cases.options, db });
+        const writer = new CaseService({
+          ...this.cases.options,
+          db,
+          onEvents: async (_tx, _c, records) => {
+            for (const r of records) emitted.push(r.event);
+          },
+        });
         if (followup.createdBy.kind === 'staff') {
           await writer.execute(
             ctx,
@@ -130,6 +143,7 @@ export class JobRunner {
           { ifMatch: snapshot.case.version },
         );
       });
+      if (emitted.length > 0) this.ports.publishEvents?.(ctx.tenantId, caseId, emitted);
       return;
     }
     if (job.kind === 'next_event') {

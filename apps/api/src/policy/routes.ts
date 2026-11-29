@@ -9,6 +9,7 @@ import {
   BatchApproveRequestSchema,
   BatchApproveResultSchema,
   type DomainEvent,
+  ModifyApprovalRequestSchema,
   OptionalNoteRequestSchema,
   ReasonRequestSchema,
   type RequestContext,
@@ -28,7 +29,7 @@ import { operationsOf } from '../composition/operations.js';
 import { ProblemError } from '../errors.js';
 import { parseBody, parseParams, sendPage } from '../http/index.js';
 import { notImplemented, op, v1Router } from '../v1/kit.js';
-import { mayApprove } from './service.js';
+import { approvalCardForViewer, mayApprove } from './service.js';
 
 type Card = OperationsSnapshot['approvals'][number];
 type Decision = 'approve' | 'reject' | 'take_over';
@@ -138,7 +139,7 @@ export const policyRoutes = (deps: AppDeps): Router => {
             (q.mine !== 'true' ||
               (card.status === 'pending' && mayApprove(ctx, card.requiredApprover))),
         )
-        .map(({ card }) => card)
+        .map(({ card }) => approvalCardForViewer(ctx, card))
         .sort(
           (a, b) =>
             b.createdAt.localeCompare(a.createdAt) || a.approvalId.localeCompare(b.approvalId),
@@ -154,7 +155,7 @@ export const policyRoutes = (deps: AppDeps): Router => {
     route(async (req, res) => {
       const ctx = await ops.context(res);
       const { card } = await cases.approval(ctx, approvalIdOf(req));
-      return contractOf(ApprovalCardSchema, card);
+      return contractOf(ApprovalCardSchema, approvalCardForViewer(ctx, card));
     }),
   );
 
@@ -163,9 +164,39 @@ export const policyRoutes = (deps: AppDeps): Router => {
     op('approveApproval'),
     decision(ApproveRequestSchema, 'approve'),
   );
-  // TODO(W3a/packages/tickets): decide_approval has no modified input (re-validation and a new
-  // policy evaluation of the changed input); approve-with-changes stays 501 until it does.
-  r.post('/approvals/:approvalId/modify', op('modifyApproval'), notImplemented);
+  r.post(
+    '/approvals/:approvalId/modify',
+    op('modifyApproval'),
+    route(async (req, res) => {
+      const ctx = await ops.context(res);
+      const approvalId = approvalIdOf(req);
+      const body = parseBody(req, ModifyApprovalRequestSchema);
+      const { snapshot, card } = await cases.approval(ctx, approvalId);
+      if (card.status !== 'pending') {
+        throw new ProblemError('approval_not_pending', 409, `Approval is ${card.status}`);
+      }
+      const result = await cases.execute(
+        ctx,
+        snapshot.case.id,
+        {
+          type: 'decide_approval',
+          approvalId,
+          decision: 'approve',
+          note: body.note,
+          modifiedInput: body.input,
+        },
+        { ifMatch: snapshot.case.version },
+      );
+      const after = await cases.approval(ctx, approvalId);
+      const action = after.snapshot.actions.find((a) => a.id === after.card.action.actionId);
+      if (!action) throw new Error('approval without action');
+      return contractOf(ApprovalDecisionResultSchema, {
+        approval: approvalOf(after.snapshot, after.card, result.events),
+        action,
+        eventIds: result.eventIds,
+      });
+    }),
+  );
   r.post(
     '/approvals/:approvalId/reject',
     op('rejectApproval'),

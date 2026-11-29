@@ -1,18 +1,20 @@
 import {
   actorRefOf,
   CaseSchema,
+  type DomainEvent,
   ProblemSchema,
   type RequestContext,
   RuntimeModeSchema,
   TenantIdSchema,
 } from '@arbio-station/contracts';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import type { AppDeps } from '../app.js';
 import { PACK_TENANT_ID } from '../auth/tenant.js';
 import { CaseService } from '../cases/service.js';
 import { operationsOf } from '../composition/operations.js';
 import { CorrelationService, type InterpretedProblemSignal } from '../correlation/service.js';
+import { reservations } from '../db/evidence-schema.js';
 import { ProblemError } from '../errors.js';
 import { intakeClients } from '../intake/hmac.js';
 import { IntakeService } from '../intake/service.js';
@@ -56,6 +58,9 @@ export class ExecutionRuntime {
         timers: async () => {
           await this.deps.station?.current().tick();
         },
+        publishEvents: (tenantId, caseId, events) => {
+          operations.events.publish(tenantId, caseId, events);
+        },
       },
       this.now,
     );
@@ -95,10 +100,36 @@ export class ExecutionRuntime {
   }
   async processIntake(job: Job) {
     // Correlation, case events and the durable job checkpoint share one commit.
-    return this.deps.db.transaction(async (db) => {
-      const cases = new CaseService({ ...this.cases.options, db });
+    const emitted: { tenantId: string; caseId: string; event: DomainEvent }[] = [];
+    await this.deps.db.transaction(async (db) => {
+      const cases = new CaseService({
+        ...this.cases.options,
+        db,
+        onEvents: async (_tx, ctx, records) => {
+          for (const r of records) {
+            emitted.push({ tenantId: ctx.tenantId, caseId: r.snapshot.case.id, event: r.event });
+          }
+        },
+      });
       await this.processIntakeTransaction(job, db, cases);
     });
+    if (emitted.length > 0) {
+      const hub = operationsOf(this.deps).events;
+      const byCase = new Map<string, { tenantId: string; caseId: string; events: DomainEvent[] }>();
+      for (const item of emitted) {
+        const key = `${item.tenantId}:${item.caseId}`;
+        const group = byCase.get(key) ?? {
+          tenantId: item.tenantId,
+          caseId: item.caseId,
+          events: [],
+        };
+        group.events.push(item.event);
+        byCase.set(key, group);
+      }
+      for (const group of byCase.values()) {
+        hub.publish(group.tenantId, group.caseId, group.events);
+      }
+    }
   }
   private async processIntakeTransaction(job: Job, db: AppDeps['db'], cases: CaseService) {
     const [checkpoint] = await db
@@ -254,7 +285,7 @@ export class ExecutionRuntime {
       return;
     }
     const refs = (p.refs ?? {}) as Record<string, unknown>;
-    const reservationId = (p.reservationId ?? refs.reservationId ?? p.reservationHint ?? null) as
+    let reservationId = (p.reservationId ?? refs.reservationId ?? p.reservationHint ?? null) as
       | string
       | null;
     const unitId = String(
@@ -279,6 +310,46 @@ export class ExecutionRuntime {
     )
       throw new Error('device_unit_mismatch');
     if (unitId && !this.deps.pack?.unit(unitId)) throw new Error('unknown_unit');
+    if (!reservationId && unitId) {
+      const atDate = new Date(Number.isNaN(Date.parse(observed)) ? this.now() : observed);
+      if (typeof this.deps.pack?.activeAndUpcoming === 'function') {
+        const stays = this.deps.pack.activeAndUpcoming(
+          { unitId },
+          atDate,
+          new Date(atDate.getTime() + 86_400_000),
+        );
+        reservationId =
+          stays.find((s) => s.relation === 'in_stay')?.reservation.resourceId ??
+          stays[0]?.reservation.resourceId ??
+          null;
+      }
+      if (!reservationId) {
+        const dbStays = await db
+          .select({
+            id: reservations.id,
+            lifecycleState: reservations.lifecycleState,
+            checkInAt: reservations.checkInAt,
+            checkOutAt: reservations.checkOutAt,
+          })
+          .from(reservations)
+          .where(and(eq(reservations.tenantId, job.tenantId), eq(reservations.unitId, unitId)))
+          .orderBy(asc(reservations.checkInAt));
+        const active =
+          dbStays.find(
+            (r) =>
+              !['cancelled', 'expired', 'no_show'].includes(r.lifecycleState) &&
+              r.checkInAt.getTime() <= atDate.getTime() &&
+              r.checkOutAt.getTime() > atDate.getTime(),
+          ) ??
+          dbStays.find(
+            (r) =>
+              !['cancelled', 'expired', 'no_show'].includes(r.lifecycleState) &&
+              r.checkInAt.getTime() <= atDate.getTime() + 86_400_000 &&
+              r.checkOutAt.getTime() > atDate.getTime(),
+          );
+        reservationId = active?.id ?? null;
+      }
+    }
     // Ordinary PMS updates, normal readings and free text are observations. W2 must interpret
     // ambiguous text before it can establish a concrete new problem fingerprint.
     const fingerprintKnown =
@@ -498,7 +569,7 @@ export class ExecutionRuntime {
                 eventId: `overlap:${a.reservation.resourceId}:${b.reservation.resourceId}`,
                 kind: 'double_booking',
                 occurredAt: observedAt,
-                refs: { unitId: unit.resourceId },
+                refs: { unitId: unit.resourceId, reservationId: a.reservation.resourceId },
                 text: 'Overlapping reservations require review',
               },
               true,

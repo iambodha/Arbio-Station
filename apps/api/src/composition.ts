@@ -37,7 +37,11 @@ import {
   type StayRecord,
   type TurnInterpretation,
 } from './agent/index.js';
-import { CaseService, type CaseServiceOptions } from './cases/index.js';
+import {
+  CaseService,
+  type CaseServiceOptions,
+  loadCaseConversationsAndTurns,
+} from './cases/index.js';
 import { caseProblems } from './cases/schema.js';
 import {
   type CaseAnchorResolver,
@@ -158,13 +162,13 @@ export const createCaseReadPort = (db: Db, cases: CaseService): CaseReadPort => 
     }
     const s = caseId ? await readSnapshot(cases, ctx, caseId) : null;
     if (!s) return null;
-    // Live conversation turns are owned by the conversations module (not wired yet).
+    const loaded = await loadCaseConversationsAndTurns(db, undefined, ctx.tenantId, s.case);
     return {
       case: s.case,
       problems: s.problems,
       actions: s.actions,
       incident: null,
-      recentTurns: [],
+      recentTurns: loaded.turns.slice(-50),
     };
   },
 });

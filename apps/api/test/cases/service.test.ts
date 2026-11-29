@@ -3,15 +3,32 @@ import {
   GuestCaseSchema,
   OperationsRowSchema,
 } from '@arbio-station/contracts';
-import { decideCase, OperationsError, replayCase } from '@arbio-station/tickets';
+import {
+  type ArbioDataSource,
+  decideCase,
+  OperationsError,
+  replayCase,
+} from '@arbio-station/tickets';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AppDeps } from '../../src/app.js';
 import { CaseService } from '../../src/cases/index.js';
+import { operationsOf } from '../../src/composition/operations.js';
+import { createCaseReadPort } from '../../src/composition.js';
 import {
   type CorrelationRepository,
   CorrelationService,
   type InterpretedProblemSignal,
 } from '../../src/correlation/index.js';
 import type { Database } from '../../src/db/client.js';
+import {
+  conversations,
+  conversationTurns,
+  properties,
+  reservations,
+  units,
+} from '../../src/db/evidence-schema.js';
+import { ExecutionRuntime } from '../../src/jobs/runtime.js';
+import { jobs } from '../../src/jobs/schema.js';
 import { approvalCard, approvalExpiry, authorize, scopesFor } from '../../src/policy/index.js';
 import { VerificationService } from '../../src/verification/index.js';
 import {
@@ -885,5 +902,179 @@ describe('correlation and policy regressions', () => {
         { request: context(), now: NOW, eventId: () => 'evt_00000001' },
       ),
     ).toThrow('next event');
+  });
+
+  it('loads real recentTurns in createCaseReadPort and resolves active reservation + publishes SSE in ExecutionRuntime', async () => {
+    const db = await createCasesTestDatabase();
+    try {
+      const srcLineage = (id: string) => ({
+        sourceSystem: 'station' as const,
+        sourceFile: 'test/cases/service.test.ts',
+        sourceRecordId: id,
+        sourcePath: null,
+        snapshotAt: null,
+        importBatchId: null,
+        contentSha256: '0'.repeat(64),
+      });
+      await db.db.insert(properties).values([
+        {
+          tenantId: 'ten_00000001',
+          id: 'cty-000000000001',
+          layer: 'city',
+          parentId: null,
+          pmsId: 'pms-cty-1',
+          idReference: 'BER',
+          name: 'Berlin',
+          cityName: 'Berlin',
+          countryCode: 'DE',
+          timeZone: 'Europe/Berlin',
+          ordinal: 0,
+          sourceLineage: srcLineage('cty-000000000001'),
+        },
+        {
+          tenantId: 'ten_00000001',
+          id: 'prp-000000000001',
+          layer: 'property',
+          parentId: 'cty-000000000001',
+          pmsId: 'pms-prp-1',
+          idReference: 'LIN-1',
+          name: 'Lindenhof Berlin',
+          cityName: 'Berlin',
+          countryCode: 'DE',
+          timeZone: 'Europe/Berlin',
+          ordinal: 1,
+          sourceLineage: srcLineage('prp-000000000001'),
+        },
+        {
+          tenantId: 'ten_00000001',
+          id: 'bld-000000000001',
+          layer: 'building',
+          parentId: 'prp-000000000001',
+          pmsId: 'pms-bld-1',
+          idReference: 'LIN-1-A',
+          name: 'Lindenhof Building A',
+          cityName: 'Berlin',
+          countryCode: 'DE',
+          timeZone: 'Europe/Berlin',
+          ordinal: 2,
+          sourceLineage: srcLineage('bld-000000000001'),
+        },
+      ]);
+      await db.db.insert(units).values({
+        tenantId: 'ten_00000001',
+        id: 'unt-000000000001',
+        cityId: 'cty-000000000001',
+        propertyId: 'prp-000000000001',
+        buildingId: 'bld-000000000001',
+        pmsId: 'pms-unt-1',
+        idReference: 'LIN-3B',
+        name: 'Apt 3B',
+        unitType: 'apartment',
+        maxOccupancy: 2,
+        bedrooms: 1,
+        maxPetsAllowed: 0,
+        timeZone: 'Europe/Berlin',
+        ordinal: 1,
+        sourceLineage: srcLineage('unt-000000000001'),
+      });
+      await db.db.insert(reservations).values({
+        tenantId: 'ten_00000001',
+        id: 'rsv-active0001',
+        unitId: 'unt-000000000001',
+        guestId: null,
+        channelName: 'direct',
+        lifecycleState: 'during_stay',
+        paymentState: 'paid',
+        arrivalDate: '2026-11-27',
+        departureDate: '2026-11-30',
+        checkInTime: '15:00',
+        checkOutTime: '11:00',
+        checkInAt: new Date('2026-11-27T14:00:00.000Z'),
+        checkOutAt: new Date('2026-11-30T10:00:00.000Z'),
+        timeZone: 'Europe/Berlin',
+        adults: 2,
+        children: 0,
+        infants: 0,
+        pets: 0,
+        ordinal: 1,
+        sourceLineage: srcLineage('rsv-active0001'),
+      });
+      await db.db.insert(conversations).values({
+        tenantId: 'ten_00000001',
+        id: 'cnv_turnport0001',
+        externalId: 'ext-conv-1',
+        channel: 'whatsapp',
+        status: 'active',
+        reservationId: 'rsv-active0001',
+        unitId: 'unt-000000000001',
+        startedAt: new Date(NOW),
+        lastTurnAt: new Date(NOW),
+        ordinal: 1,
+        sourceLineage: srcLineage('cnv_turnport0001'),
+      });
+      await db.db.insert(conversationTurns).values({
+        tenantId: 'ten_00000001',
+        id: 'trn_turnport0001',
+        revision: 1,
+        conversationId: 'cnv_turnport0001',
+        ordinal: 1,
+        speaker: 'guest',
+        speakerName: 'Guest',
+        textOriginal: 'The smart lock is beeping loudly.',
+        observedAt: new Date(NOW),
+        acceptedAt: new Date(NOW),
+        sourceLineage: srcLineage('trn_turnport0001'),
+      });
+
+      const pack = {
+        reservation: (id: string) => ({ resourceId: id, unitResourceId: 'unt-000000000001' }),
+        unit: (id: string) => ({ resourceId: id }),
+        smartLock: () => ({ batteryLevel: 12 }),
+        unitIdsForLock: () => ['unt-000000000001'],
+        buildingIdOf: () => 'bld-000000000001',
+        propertyIdOf: () => 'prp-000000000001',
+        resolveUnit: () => ({ region: { propertyManagementTeam: 'property_management_de' } }),
+        smartLocks: () => [{ resourceId: 'slk-000000000001', batteryLevel: 12 }],
+        units: () => [],
+      } as unknown as ArbioDataSource;
+      const deps = {
+        db: db.db,
+        env: { nodeEnv: 'test', demoMode: false },
+        pack,
+        clock: { now: () => new Date(NOW) },
+        operations: { systemTenantId: 'ten_00000001', runRecovery: { intervalMs: 0 } },
+      } as unknown as AppDeps;
+      const ops = operationsOf(deps);
+      const runtime = new ExecutionRuntime(deps);
+
+      const notices: unknown[] = [];
+      const unsubscribe = ops.events.subscribeNotices('ten_00000001', (frame) => {
+        notices.push(frame);
+      });
+      try {
+        await runtime.detect('ten_00000001');
+        const [queued] = await db.db.select().from(jobs);
+        if (!queued) throw new Error('Expected detector intake job');
+        await runtime.processIntake(queued);
+      } finally {
+        unsubscribe();
+      }
+
+      expect(notices.length).toBeGreaterThan(0);
+      const rows = await ops.cases.operationsRows(context());
+      expect(rows.data).toHaveLength(1);
+      const openedCaseId = rows.data[0]?.caseId;
+      if (!openedCaseId) throw new Error('Expected opened case');
+      const snap = await ops.cases.snapshot(worker(), openedCaseId);
+      expect(snap.case.scope.reservationIds).toEqual(['rsv-active0001']);
+
+      const readPort = createCaseReadPort(db.db, ops.cases);
+      const loaded = await readPort.loadCase(context(), { caseId: openedCaseId });
+      expect(loaded?.recentTurns.map((t) => t.text.original)).toEqual([
+        'The smart lock is beeping loudly.',
+      ]);
+    } finally {
+      await db.close();
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  type AiState,
   type ApprovalCard,
   actorRefOf,
   type CaseWorkspace,
@@ -9,7 +10,10 @@ import {
   type EvidenceItem,
   type GuestCase,
   hasScopes,
+  isTerminalCaseState,
   MAX_PAGE_LIMIT,
+  type OperationsRow,
+  OperationsViewSchema,
   type Problem,
   ProblemSchema,
   type RequestContext,
@@ -18,6 +22,7 @@ import {
   type ToolDef,
 } from '@arbio-station/contracts';
 import {
+  type ArbioDataSource,
   decideCase,
   type OperationsCommand,
   OperationsError,
@@ -27,22 +32,25 @@ import {
   OperationsSnapshotSchema,
   redactText,
 } from '@arbio-station/tickets';
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import {
   type AuthorizationInput,
   approvalCard,
   approvalExpiry,
   authorize,
+  editableFieldsOf,
   mayApprove,
 } from '../policy/index.js';
 import { chainHash, GENESIS_HASH } from '../store/canonical-json.js';
 import { type VerificationClaim, VerificationService } from '../verification/index.js';
-import { guestCaseOf, operationsRowOf, timelineItemOf } from './projections.js';
+import { hydrateOperationsRows } from './hydration.js';
+import { guestCaseOf, timelineItemOf } from './projections.js';
 import { caseActions, caseHistory, caseProblems, caseSnapshots, caseWorkOutbox } from './schema.js';
 
 export interface CaseServiceOptions {
   readonly db: Db;
+  readonly pack?: ArbioDataSource;
   readonly now?: () => string;
   readonly eventId?: () => string;
   readonly tool?: (id: string) => ToolDef | undefined;
@@ -51,6 +59,7 @@ export interface CaseServiceOptions {
   readonly policyFacts?: (
     ctx: RequestContext,
     c: ContractCase,
+    db?: Db,
   ) => Promise<AuthorizationInput['facts']>;
   /** W1 supplies known-secret/PII filtering for text from live evidence sources. */
   readonly redact?: (ctx: RequestContext, text: string) => string;
@@ -62,8 +71,18 @@ export interface CaseServiceOptions {
   ) => Promise<void>;
 }
 export type CaseServiceCommand =
-  | Exclude<OperationsCommand, { type: 'authorize_action' | 'record_resolution' }>
+  | Exclude<
+      OperationsCommand,
+      { type: 'authorize_action' | 'record_resolution' | 'decide_approval' }
+    >
   | { readonly type: 'authorize_action'; readonly actionId: string }
+  | {
+      readonly type: 'decide_approval';
+      readonly approvalId: string;
+      readonly decision: 'approve' | 'reject' | 'take_over';
+      readonly note: string | null;
+      readonly modifiedInput?: Record<string, unknown>;
+    }
   | {
       readonly type: 'verify_problem';
       readonly problemId: string;
@@ -88,6 +107,7 @@ export interface OperationsQuery {
     | 'needs_human'
     | 'recently_resolved';
   readonly propertyId?: string;
+  readonly propertyIds?: readonly string[];
   readonly buildingId?: string;
   readonly team?: string;
   readonly type?: ContractCase['category'];
@@ -96,10 +116,20 @@ export interface OperationsQuery {
   readonly categories?: readonly ContractCase['category'][];
   /** "me", "unassigned" or a staff id. */
   readonly assignee?: string;
-  /** Case-insensitive substring of the case title. */
+  readonly assigneeIds?: readonly string[];
+  readonly aiStates?: readonly AiState[];
+  /** Case-insensitive substring of the case title / summary / property / unit / guest. */
   readonly q?: string;
-  readonly sort?: 'priority' | 'sla' | 'updated' | 'created';
-  /** Default: ascending for priority/sla, descending for updated/created. */
+  readonly sort?:
+    | 'priority'
+    | 'sla'
+    | 'updated'
+    | 'updated_at'
+    | 'created'
+    | 'confidence'
+    | 'property'
+    | 'title';
+  /** Default: ascending for priority/sla/property/title, descending for updated/created/confidence. */
   readonly order?: 'asc' | 'desc';
   readonly cursor?: string | null;
   readonly limit?: number;
@@ -136,7 +166,12 @@ const checkAccess = (ctx: RequestContext, c: ContractCase): void => {
   if (ctx.actor.kind === 'guest') {
     if (!c.scope.reservationIds.includes(ctx.actor.reservationId))
       throw new OperationsError('not_found', 'Case not found');
-  } else if (ctx.actor.kind === 'staff' && !isElevated(ctx) && c.owner.team !== ctx.actor.team)
+  } else if (
+    ctx.actor.kind === 'staff' &&
+    !isElevated(ctx) &&
+    c.owner.team !== ctx.actor.team &&
+    c.pendingHandover?.toTeam !== ctx.actor.team
+  )
     throw new OperationsError('forbidden', 'Case belongs to another team');
 };
 
@@ -252,6 +287,42 @@ export class CaseService {
       throw new OperationsError('precondition_failed', 'Case version changed');
     if (command.type === 'open') checkAccess(ctx, command.case);
     const now = this.#now();
+    // Reject credential fields rather than placing them in immutable history. Free text is
+    // filtered before snapshots, event payloads or the outbox can see it.
+    const clean = (value: unknown, key = '', structured = false): unknown => {
+      if (
+        /^(?:access_?code|door_?code|key_?box_?code|password|secret|token|pin|credential)$/i.test(
+          key,
+        ) &&
+        value != null
+      )
+        throw new OperationsError('validation_failed', 'Credentials cannot enter case history');
+      if (typeof value === 'string') {
+        if (
+          structured ||
+          !/^(?:text|statement|reason|title|summary|inputPreview|rationale|symptoms|selfHelpTried|guestImpact|note|description|detail)$/.test(
+            key,
+          )
+        )
+          return value;
+        return this.options.redact?.(ctx, redactText(value)) ?? redactText(value);
+      }
+      if (Array.isArray(value)) return value.map((item) => clean(item, key, structured));
+      if (value && typeof value === 'object')
+        return Object.fromEntries(
+          Object.entries(value).map(([k, v]) => [
+            k,
+            clean(
+              v,
+              k,
+              structured || ['input', 'modifiedInput', 'receipt', 'fingerprint'].includes(k),
+            ),
+          ]),
+        );
+      return value;
+    };
+    const records: OperationsEvent[] = [];
+    let state = previous;
     let internal: OperationsCommand;
     /** Decided after `internal` on its after-image, written in the same transaction. */
     const followUps: OperationsCommand[] = [];
@@ -271,7 +342,7 @@ export class CaseService {
       if (!a || !previous) throw new OperationsError('not_found', 'Action not found');
       const tool = this.options.tool?.(a.toolId);
       if (!tool) throw new OperationsError('validation_failed', 'Tool is not registered');
-      const facts = await this.options.policyFacts?.(ctx, previous.case);
+      const facts = await this.options.policyFacts?.(ctx, previous.case, this.options.db);
       const policy = authorize(ctx, { tool, input: a.input, case: previous.case, facts }, now);
       const approval =
         policy.decision === 'needs_approval'
@@ -304,22 +375,108 @@ export class CaseService {
           : undefined;
       internal = { ...command, policy, approval };
     } else if (command.type === 'verify_problem') {
-      if (!previous) throw new OperationsError('not_found', 'Case not found');
+      if (!previous || !state) throw new OperationsError('not_found', 'Case not found');
+      if (
+        ctx.actor.kind === 'staff' &&
+        !isTerminalCaseState(state.case.state) &&
+        state.case.state !== 'verifying'
+      ) {
+        const preSteps: OperationsCommand[] = [];
+        const verifyNext = {
+          kind: 'verification' as const,
+          description: 'Verify reported fix',
+          dueAt: now,
+          followupId: null,
+        };
+        if (state.case.state === 'new') {
+          preSteps.push({
+            type: 'transition',
+            to: 'investigating',
+            reason: 'staff_verification_started',
+            nextEvent: verifyNext,
+            waitingOn: null,
+            escalation: null,
+            cancellation: null,
+          });
+        }
+        preSteps.push({
+          type: 'report_fix',
+          problemId: command.problemId,
+          nextEvent: verifyNext,
+        });
+        for (const step of preSteps) {
+          const emitted = decideCase(state, caseId, clean(step) as OperationsCommand, {
+            request: ctx,
+            now,
+            eventId: this.#eventId,
+          });
+          records.push(...emitted);
+          state = emitted.at(-1)?.snapshot ?? state;
+        }
+      }
       internal = {
         type: 'record_resolution',
         resolution: new VerificationService(() => now).verify(
           ctx,
-          previous,
+          state,
           command.problemId,
           command.claim,
         ),
       };
-    } else {
-      if (command.type === 'decide_approval') {
-        const card = previous?.approvals.find((a) => a.approvalId === command.approvalId);
-        if (!card || !mayApprove(ctx, card.requiredApprover))
-          throw new OperationsError('forbidden', 'Outside approval authority');
+    } else if (command.type === 'decide_approval') {
+      const card = previous?.approvals.find((a) => a.approvalId === command.approvalId);
+      if (!card || !previous || !mayApprove(ctx, card.requiredApprover))
+        throw new OperationsError('forbidden', 'Outside approval authority');
+      if (command.modifiedInput !== undefined) {
+        if (command.decision !== 'approve')
+          throw new OperationsError(
+            'validation_failed',
+            'Modified input is only valid for approve',
+          );
+        const a = previous.actions.find((act) => act.id === card.action.actionId);
+        if (!a) throw new OperationsError('not_found', 'Action not found');
+        const tool = this.options.tool?.(a.toolId);
+        if (!tool) throw new OperationsError('validation_failed', 'Tool is not registered');
+        const editableKeys = new Set(editableFieldsOf(card).map((f) => f.key));
+        for (const [k, v] of Object.entries(command.modifiedInput)) {
+          if (JSON.stringify(a.input[k]) === JSON.stringify(v)) continue;
+          if (
+            k === 'reservationId' &&
+            typeof v === 'string' &&
+            !previous.case.scope.reservationIds.includes(v)
+          ) {
+            throw new OperationsError('forbidden', 'Action targets another reservation');
+          }
+          if (!editableKeys.has(k)) {
+            throw new OperationsError('validation_failed', `Field "${k}" is not editable`);
+          }
+        }
+        const merged = { ...a.input, ...command.modifiedInput };
+        const parsed = tool.inputSchema.safeParse(merged);
+        if (!parsed.success)
+          throw new OperationsError('validation_failed', 'Modified tool input failed validation');
+        const validatedInput = parsed.data as Record<string, unknown>;
+        const facts = await this.options.policyFacts?.(ctx, previous.case, this.options.db);
+        const policy = authorize(
+          { ...ctx, scopes: [...new Set([...ctx.scopes, ...tool.requiredScopes])] },
+          { tool, input: validatedInput, case: previous.case, facts },
+          now,
+        );
+        if (policy.decision === 'forbidden') throw new OperationsError('forbidden', policy.reason);
+        if (policy.requiredApprover && !mayApprove(ctx, policy.requiredApprover))
+          throw new OperationsError('forbidden', 'Modified input exceeds approval authority');
+        internal = {
+          type: 'decide_approval',
+          approvalId: command.approvalId,
+          decision: 'approve',
+          note: command.note,
+          modifiedInput: validatedInput,
+          policy,
+        };
+      } else {
+        internal = command;
       }
+    } else {
       internal = command;
     }
     if (internal.type === 'record_resolution') {
@@ -333,38 +490,6 @@ export class CaseService {
       )
         throw new OperationsError('forbidden', 'Staff must use a typed verification or override');
     }
-    // Reject credential fields rather than placing them in immutable history. Free text is
-    // filtered before snapshots, event payloads or the outbox can see it.
-    const clean = (value: unknown, key = '', structured = false): unknown => {
-      if (
-        /^(?:access_?code|door_?code|key_?box_?code|password|secret|token|pin|credential)$/i.test(
-          key,
-        ) &&
-        value != null
-      )
-        throw new OperationsError('validation_failed', 'Credentials cannot enter case history');
-      if (typeof value === 'string') {
-        if (
-          structured ||
-          !/^(?:text|statement|reason|title|summary|inputPreview|rationale|symptoms|selfHelpTried|guestImpact|note|description|detail)$/.test(
-            key,
-          )
-        )
-          return value;
-        return this.options.redact?.(ctx, redactText(value)) ?? redactText(value);
-      }
-      if (Array.isArray(value)) return value.map((item) => clean(item, key, structured));
-      if (value && typeof value === 'object')
-        return Object.fromEntries(
-          Object.entries(value).map(([k, v]) => [
-            k,
-            clean(v, k, structured || ['input', 'receipt', 'fingerprint'].includes(k)),
-          ]),
-        );
-      return value;
-    };
-    const records: OperationsEvent[] = [];
-    let state = previous;
     for (const step of [internal, ...followUps]) {
       const emitted = decideCase(state, caseId, clean(step) as OperationsCommand, {
         request: ctx,
@@ -583,79 +708,151 @@ export class CaseService {
     ensureScope(ctx, 'cases:read');
     if (ctx.actor.kind === 'guest')
       throw new OperationsError('forbidden', 'Staff projection required');
-    const conditions: SQL[] = [eq(caseSnapshots.tenantId, ctx.tenantId)];
-    if (ctx.actor.kind === 'staff' && !isElevated(ctx))
-      conditions.push(eq(caseSnapshots.team, ctx.actor.team));
-    if (query.propertyId) conditions.push(eq(caseSnapshots.propertyId, query.propertyId));
-    if (query.buildingId) conditions.push(eq(caseSnapshots.buildingId, query.buildingId));
-    if (query.team) conditions.push(eq(caseSnapshots.team, query.team));
-    if (query.type) conditions.push(eq(caseSnapshots.category, query.type));
-    if (query.states?.length) conditions.push(inArray(caseSnapshots.state, [...query.states]));
-    if (query.priorities?.length)
-      conditions.push(
-        inArray(
-          caseSnapshots.priority,
-          query.priorities.map((p) => PRIORITIES.indexOf(p)),
-        ),
-      );
-    if (query.categories?.length)
-      conditions.push(inArray(caseSnapshots.category, [...query.categories]));
-    if (query.assignee === 'unassigned') conditions.push(isNull(caseSnapshots.assignee));
-    else if (query.assignee === 'me') {
-      if (ctx.actor.kind !== 'staff')
-        throw new OperationsError('forbidden', 'Staff required for assignee=me');
-      conditions.push(eq(caseSnapshots.assignee, ctx.actor.staffId));
-    } else if (query.assignee) conditions.push(eq(caseSnapshots.assignee, query.assignee));
-    if (query.q)
-      conditions.push(
-        sql`${caseSnapshots.snapshot}->'case'->>'title' ILIKE ${`%${query.q.replace(/[\\%_]/g, '\\$&')}%`}`,
-      );
-    switch (query.view) {
-      case 'needs_me':
-        if (ctx.actor.kind !== 'staff')
-          throw new OperationsError('forbidden', 'Staff required for needs_me');
-        conditions.push(
-          or(
-            eq(caseSnapshots.assignee, ctx.actor.staffId),
-            and(eq(caseSnapshots.team, ctx.actor.team), eq(caseSnapshots.state, 'needs_human')),
-          ) as SQL,
+    const wantedAssignees = [
+      ...(query.assignee ? [query.assignee] : []),
+      ...(query.assigneeIds ?? []),
+    ];
+    if (wantedAssignees.includes('me') && ctx.actor.kind !== 'staff')
+      throw new OperationsError('forbidden', 'Staff required for assignee=me');
+    if (query.view === 'needs_me' && ctx.actor.kind !== 'staff')
+      throw new OperationsError('forbidden', 'Staff required for needs_me');
+
+    const limit = limitOf(query.limit);
+    const nowIso = this.#now();
+    const rawRows = await this.options.db
+      .select({ snapshot: caseSnapshots.snapshot })
+      .from(caseSnapshots)
+      .where(eq(caseSnapshots.tenantId, ctx.tenantId));
+    const accessible = rawRows
+      .map((r) => OperationsSnapshotSchema.parse(r.snapshot))
+      .filter((s) => canAccess(ctx, s.case));
+    const hydrated = await hydrateOperationsRows(
+      this.options.db,
+      this.options.pack,
+      ctx.tenantId,
+      accessible,
+      nowIso,
+    );
+
+    const wantedProps = new Set([
+      ...(query.propertyId ? [query.propertyId] : []),
+      ...(query.propertyIds ?? []),
+    ]);
+    const needle = query.q?.trim().toLowerCase() ?? null;
+    const nonViewFiltered = hydrated.filter(({ snapshot: s, row }) => {
+      const c = s.case;
+      if (wantedProps.size > 0) {
+        const hit =
+          (c.scope.propertyId !== null && wantedProps.has(c.scope.propertyId)) ||
+          (c.scope.buildingId !== null && wantedProps.has(c.scope.buildingId)) ||
+          (row.property !== null && wantedProps.has(row.property.id));
+        if (!hit) return false;
+      }
+      if (query.buildingId && c.scope.buildingId !== query.buildingId) return false;
+      if (query.team && c.owner.team !== query.team) return false;
+      if (query.type && c.category !== query.type) return false;
+      if (query.states?.length && !query.states.includes(c.state)) return false;
+      if (query.priorities?.length && !query.priorities.includes(c.priority)) return false;
+      if (query.categories?.length && !query.categories.includes(c.category)) return false;
+      if (wantedAssignees.length > 0) {
+        const matchAssignee = wantedAssignees.some((target) =>
+          target === 'unassigned'
+            ? c.owner.assigneeStaffId === null
+            : target === 'me'
+              ? ctx.actor.kind === 'staff' && c.owner.assigneeStaffId === ctx.actor.staffId
+              : c.owner.assigneeStaffId === target,
         );
-        break;
-      case 'ai_managing':
-        conditions.push(
-          eq(caseSnapshots.agentMode, 'autonomous'),
-          sql`${caseSnapshots.state} NOT IN ('resolved', 'failed', 'cancelled', 'needs_human')`,
-        );
-        break;
-      case 'waiting':
-        conditions.push(eq(caseSnapshots.state, 'waiting'));
-        break;
-      case 'sla_risk':
-        conditions.push(sql`${caseSnapshots.slaRisk} IN ('at_risk', 'breached')`);
-        break;
-      case 'needs_human':
-        conditions.push(eq(caseSnapshots.state, 'needs_human'));
-        break;
-      case 'recently_resolved':
-        conditions.push(
-          eq(caseSnapshots.state, 'resolved'),
-          gt(
-            caseSnapshots.updatedAt,
-            new Date(Date.parse(this.#now()) - 7 * 86400000).toISOString(),
-          ),
-        );
-        break;
-      default:
-        break;
-    }
-    const sort = query.sort ?? 'updated';
+        if (!matchAssignee) return false;
+      }
+      if (query.aiStates?.length && !query.aiStates.includes(row.aiState)) return false;
+      if (needle) {
+        const haystacks = [
+          row.title,
+          c.id,
+          row.property?.name ?? '',
+          row.property?.id ?? '',
+          row.unit?.name ?? '',
+          row.unit?.id ?? '',
+          row.guest?.displayName ?? '',
+          row.guest?.reservationId ?? '',
+          ...s.problems.flatMap((p) => [
+            p.title,
+            p.facts.summary,
+            p.fingerprint.symptom,
+            p.fingerprint.object.label ?? '',
+          ]),
+        ];
+        if (!haystacks.some((h) => h.toLowerCase().includes(needle))) return false;
+      }
+      return true;
+    });
+
+    const sevenDaysAgo = new Date(Date.parse(nowIso) - 7 * 86_400_000).toISOString();
+    const matchesView = (
+      item: { readonly snapshot: OperationsSnapshot; readonly row: OperationsRow },
+      view: NonNullable<OperationsQuery['view']>,
+    ): boolean => {
+      const s = item.snapshot;
+      const c = s.case;
+      switch (view) {
+        case 'all':
+          return true;
+        case 'needs_me': {
+          if (ctx.actor.kind !== 'staff' || isTerminalCaseState(c.state)) return false;
+          const { staffId, team } = ctx.actor;
+          return (
+            c.owner.assigneeStaffId === staffId ||
+            (c.owner.team === team &&
+              (c.state === 'needs_human' ||
+                (c.state === 'new' && c.owner.assigneeStaffId === null))) ||
+            (c.pendingHandover?.toTeam === team &&
+              (!c.pendingHandover.toStaffId || c.pendingHandover.toStaffId === staffId)) ||
+            s.approvals.some(
+              (card) => card.status === 'pending' && mayApprove(ctx, card.requiredApprover),
+            )
+          );
+        }
+        case 'ai_managing':
+          return (
+            c.agentMode === 'autonomous' &&
+            !['resolved', 'failed', 'cancelled', 'needs_human'].includes(c.state)
+          );
+        case 'waiting':
+          return c.state === 'waiting';
+        case 'sla_risk':
+          return c.sla.risk === 'at_risk' || c.sla.risk === 'breached';
+        case 'needs_human':
+          return c.state === 'needs_human';
+        case 'recently_resolved':
+          return c.state === 'resolved' && c.updatedAt > sevenDaysAgo;
+      }
+    };
+
+    const viewCounts = Object.fromEntries(
+      OperationsViewSchema.options.map((v) => [
+        v,
+        nonViewFiltered.filter((item) => matchesView(item, v)).length,
+      ]),
+    ) as Record<NonNullable<OperationsQuery['view']>, number>;
+
+    const activeView = query.view ?? 'all';
+    const viewFiltered =
+      activeView === 'all'
+        ? nonViewFiltered
+        : nonViewFiltered.filter((item) => matchesView(item, activeView));
+
+    const normSort = (query.sort === 'updated_at' ? 'updated' : query.sort) ?? 'updated';
+    const ascending = query.order
+      ? query.order === 'asc'
+      : ['priority', 'sla', 'property', 'title'].includes(normSort);
     // All sort keys include a stable case-id tie breaker; cursors bind to tenant and full query
     // (hashed, so the opaque cursor stays within the 512-character PageCursor).
     const signature = digest({
       tenant: ctx.tenantId,
       actor: actorRefOf(ctx.actor),
-      view: query.view ?? 'all',
+      view: activeView,
       property: query.propertyId ?? null,
+      propertyIds: query.propertyIds ?? null,
       building: query.buildingId ?? null,
       team: query.team ?? null,
       type: query.type ?? null,
@@ -663,19 +860,45 @@ export class CaseService {
       priorities: query.priorities ?? null,
       categories: query.categories ?? null,
       assignee: query.assignee ?? null,
+      assigneeIds: query.assigneeIds ?? null,
+      aiStates: query.aiStates ?? null,
       q: query.q ?? null,
-      sort,
+      sort: normSort,
       order: query.order ?? null,
     });
-    const key =
-      sort === 'priority'
-        ? caseSnapshots.priority
-        : sort === 'sla'
-          ? caseSnapshots.slaDueAt
-          : sort === 'created'
-            ? caseSnapshots.createdAt
-            : caseSnapshots.updatedAt;
-    const ascending = query.order ? query.order === 'asc' : sort === 'priority' || sort === 'sla';
+
+    const sortKeyOf = (item: {
+      readonly snapshot: OperationsSnapshot;
+      readonly row: OperationsRow;
+    }): number | string => {
+      switch (normSort) {
+        case 'priority':
+          return PRIORITIES.indexOf(item.snapshot.case.priority);
+        case 'sla':
+          return item.snapshot.case.sla.dueAt ?? '9999';
+        case 'created':
+          return item.snapshot.case.createdAt;
+        case 'confidence':
+          return item.row.confidence ?? (ascending ? 2 : -1);
+        case 'property':
+          return item.row.property?.name.toLowerCase() ?? (ascending ? '\uffff' : '');
+        case 'title':
+          return item.row.title.toLowerCase();
+        case 'updated':
+          return item.snapshot.case.updatedAt;
+      }
+    };
+    const compareKeys = (a: number | string, b: number | string): number => {
+      if (a === b) return 0;
+      const cmp = a < b ? -1 : 1;
+      return ascending ? cmp : -cmp;
+    };
+
+    let sorted = [...viewFiltered].sort((a, b) => {
+      const cmp = compareKeys(sortKeyOf(a), sortKeyOf(b));
+      return cmp !== 0 ? cmp : a.row.caseId.localeCompare(b.row.caseId);
+    });
+
     if (query.cursor) {
       const raw = readCursor(query.cursor) as {
         signature?: unknown;
@@ -688,43 +911,34 @@ export class CaseService {
         !(typeof raw.value === 'number' || typeof raw.value === 'string')
       )
         throw new OperationsError('validation_failed', 'Cursor does not match this query');
-      const value = raw.value;
-      const expression = sort === 'sla' ? sql`coalesce(${key}, '9999')` : key;
-      conditions.push(
-        or(
-          ascending ? sql`${expression} > ${value}` : sql`${expression} < ${value}`,
-          and(sql`${expression} = ${value}`, gt(caseSnapshots.caseId, raw.id)),
-        ) as SQL,
-      );
+      const cursorVal = raw.value;
+      const cursorId = raw.id;
+      sorted = sorted.filter((item) => {
+        const cmp = compareKeys(sortKeyOf(item), cursorVal);
+        return cmp > 0 || (cmp === 0 && item.row.caseId > cursorId);
+      });
     }
-    const limit = limitOf(query.limit);
-    const expression = sort === 'sla' ? sql`coalesce(${key}, '9999')` : key;
-    const rows = await this.options.db
-      .select()
-      .from(caseSnapshots)
-      .where(and(...conditions))
-      .orderBy(ascending ? asc(expression) : desc(expression), asc(caseSnapshots.caseId))
-      .limit(limit + 1);
-    const page = rows.slice(0, limit);
+
+    const page = sorted.slice(0, limit);
     const last = page.at(-1);
-    return pageResult(
-      page.map((r) => operationsRowOf(OperationsSnapshotSchema.parse(r.snapshot))),
-      limit,
-      rows.length > limit && last
+    const nextCursor =
+      sorted.length > limit && last
         ? cursorOf({
             signature,
-            id: last.caseId,
-            value:
-              sort === 'priority'
-                ? last.priority
-                : sort === 'sla'
-                  ? (last.slaDueAt ?? '9999')
-                  : sort === 'created'
-                    ? last.createdAt
-                    : last.updatedAt,
+            id: last.row.caseId,
+            value: sortKeyOf(last),
           })
-        : null,
-    );
+        : null;
+    return {
+      data: page.map((item) => item.row),
+      meta: {
+        nextCursor,
+        limit,
+        hasMore: nextCursor !== null,
+        total: viewFiltered.length,
+        viewCounts,
+      },
+    };
   }
 
   async timeline(

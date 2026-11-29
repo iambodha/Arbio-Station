@@ -200,6 +200,16 @@ const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
   // conversations attachments
   createAttachment: 400,
   getAttachment: 404,
+  // cases & policy lifecycle
+  claimCase: 404,
+  releaseCase: 404,
+  handoverCase: 400,
+  acceptHandover: 404,
+  declineHandover: 400,
+  setCaseAgentMode: 400,
+  createSavedView: 400,
+  deleteSavedView: 404,
+  modifyApproval: 400,
 };
 const LIVE_OPERATIONS = new Set(Object.keys(LIVE_STATUS));
 const PROBLEM_OF_STATUS: Readonly<Record<number, string>> = {

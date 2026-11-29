@@ -1,5 +1,6 @@
 import {
   ActionSchema,
+  AgentModeSchema,
   ApprovalCardSchema,
   actorRefOf,
   CaseNoteSchema,
@@ -14,12 +15,15 @@ import {
   ExecutionProofSchema,
   eventEnvelope,
   isTerminalCaseState,
+  JsonObjectSchema,
   LinkExplanationSchema,
   NextEventSchema,
   PolicyDecisionSchema,
   ProblemSchema,
   type RequestContext,
   ResolutionSchema,
+  StaffIdSchema,
+  TeamIdSchema,
   ToolReceiptSchema,
   WaitingOnSchema,
 } from '@arbio-station/contracts-core';
@@ -90,6 +94,8 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
     approvalId: z.string(),
     decision: z.enum(['approve', 'reject', 'take_over']),
     note: z.string().max(2000).nullable(),
+    modifiedInput: JsonObjectSchema.optional(),
+    policy: PolicyDecisionSchema.optional(),
   }),
   z.strictObject({
     type: z.literal('start_action'),
@@ -128,6 +134,27 @@ export const OperationsCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('add_note'), note: CaseNoteSchema }),
   z.strictObject({ type: z.literal('set_next_event'), nextEvent: NextEventSchema }),
   z.strictObject({ type: z.literal('assign_followup'), staffId: z.string().min(1) }),
+  z.strictObject({ type: z.literal('claim') }),
+  z.strictObject({
+    type: z.literal('release'),
+    reason: z.string().max(1000).nullable(),
+  }),
+  z.strictObject({
+    type: z.literal('request_handover'),
+    toTeam: TeamIdSchema,
+    toStaffId: StaffIdSchema.nullable(),
+    reason: z.string().min(1).max(1000),
+  }),
+  z.strictObject({ type: z.literal('accept_handover') }),
+  z.strictObject({
+    type: z.literal('decline_handover'),
+    reason: z.string().min(1).max(1000),
+  }),
+  z.strictObject({
+    type: z.literal('set_agent_mode'),
+    mode: AgentModeSchema,
+    reason: z.string().max(1000).nullable(),
+  }),
 ]);
 export type OperationsCommand = z.input<typeof OperationsCommandSchema>;
 
@@ -604,40 +631,120 @@ export const decideCase = (
           break;
         }
       }
-      card.status =
-        cmd.decision === 'approve'
-          ? 'approved'
-          : cmd.decision === 'reject'
-            ? 'rejected'
-            : 'taken_over';
-      emit('approval.decided', {
-        approvalId: card.approvalId,
-        actionId: a.id,
-        caseId,
-        outcome: card.status,
-        decidedBy: request.actor.staffId,
-        note: cmd.note,
-        modifiedInput: null,
-      });
-      if (cmd.decision === 'approve') {
+      if (cmd.decision === 'approve' && cmd.modifiedInput) {
+        requireOperation(
+          cmd.policy &&
+            (cmd.policy.decision === 'needs_approval' || cmd.policy.decision === 'auto'),
+          'Modified input requires policy evaluation',
+        );
+        const evaluated = cmd.policy as z.infer<typeof PolicyDecisionSchema>;
+        a.input = cmd.modifiedInput;
+        a.policy = evaluated;
+        a.automationTier = evaluated.tier;
+        a.updatedAt = now;
+        card.action = {
+          ...card.action,
+          input: cmd.modifiedInput,
+          automationTier: evaluated.tier,
+        };
+        card.policy = evaluated;
+        if (typeof cmd.modifiedInput.amountEur === 'number') {
+          card.cost = {
+            amountMinor: Math.round(cmd.modifiedInput.amountEur * 100),
+            currency: 'EUR',
+          };
+        }
+        emit('policy.evaluated', { actionId: a.id, caseId, toolId: a.toolId, decision: evaluated });
+        card.status = 'modified';
+        emit('approval.decided', {
+          approvalId: card.approvalId,
+          actionId: a.id,
+          caseId,
+          outcome: 'modified',
+          decidedBy: request.actor.staffId,
+          note: cmd.note,
+          modifiedInput: cmd.modifiedInput,
+        });
         changeAction(a, 'authorized');
         emit('action.authorized', {
           actionId: a.id,
           caseId,
           by: 'approval',
           approvalId: card.approvalId,
-          policyVersion: card.policy.policyVersion,
+          policyVersion: evaluated.policyVersion,
         });
       } else {
-        if (a.state !== 'cancelled')
-          changeAction(a, cmd.decision === 'reject' ? 'rejected' : 'cancelled');
-        if (cmd.decision === 'take_over') s.case.agentMode = 'paused';
-        emit(cmd.decision === 'reject' ? 'action.rejected' : 'action.cancelled', {
+        card.status =
+          cmd.decision === 'approve'
+            ? 'approved'
+            : cmd.decision === 'reject'
+              ? 'rejected'
+              : 'taken_over';
+        emit('approval.decided', {
+          approvalId: card.approvalId,
           actionId: a.id,
           caseId,
-          by: 'approval',
-          reason: cmd.note ?? cmd.decision,
-          approvalId: card.approvalId,
+          outcome: card.status,
+          decidedBy: request.actor.staffId,
+          note: cmd.note,
+          modifiedInput: null,
+        });
+        if (cmd.decision === 'approve') {
+          changeAction(a, 'authorized');
+          emit('action.authorized', {
+            actionId: a.id,
+            caseId,
+            by: 'approval',
+            approvalId: card.approvalId,
+            policyVersion: card.policy.policyVersion,
+          });
+        } else {
+          if (a.state !== 'cancelled')
+            changeAction(a, cmd.decision === 'reject' ? 'rejected' : 'cancelled');
+          emit(cmd.decision === 'reject' ? 'action.rejected' : 'action.cancelled', {
+            actionId: a.id,
+            caseId,
+            by: 'approval',
+            reason: cmd.note ?? cmd.decision,
+            approvalId: card.approvalId,
+          });
+          if (cmd.decision === 'take_over') {
+            const prevMode = s.case.agentMode;
+            s.case.agentMode = 'paused';
+            if (prevMode !== 'paused') {
+              emit('case.agent_mode_changed', {
+                caseId,
+                from: prevMode,
+                to: 'paused',
+                reason: cmd.note ?? 'take_over',
+              });
+            }
+            const prevOwner = { ...s.case.owner };
+            s.case.owner = { ...s.case.owner, assigneeStaffId: request.actor.staffId };
+            if (prevOwner.assigneeStaffId !== request.actor.staffId) {
+              emit('case.assigned', { caseId, owner: s.case.owner, previous: prevOwner });
+            }
+          }
+        }
+      }
+      if (s.case.state === 'needs_human' && !s.approvals.some((c) => c.status === 'pending')) {
+        move('investigating', {
+          to: 'investigating',
+          reason: 'approval_decided',
+          nextEvent: {
+            kind: s.case.agentMode === 'autonomous' ? 'agent_step' : 'human_action',
+            description:
+              cmd.decision === 'take_over'
+                ? 'Staff member took over the case'
+                : cmd.decision === 'approve'
+                  ? 'Continue after approval'
+                  : 'Review after rejected action',
+            dueAt: new Date(Date.parse(now) + 3_600_000).toISOString(),
+            followupId: null,
+          },
+          waitingOn: null,
+          escalation: null,
+          cancellation: null,
         });
       }
       break;
@@ -796,6 +903,147 @@ export const decideCase = (
       const previous = { ...s.case.owner };
       s.case.owner.assigneeStaffId = cmd.staffId;
       emit('case.assigned', { caseId, owner: s.case.owner, previous });
+      break;
+    }
+    case 'claim': {
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError('invalid_transition', 'Cannot claim a terminal case');
+      if (request.actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Only staff may claim a case');
+      if (s.case.pendingHandover !== null)
+        throw new OperationsError(
+          'invalid_transition',
+          'Accept or decline the pending handover before claiming',
+        );
+      const elevated = request.actor.roles.some((r) => ['senior', 'manager', 'admin'].includes(r));
+      const lead =
+        elevated ||
+        (request.actor.team === s.case.owner.team && request.actor.roles.includes('lead'));
+      if (!elevated && request.actor.team !== s.case.owner.team)
+        throw new OperationsError('forbidden', 'Only the owning team may claim this case');
+      if (
+        s.case.owner.assigneeStaffId !== null &&
+        s.case.owner.assigneeStaffId !== request.actor.staffId &&
+        !lead
+      )
+        throw new OperationsError(
+          'forbidden',
+          'Case is already assigned; a team lead is required to take over',
+        );
+      const previous = { ...s.case.owner };
+      s.case.owner = { ...s.case.owner, assigneeStaffId: request.actor.staffId };
+      emit('case.assigned', { caseId, owner: s.case.owner, previous });
+      break;
+    }
+    case 'release': {
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError('invalid_transition', 'Cannot release a terminal case');
+      if (request.actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Only staff may release a case');
+      if (s.case.owner.assigneeStaffId === null)
+        throw new OperationsError('invalid_transition', 'Case is not assigned');
+      const canRelease =
+        request.actor.staffId === s.case.owner.assigneeStaffId ||
+        request.actor.roles.some((r) => ['lead', 'senior', 'manager', 'admin'].includes(r));
+      if (!canRelease)
+        throw new OperationsError('forbidden', 'Only the assignee or a lead may release this case');
+      const previousAssigneeStaffId = s.case.owner.assigneeStaffId;
+      s.case.owner = { ...s.case.owner, assigneeStaffId: null };
+      emit('case.released', { caseId, previousAssigneeStaffId, reason: cmd.reason });
+      break;
+    }
+    case 'request_handover': {
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError('invalid_transition', 'Cannot hand over a terminal case');
+      if (s.case.pendingHandover !== null)
+        throw new OperationsError('invalid_transition', 'A handover is already pending');
+      if (
+        cmd.toTeam === s.case.owner.team &&
+        (cmd.toStaffId === s.case.owner.assigneeStaffId ||
+          (!cmd.toStaffId && !s.case.owner.assigneeStaffId))
+      )
+        throw new OperationsError(
+          'validation_failed',
+          'Specify another team or staff member for handover',
+        );
+      const handover = {
+        toTeam: cmd.toTeam,
+        toStaffId: cmd.toStaffId,
+        requestedBy: actorRefOf(request.actor),
+        reason: cmd.reason,
+        requestedAt: now,
+      };
+      s.case.pendingHandover = handover;
+      emit('case.handover_requested', { caseId, handover });
+      break;
+    }
+    case 'accept_handover': {
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError(
+          'invalid_transition',
+          'Cannot accept handover on a terminal case',
+        );
+      if (request.actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Only staff may accept a handover');
+      const handover = s.case.pendingHandover;
+      if (!handover)
+        throw new OperationsError('invalid_transition', 'No pending handover on this case');
+      const elevated = request.actor.roles.some((r) => ['senior', 'manager', 'admin'].includes(r));
+      if (!elevated && request.actor.team !== handover.toTeam)
+        throw new OperationsError('forbidden', 'Only the receiving team may accept this handover');
+      if (
+        handover.toStaffId &&
+        request.actor.staffId !== handover.toStaffId &&
+        !request.actor.roles.some((r) => ['lead', 'senior', 'manager', 'admin'].includes(r))
+      )
+        throw new OperationsError(
+          'forbidden',
+          'Only the named recipient or a team lead may accept this handover',
+        );
+      const previous = { ...s.case.owner };
+      const assignee = handover.toStaffId ?? request.actor.staffId;
+      s.case.owner = { team: handover.toTeam, assigneeStaffId: assignee };
+      s.case.pendingHandover = null;
+      emit('case.handover_accepted', { caseId, toTeam: handover.toTeam, toStaffId: assignee });
+      emit('case.assigned', { caseId, owner: s.case.owner, previous });
+      break;
+    }
+    case 'decline_handover': {
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError(
+          'invalid_transition',
+          'Cannot decline handover on a terminal case',
+        );
+      if (request.actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Only staff may decline a handover');
+      const handover = s.case.pendingHandover;
+      if (!handover)
+        throw new OperationsError('invalid_transition', 'No pending handover on this case');
+      const elevated = request.actor.roles.some((r) => ['senior', 'manager', 'admin'].includes(r));
+      if (!elevated && request.actor.team !== handover.toTeam)
+        throw new OperationsError('forbidden', 'Only the receiving team may decline this handover');
+      s.case.pendingHandover = null;
+      emit('case.handover_declined', { caseId, toTeam: handover.toTeam, reason: cmd.reason });
+      break;
+    }
+    case 'set_agent_mode': {
+      if (isTerminalCaseState(s.case.state))
+        throw new OperationsError(
+          'invalid_transition',
+          'Cannot change agent mode on a terminal case',
+        );
+      const from = s.case.agentMode;
+      s.case.agentMode = cmd.mode;
+      if (
+        cmd.mode === 'paused' &&
+        request.actor.kind === 'staff' &&
+        s.case.owner.assigneeStaffId !== request.actor.staffId
+      ) {
+        const previous = { ...s.case.owner };
+        s.case.owner = { ...s.case.owner, assigneeStaffId: request.actor.staffId };
+        emit('case.assigned', { caseId, owner: s.case.owner, previous });
+      }
+      emit('case.agent_mode_changed', { caseId, from, to: cmd.mode, reason: cmd.reason });
       break;
     }
     case 'add_note':
