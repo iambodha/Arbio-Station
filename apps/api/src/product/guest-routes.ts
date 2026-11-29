@@ -177,6 +177,14 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
     return c.json(attachmentOf(row, await namesFrom(deps.db, station().data)), 201);
   });
 
+  /** Staff read the guest's own words as the title ("The shower is broken"), not "Guest report: appliance". */
+  const reportTitle = (description: string, topic: string): string => {
+    const first = description.trim().split(/(?<=[.!?])\s+|\n/)[0]?.trim().replace(/[.!?]+$/, '') ?? '';
+    if (first.length < 4) return `${topic.charAt(0).toUpperCase()}${topic.slice(1)}`.slice(0, 140);
+    const capped = first.length > 90 ? `${first.slice(0, 87).trimEnd()}…` : first;
+    return `${capped.charAt(0).toUpperCase()}${capped.slice(1)}`;
+  };
+
   routes.post('/reports', async (c) => {
     const guest = guestActorOf(c);
     const body = ReportBodySchema.parse(await readJson(c));
@@ -197,7 +205,7 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
           reportedAt: deps.clock.now().toISOString(),
           language: reservation.guest.preferredLanguage.slice(0, 8),
           category: body.category,
-          title: `Guest report: ${topic}`.slice(0, 140),
+          title: reportTitle(body.description, topic),
           summary: body.description,
           suggestedPriority: 'medium',
           selfHelpTried: body.selfHelpTried ? [body.selfHelpTried] : [],
