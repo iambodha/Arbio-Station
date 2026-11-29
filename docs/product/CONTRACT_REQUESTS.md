@@ -90,4 +90,33 @@ Template:
   6. unset optional variables are absent (compose passes nothing, never an empty string), so the zod schema may keep `.optional()`.
 - Why: the RUNBOOK and compose stack depend on these; `pnpm smoke` already passes extra vars (`VOICE_GRANT_SECRET`, `PUBLIC_BASE_URL`, `ATTACHMENTS_DIR`) that the new env schema must accept.
 - Affects: Agent A (api), lead.
+
+## 2026-11-29 Agent C (ops): speaking seat for take-over
+- What: `POST /voice/api/sessions/:sessionId/operator { grant }` also returns `speakerToken` (a token for the same session with the `human` role: microphone, translated audio, original-voice peer). Alternative: let the operator role send audio.
+- Why: in voice-protocol only `guest`/`human` may send audio; `operator` may only change modes. Without a speaking token staff can watch and switch modes but cannot talk after "take over". apps/ops already uses `speakerToken` when present and otherwise says honestly that speaking is unavailable.
+- Affects: Agent B (voice), Agent C (ops).
+- Status: open
+
+## 2026-11-29 Agent C (ops): cheap single-row refetch
+- What: `GET /tickets?ids=<id>&<current filters>` (or `GET /tickets/:id/row`) returning `TicketList` with only that row when it still matches.
+- Why: targeted SSE refetch of one row now loads the full `TicketDetail` and re-checks filters on the client.
+- Affects: Agent A, Agent C.
+- Status: open
+
+## 2026-11-29 Agent C (ops): shape of close blockers
+- What: fix `POST /tickets/:id/status` 409 `error.issues` to `{ code: string; message: string }[]` (message in plain English).
+- Why: ops renders strings or objects with `message` today; a fixed shape avoids guessing.
+- Affects: Agent A, Agent C.
+- Status: open
+
+## 2026-11-29 Agent C (ops): staff pre-upload for `attachmentIds`
+- What: `POST /attachments` (staff) that uploads before a ticket exists, like `/guest/attachments`.
+- Why: `CreateTicketRequest.attachmentIds` cannot be filled by staff; ops uploads after creation via `/tickets/:id/attachments` (a failed upload leaves the ticket without its photo; ops shows retry).
+- Affects: Agent A, Agent C.
+- Status: open
+
+## 2026-11-29 Agent C (ops): keep core schemas out of browser bundles
+- What: move `createIntakeClient` (and its zod schema imports from `@arbio-station/tickets`) to a subpath export such as `@arbio-station/api-client/intake`.
+- Why: the staff client pulls the tickets barrel into the ops bundle (≈ 600 kB main chunk, needs the node shims, and contains the enum string `arbio_data`, which the QA bundle grep will flag; no data is bundled).
+- Affects: Agent A, Agent C, Agent D, QA.
 - Status: open
