@@ -52,26 +52,39 @@ const MAX_TEXT_LENGTH = 8_000;
 const MAX_APPLIED_GUIDANCE_CACHE = 64;
 const MAX_DEFERRED_GUIDANCE = 4;
 const CLOSE_TIMEOUT_MS = 1_500;
+/** Opaque Gemini Live session-resumption handles are short; anything larger is ignored. */
+const MAX_RESUMPTION_HANDLE_LENGTH = 4_096;
+/** Transparent resumes per connection before falling back to a full reconnect (core restoreContext). */
+const MAX_RESUMPTIONS = 8;
 
 export const DEFAULT_GEMINI_VOICE_NAME = 'Puck';
 export const DEFAULT_GEMINI_VOICE_TEMPERATURE = 1.0;
 export const CONTEXT_LOOKUP_TOOL_NAME = 'get_house_context';
-export const VOICE_TOOL_NAMES = [
+/** Apartment and stay tools, always declared when the application services tool calls. */
+export const STAY_TOOL_NAMES = [
   'get_unit_context',
   'get_stay_status',
   'get_ticket_status',
-  'capture_case_update',
-  'search_public_web',
-  'inspect_public_page',
-  'pin_guest_card',
-  'request_stay_action',
+  'propose_ticket',
+  'answer_ticket_proposal',
 ] as const;
+/** Public-web concierge tools, declared only when web search (Tavily) is configured. */
+export const WEB_TOOL_NAMES = ['search_public_web', 'inspect_public_page', 'pin_guest_card'] as const;
+export const VOICE_TOOL_NAMES = [...STAY_TOOL_NAMES, ...WEB_TOOL_NAMES] as const;
 export type VoiceToolName = (typeof VOICE_TOOL_NAMES)[number];
 
-const EXTENDED_VOICE_TOOL_SET: ReadonlySet<string> = new Set<string>([
-  ...VOICE_TOOL_NAMES,
-  CONTEXT_LOOKUP_TOOL_NAME,
-]);
+/** Categories `propose_ticket` accepts (the API's core categories). */
+export const TICKET_CATEGORIES = [
+  'heating_hot_water', 'water', 'power', 'access', 'cleaning', 'equipment', 'internet', 'safety', 'pests',
+  'mould_damp', 'noise', 'stay_change', 'parking', 'item_request', 'other',
+] as const;
+/** Stay requests `propose_ticket` can carry; each becomes an API intent once the guest says yes. */
+export const TICKET_REQUESTS = [
+  'late_checkout', 'early_checkin', 'extension', 'relocation', 'hotel', 'compensation', 'backup_access',
+] as const;
+
+const toolSetFor = (includeWebTools: boolean): ReadonlySet<string> =>
+  new Set<string>([...STAY_TOOL_NAMES, ...(includeWebTools ? WEB_TOOL_NAMES : []), CONTEXT_LOOKUP_TOOL_NAME]);
 
 export const MAX_TOOL_DATA_DEPTH = 5;
 export const MAX_TOOL_DATA_KEYS = 30;
@@ -96,6 +109,7 @@ const LANGUAGE_LABELS: Record<Language, string> = {
   en: 'English',
   de: 'German',
   fr: 'French',
+  it: 'Italian',
 };
 
 const toolCallIdSchema = z
@@ -152,44 +166,26 @@ const pinGuestCardArgsSchema = z
   })
   .strict();
 
-const requestStayActionArgsSchema = z
+const emptyToolArgsSchema = z.object({}).strict();
+
+const proposeTicketArgsSchema = z
   .object({
-    actionType: z.enum([
-      'late_checkout',
-      'early_checkin',
-      'stay_extension',
-      'extra_supplies',
-      'extra_cleaning',
-      'book_parking',
-      'appliance_help',
-      'other_request',
-    ]),
-    details: z.string().min(1).max(1_000),
-    preferredTime: z.string().max(160).optional(),
-    submitNow: z.boolean().optional(),
+    summary: z.string().min(1).max(600),
+    guestSummary: z.string().max(600).optional(),
+    category: z.enum(TICKET_CATEGORIES),
+    details: z.string().max(2_000).optional(),
+    urgent: z.boolean().optional(),
+    request: z.enum(TICKET_REQUESTS).optional(),
+    requestedTime: z.string().max(5).optional(),
+    requestedDate: z.string().max(10).optional(),
+    selfHelpTried: z.array(z.string().min(1).max(300)).max(10).optional(),
   })
   .strict();
 
-const emptyToolArgsSchema = z.object({}).strict();
-
-const captureCaseUpdateArgsSchema = z
+const answerTicketProposalArgsSchema = z
   .object({
-    summary: z.string().max(4_000).optional(),
-    category: z.string().max(80).optional(),
-    facts: z
-      .array(
-        z
-          .object({
-            key: z.string().min(1).max(60),
-            value: z.string().min(1).max(500),
-          })
-          .strict()
-      )
-      .max(20)
-      .optional(),
-    attemptedSteps: z.array(z.string().min(1).max(500)).max(20).optional(),
-    readyToSubmit: z.boolean().optional(),
-    submitNow: z.boolean().optional(),
+    confirm: z.boolean(),
+    proposalId: z.string().min(1).max(120).optional(),
   })
   .strict();
 
@@ -417,63 +413,42 @@ function validateAndCleanToolArgs(
     };
   }
 
-  if (toolName === 'request_stay_action') {
-    const parsed = requestStayActionArgsSchema.safeParse(rawArgs ?? {});
-    if (!parsed.success) return null;
-    const details = cleanBoundedText(parsed.data.details, 900);
-    if (!details) return null;
-    const preferredTime = parsed.data.preferredTime
-      ? cleanBoundedText(parsed.data.preferredTime, 140)
-      : undefined;
-    return {
-      actionType: parsed.data.actionType,
-      details,
-      ...(preferredTime ? { preferredTime } : {}),
-      ...(parsed.data.submitNow !== undefined ? { submitNow: parsed.data.submitNow } : {}),
-    };
-  }
-
   if (toolName === 'get_stay_status' || toolName === 'get_ticket_status') {
     const parsed = emptyToolArgsSchema.safeParse(rawArgs ?? {});
     return parsed.success ? {} : null;
   }
 
-  if (toolName === 'capture_case_update') {
-    const parsed = captureCaseUpdateArgsSchema.safeParse(rawArgs ?? {});
+  if (toolName === 'propose_ticket') {
+    const parsed = proposeTicketArgsSchema.safeParse(rawArgs ?? {});
     if (!parsed.success) return null;
-    const cleaned: Record<string, unknown> = {};
-    if (parsed.data.summary !== undefined) {
-      const summary = cleanBoundedText(parsed.data.summary, 1_000);
-      if (summary.length > 0) cleaned['summary'] = summary;
-    }
-    if (parsed.data.category !== undefined) {
-      const category = cleanBoundedText(parsed.data.category, 60);
-      if (category.length > 0) cleaned['category'] = category;
-    }
-    if (parsed.data.facts !== undefined) {
-      const facts = parsed.data.facts
-        .map((fact) => ({
-          key: cleanBoundedText(fact.key, 60),
-          value: cleanBoundedText(fact.value, 500),
-        }))
-        .filter((fact) => fact.key.length > 0 && fact.value.length > 0)
-        .slice(0, 20);
-      if (facts.length > 0) cleaned['facts'] = facts;
-    }
-    if (parsed.data.attemptedSteps !== undefined) {
-      const steps = parsed.data.attemptedSteps
-        .map((step) => cleanBoundedText(step, 500))
-        .filter((step) => step.length > 0)
-        .slice(0, 20);
-      if (steps.length > 0) cleaned['attemptedSteps'] = steps;
-    }
-    if (parsed.data.readyToSubmit !== undefined) {
-      cleaned['readyToSubmit'] = parsed.data.readyToSubmit;
-    }
-    if (parsed.data.submitNow !== undefined) {
-      cleaned['submitNow'] = parsed.data.submitNow;
-    }
-    return Object.keys(cleaned).length > 0 ? cleaned : null;
+    const summary = cleanBoundedText(parsed.data.summary, 500);
+    if (!summary) return null;
+    const details = parsed.data.details ? cleanBoundedText(parsed.data.details, 1_500) : '';
+    const guestSummary = parsed.data.guestSummary ? cleanBoundedText(parsed.data.guestSummary, 500) : '';
+    const steps = (parsed.data.selfHelpTried ?? [])
+      .map((step) => cleanBoundedText(step, 300))
+      .filter((step) => step.length > 0)
+      .slice(0, 10);
+    const time = parsed.data.requestedTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(parsed.data.requestedTime) ? parsed.data.requestedTime : undefined;
+    const date = parsed.data.requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.data.requestedDate) ? parsed.data.requestedDate : undefined;
+    return {
+      summary,
+      category: parsed.data.category,
+      ...(guestSummary ? { guestSummary } : {}),
+      ...(details ? { details } : {}),
+      ...(parsed.data.urgent !== undefined ? { urgent: parsed.data.urgent } : {}),
+      ...(parsed.data.request ? { request: parsed.data.request } : {}),
+      ...(time ? { requestedTime: time } : {}),
+      ...(date ? { requestedDate: date } : {}),
+      ...(steps.length > 0 ? { selfHelpTried: steps } : {}),
+    };
+  }
+
+  if (toolName === 'answer_ticket_proposal') {
+    const parsed = answerTicketProposalArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) return null;
+    const proposalId = parsed.data.proposalId ? cleanBoundedText(parsed.data.proposalId, 120) : undefined;
+    return { confirm: parsed.data.confirm, ...(proposalId ? { proposalId } : {}) };
   }
 
   return null;
@@ -535,12 +510,12 @@ function sanitizeToolDataRecord(
   return {};
 }
 
-function buildExtendedToolDeclarations() {
-  return [
+function buildExtendedToolDeclarations(includeWebTools: boolean) {
+  const stayTools = [
     {
       name: 'get_unit_context',
       description:
-        'Looks up approved guest-safe 4-layer house guide, Wi-Fi, equipment, and operational info for the current apartment unit.',
+        "Looks up the guest's apartment information from Arbio: guide entries, house rules, check-in steps, amenities and, only when the guest asked for it, the Wi-Fi. Never returns door, key-box or backup codes.",
       behavior: Behavior.NON_BLOCKING,
       parametersJsonSchema: {
         type: 'object',
@@ -557,76 +532,84 @@ function buildExtendedToolDeclarations() {
     {
       name: 'get_stay_status',
       description:
-        'Reads guest-safe active stay status: reservation dates, check-in/out times, personal access code status, and scheduled maintenance window.',
+        "Reads the guest's own stay: check-in and check-out dates and times in the apartment's local time, nights, number of guests and whether they are in house. No codes.",
       behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
+      parametersJsonSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
       name: 'get_ticket_status',
       description:
-        'Reads guest-visible support ticket status and updates for this stay.',
+        "Reads the guest's issues Arbio already has, with their real ticket numbers and where each one stands.",
       behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
+      parametersJsonSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
-      name: 'capture_case_update',
+      name: 'propose_ticket',
       description:
-        'Updates the live editable guest case draft ("Here is what I have got") with issue summary, category, facts learned, steps tried, or readiness to submit.',
+        'Prepares a report for the Arbio team and shows it to the guest for confirmation. It sends nothing. Use it only for a real problem in the apartment or a concrete request the team must handle, never for questions, chatter or local tips. Afterwards ask the guest once whether to send it to the Arbio team.',
       behavior: Behavior.NON_BLOCKING,
       parametersJsonSchema: {
         type: 'object',
         properties: {
           summary: {
             type: 'string',
-            description: 'Short plain-language summary of the guest issue.',
+            description: 'One or two plain English sentences for the team: what is wrong or what the guest wants. No codes.',
+          },
+          guestSummary: {
+            type: 'string',
+            description: 'The same summary in the guest\'s language; it is shown on their screen.',
           },
           category: {
             type: 'string',
-            description:
-              'Issue category (e.g. heating-hot-water, access, water-leak, appliance, internet-tv, cleanliness, supplies, booking, safety, other).',
+            enum: [...TICKET_CATEGORIES],
+            description: 'Closest category of the problem or request.',
           },
-          facts: {
-            type: 'array',
-            description: 'Key-value facts learned from the guest so they are never asked twice.',
-            items: {
-              type: 'object',
-              properties: {
-                key: { type: 'string' },
-                value: { type: 'string' },
-              },
-              required: ['key', 'value'],
-              additionalProperties: false,
-            },
+          details: {
+            type: 'string',
+            description: 'Useful facts the guest gave: where, since when, error shown, who is affected.',
           },
-          attemptedSteps: {
+          urgent: {
+            type: 'boolean',
+            description: 'True only for safety risks, no access to the apartment, no heating in winter, water leaking, or vulnerable guests affected.',
+          },
+          request: {
+            type: 'string',
+            enum: [...TICKET_REQUESTS],
+            description: 'Only when the guest explicitly asked for one of these.',
+          },
+          requestedTime: { type: 'string', description: 'Requested time HH:MM, for late check-out or early check-in.' },
+          requestedDate: { type: 'string', description: 'Requested date YYYY-MM-DD, for an extension.' },
+          selfHelpTried: {
             type: 'array',
-            description: 'Troubleshooting steps the guest has already tried.',
+            description: 'What the guest already tried.',
             items: { type: 'string' },
           },
-          readyToSubmit: {
-            type: 'boolean',
-            description: 'Set true when enough details are captured for the guest to review and submit.',
-          },
-          submitNow: {
-            type: 'boolean',
-            description: 'Set true only when the guest explicitly asks you to submit the support ticket right now.',
-          },
         },
+        required: ['summary', 'category'],
         additionalProperties: false,
       },
     },
     {
+      name: 'answer_ticket_proposal',
+      description:
+        'Records the guest\'s spoken answer to "Shall I send this to the Arbio team?". Call it only after the guest clearly said yes (confirm true) or no (confirm false) to the proposal shown on their screen.',
+      behavior: Behavior.NON_BLOCKING,
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          confirm: { type: 'boolean', description: 'True when the guest said yes, false when they said no.' },
+          proposalId: { type: 'string', description: 'The proposal id from propose_ticket, when known.' },
+        },
+        required: ['confirm'],
+        additionalProperties: false,
+      },
+    },
+  ];
+  const webTools = [
+    {
       name: 'search_public_web',
       description:
-        'Fast location-aware Tavily web search anchored automatically to the apartment neighborhood & stay profile. Use for live weather/temperature, things to do nearby, cafés/restaurants, Sunday-open shops, pharmacies, events, or public transit.',
+        'Fast location-aware web search anchored to the apartment area. Use for live weather, things to do nearby, cafés and restaurants, Sunday-open shops, pharmacies, events or public transit.',
       behavior: Behavior.NON_BLOCKING,
       parametersJsonSchema: {
         type: 'object',
@@ -634,12 +617,12 @@ function buildExtendedToolDeclarations() {
           query: {
             type: 'string',
             description:
-              'Concise public search intent (e.g. "weather temperature today", "cozy brunch cafe", "open pharmacy"). Never include personal data, booking IDs, or private codes.',
+              'Concise public search intent (e.g. "weather today", "cozy brunch cafe", "open pharmacy"). Never include personal data, booking ids or codes.',
           },
           category: {
             type: 'string',
             enum: ['weather', 'places', 'events', 'transit', 'practical', 'general'],
-            description: 'Optional intent category to tune recency and companion screen card layout.',
+            description: 'Optional intent category to tune recency and the screen card layout.',
           },
         },
         required: ['query'],
@@ -649,19 +632,13 @@ function buildExtendedToolDeclarations() {
     {
       name: 'inspect_public_page',
       description:
-        'Extracts live details (opening hours, menu options, ticket prices, or instructions) from a specific public URL returned by search_public_web.',
+        'Extracts live details (opening hours, menu, prices, instructions) from a specific public URL returned by search_public_web.',
       behavior: Behavior.NON_BLOCKING,
       parametersJsonSchema: {
         type: 'object',
         properties: {
-          url: {
-            type: 'string',
-            description: 'Exact public https:// URL from a prior search result.',
-          },
-          focus: {
-            type: 'string',
-            description: 'Optional focus topic to extract (e.g. "vegan menu and Sunday hours").',
-          },
+          url: { type: 'string', description: 'Exact public https:// URL from a prior search result.' },
+          focus: { type: 'string', description: 'Optional focus topic (e.g. "vegan menu and Sunday hours").' },
         },
         required: ['url'],
         additionalProperties: false,
@@ -670,102 +647,33 @@ function buildExtendedToolDeclarations() {
     {
       name: 'pin_guest_card',
       description:
-        'Pins a helpful visual companion card (mini-itinerary, local shortlist, transit steps, or check-out checklist) directly onto the guest screen so you do not have to read long lists aloud.',
+        'Pins a helpful card (mini-itinerary, local shortlist, transit steps, check-out checklist) on the guest screen so you do not read long lists aloud.',
       behavior: Behavior.NON_BLOCKING,
       parametersJsonSchema: {
         type: 'object',
         properties: {
-          title: {
-            type: 'string',
-            description: 'Short card headline (max 120 chars).',
-          },
-          body: {
-            type: 'string',
-            description: 'Concise summary text for the card.',
-          },
+          title: { type: 'string', description: 'Short card headline (max 120 chars).' },
+          body: { type: 'string', description: 'Concise summary text for the card.' },
           category: {
             type: 'string',
             enum: ['weather', 'places', 'events', 'transit', 'practical', 'itinerary', 'action', 'house'],
             description: 'Visual card category.',
           },
-          items: {
-            type: 'array',
-            description: 'Optional 2–6 short bullet lines (e.g. itinerary stops or step-by-step instructions).',
-            items: { type: 'string' },
-          },
-          url: {
-            type: 'string',
-            description: 'Optional safe public https:// link to attach to the card.',
-          },
+          items: { type: 'array', description: 'Optional 2–6 short lines.', items: { type: 'string' } },
+          url: { type: 'string', description: 'Optional public https:// link for the card.' },
         },
         required: ['title', 'body'],
         additionalProperties: false,
       },
     },
-    {
-      name: 'request_stay_action',
-      description:
-        'Executes a concrete guest service request in Arbio: checks apartment/turnover feasibility automatically and submits a structured request ticket for late check-out, early check-in, stay extension, extra supplies/baby cot/towels, extra cleaning, parking reservation, or guided appliance help.',
-      behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {
-          actionType: {
-            type: 'string',
-            enum: [
-              'late_checkout',
-              'early_checkin',
-              'stay_extension',
-              'extra_supplies',
-              'extra_cleaning',
-              'book_parking',
-              'appliance_help',
-              'other_request',
-            ],
-            description: 'Type of stay action or service requested by the guest.',
-          },
-          details: {
-            type: 'string',
-            description: 'Plain-language summary of what the guest wants done.',
-          },
-          preferredTime: {
-            type: 'string',
-            description: 'Optional requested time, date, or window (e.g. "13:00 checkout", "extra night Sunday").',
-          },
-          submitNow: {
-            type: 'boolean',
-            description: 'Defaults to true to log & submit the service request to the right Arbio team immediately.',
-          },
-        },
-        required: ['actionType', 'details'],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: CONTEXT_LOOKUP_TOOL_NAME,
-      description:
-        'Alias for get_unit_context: looks up approved read-only house guide facts and instructions for the current apartment unit.',
-      behavior: Behavior.NON_BLOCKING,
-      parametersJsonSchema: {
-        type: 'object',
-        properties: {
-          query: {
-            type: 'string',
-            description:
-              'Concise search query for the specific apartment fact or instruction needed.',
-          },
-        },
-        required: ['query'],
-        additionalProperties: false,
-      },
-    },
   ];
+  return includeWebTools ? [...stayTools, ...webTools] : stayTools;
 }
 
 function mapLanguageCode(code: string | undefined, fallback: Language): Language {
   if (!code) return fallback;
   const prefix = code.trim().toLowerCase().slice(0, 2);
-  if (prefix === 'en' || prefix === 'de' || prefix === 'fr') {
+  if (prefix === 'en' || prefix === 'de' || prefix === 'fr' || prefix === 'it') {
     return prefix;
   }
   return fallback;
@@ -918,6 +826,9 @@ export async function connectVoice(
   }
 
   const hasExtendedToolCallback = typeof callbacks.onToolRequest === 'function';
+  /** Concierge web tools need a configured web search provider; otherwise they are not declared. */
+  const includeWebTools = nonEmpty(config.tavilyApiKey);
+  const declaredToolSet = toolSetFor(includeWebTools);
   const hasCanonicalContextCallback = typeof callbacks.onContextRequest === 'function';
   const directLookupImpl = !hasCanonicalContextCallback && !hasExtendedToolCallback ? deps?.lookupContext : undefined;
   const hasContextLookupTool =
@@ -926,6 +837,13 @@ export async function connectVoice(
   let session: GeminiLiveSessionLike | null = null;
   let ready = false;
   let closed = false;
+  /** Latest resumable Gemini Live session handle (from sessionResumptionUpdate). */
+  let resumptionHandle: string | null = null;
+  let resuming = false;
+  let resumptions = 0;
+  let liveGeneration = 0;
+  // Assigned below, once the socket factory exists; referenced from the message handler.
+  let resumeSession: (reason: 'go_away' | 'closed') => Promise<boolean> = async () => false;
   let closePromise: Promise<void> | null = null;
 
   let modelTurnActive = false;
@@ -1525,9 +1443,7 @@ export async function connectVoice(
     }
 
     const schedulingForTool =
-      pending.name === 'capture_case_update'
-        ? FunctionResponseScheduling.SILENT
-        : FunctionResponseScheduling.WHEN_IDLE;
+      FunctionResponseScheduling.WHEN_IDLE;
 
     try {
       session.sendToolResponse({
@@ -1688,7 +1604,7 @@ export async function connectVoice(
       recordBoundedKey(seenToolCallIds, callId, MAX_SEEN_TOOL_CALL_IDS);
 
       if (hasExtendedToolCallback) {
-        if (!EXTENDED_VOICE_TOOL_SET.has(callName)) {
+        if (!declaredToolSet.has(callName)) {
           sendTerminalToolError(
             callId,
             callName,
@@ -1873,6 +1789,21 @@ export async function connectVoice(
     if (closed || !msg || typeof msg !== 'object') return;
 
     try {
+      const resumption = msg.sessionResumptionUpdate;
+      if (resumption && typeof resumption === 'object') {
+        const handle = typeof resumption.newHandle === 'string' ? resumption.newHandle.trim() : '';
+        if (resumption.resumable === true && handle.length > 0 && handle.length <= MAX_RESUMPTION_HANDLE_LENGTH) {
+          resumptionHandle = handle;
+        } else if (resumption.resumable === false) {
+          // The server cannot resume from this point (e.g. mid tool call); keep no stale handle.
+          resumptionHandle = null;
+        }
+      }
+      if (msg.goAway) {
+        // The server will close this socket soon: move to a resumed session before it does.
+        void resumeSession('go_away');
+      }
+
       handleToolCallCancellation(msg);
 
       const interactionStatus = extractInteractionStatus(msg);
@@ -2096,9 +2027,9 @@ export async function connectVoice(
     `Initial guest language preference: ${LANGUAGE_LABELS[language]} (${language}).`,
     hasExtendedToolCallback
       ? [
-          `Companion & concierge tools available: get_unit_context(query), ${CONTEXT_LOOKUP_TOOL_NAME}(query), get_stay_status(), get_ticket_status(), search_public_web(query, category?), inspect_public_page(url, focus?), pin_guest_card(title, body, category?, items?, url?), request_stay_action(actionType, details, preferredTime?, submitNow?), and silent note capture_case_update(...).`,
-          'Act like a warm, capable small apartment robot: combine unit/stay context with Tavily fast search for weather, nearby things to do, cafés, Sunday-open shops, or transit; pin multi-item plans or links onto the guest screen instead of reading URLs aloud; and use request_stay_action when the guest asks you to arrange late check-out, supplies, parking, extensions, or extra services. Never retry a not_found or error result.',
-          PUBLIC_WEB_LOOKUP_OVERLAY,
+          `Tools available: get_unit_context(query), get_stay_status(), get_ticket_status(), propose_ticket(summary, category, details?, urgent?, request?, requestedTime?, requestedDate?, selfHelpTried?) and answer_ticket_proposal(confirm, proposalId?)${includeWebTools ? ', search_public_web(query, category?), inspect_public_page(url, focus?) and pin_guest_card(title, body, category?, items?, url?)' : ''}.`,
+          'propose_ticket only prepares a report and shows it to the guest; nothing reaches the Arbio team until the guest says yes and you call answer_ticket_proposal with confirm true. Never retry a not_found or error result.',
+          ...(includeWebTools ? [PUBLIC_WEB_LOOKUP_OVERLAY] : ['Live web search is not available in this session: say so when asked about weather, opening hours or events.']),
         ].join('\n\n')
       : hasContextLookupTool
         ? `Runtime read-only context tool available: ${CONTEXT_LOOKUP_TOOL_NAME}(query). Use it once per distinct apartment fact needed by the conversation (you may look up different facts on later questions, but do not repeat or retry a lookup for the same fact when status is not_found/error or retryable is false), and never guess unverified details.`
@@ -2119,90 +2050,103 @@ export async function connectVoice(
     flushOutboundQueue();
   };
 
-  try {
-    session = await connectImpl({
-      apiKey,
-      model,
-      apiVersion,
-      config: {
-        responseModalities: [Modality.AUDIO],
-        temperature,
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName,
-            },
+  /**
+   * Opens one Gemini Live socket. Session resumption is always requested, so the server sends
+   * resumption handles; with a handle the new socket continues the same conversation state
+   * (used for GoAway and for unexpected closes). Callbacks are bound to a socket generation so
+   * a replaced socket's late events are ignored.
+   */
+  const openLiveSession = async (handle: string | null): Promise<GeminiLiveSessionLike> => {
+    liveGeneration += 1;
+    const gen = liveGeneration;
+    const isCurrent = (): boolean => gen === liveGeneration && !closed;
+    const liveConfig: LiveConnectConfig = {
+      responseModalities: [Modality.AUDIO],
+      temperature,
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName,
           },
         },
-        // START_SENSITIVITY_HIGH ensures soft/casual laptop mic questions are never missed,
-        // while END_SENSITIVITY_LOW + an 850ms silence window lets the guest pause briefly
-        // mid-sentence without getting cut off before finishing their thought.
-        realtimeInputConfig: {
-          automaticActivityDetection: {
-            startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
-            endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
-            prefixPaddingMs: 200,
-            silenceDurationMs: 850,
-          },
+      },
+      // START_SENSITIVITY_HIGH ensures soft/casual laptop mic questions are never missed,
+      // while END_SENSITIVITY_LOW + an 850ms silence window lets the guest pause briefly
+      // mid-sentence without getting cut off before finishing their thought.
+      realtimeInputConfig: {
+        automaticActivityDetection: {
+          startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+          endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+          prefixPaddingMs: 200,
+          silenceDurationMs: 850,
         },
-        contextWindowCompression: {
-          triggerTokens: '100000',
-          slidingWindow: {
-            targetTokens: '50000',
-          },
+      },
+      contextWindowCompression: {
+        triggerTokens: '100000',
+        slidingWindow: {
+          targetTokens: '50000',
         },
-        ...(isExtendedThinkingModel
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-          : {}),
-        ...(hasExtendedToolCallback
+      },
+      ...(isExtendedThinkingModel
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {}),
+      ...(hasExtendedToolCallback
+        ? {
+            tools: [
+              {
+                functionDeclarations: buildExtendedToolDeclarations(includeWebTools),
+              },
+            ],
+          }
+        : hasContextLookupTool
           ? {
               tools: [
                 {
-                  functionDeclarations: buildExtendedToolDeclarations(),
+                  functionDeclarations: [
+                    {
+                      name: CONTEXT_LOOKUP_TOOL_NAME,
+                      description:
+                        'Looks up approved read-only house guide facts and instructions for the current apartment unit.',
+                      behavior: Behavior.NON_BLOCKING,
+                      parametersJsonSchema: {
+                        type: 'object',
+                        properties: {
+                          query: {
+                            type: 'string',
+                            description:
+                              'Concise search query for the specific apartment fact or instruction needed.',
+                          },
+                        },
+                        required: ['query'],
+                        additionalProperties: false,
+                      },
+                    },
+                  ],
                 },
               ],
             }
-          : hasContextLookupTool
-            ? {
-                tools: [
-                  {
-                    functionDeclarations: [
-                      {
-                        name: CONTEXT_LOOKUP_TOOL_NAME,
-                        description:
-                          'Looks up approved read-only house guide facts and instructions for the current apartment unit.',
-                        behavior: Behavior.NON_BLOCKING,
-                        parametersJsonSchema: {
-                          type: 'object',
-                          properties: {
-                            query: {
-                              type: 'string',
-                              description:
-                                'Concise search query for the specific apartment fact or instruction needed.',
-                            },
-                          },
-                          required: ['query'],
-                          additionalProperties: false,
-                        },
-                      },
-                    ],
-                  },
-                ],
-              }
-            : {}),
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        systemInstruction: {
-          parts: [{ text: systemInstructionText }],
-        },
+          : {}),
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      systemInstruction: {
+        parts: [{ text: systemInstructionText }],
       },
+    };
+    liveConfig.sessionResumption = handle ? { handle } : {};
+    return connectImpl({
+      apiKey,
+      model,
+      apiVersion,
+      config: liveConfig,
       callbacks: {
         onopen: () => {
-          markConnectionReady();
+          if (isCurrent()) markConnectionReady();
         },
-        onmessage: handleServerMessage,
+        onmessage: (msg: LiveServerMessage) => {
+          if (isCurrent()) handleServerMessage(msg);
+        },
         onerror: (event: unknown) => {
-          if (closed) return;
+          if (!isCurrent() || resuming) return;
           const safe = toSafeErrorPayload(
             event,
             config,
@@ -2213,25 +2157,80 @@ export async function connectVoice(
           callbacks.onError(safe);
         },
         onclose: (event: { code?: number; reason?: string } | undefined) => {
-          if (closed) return;
+          if (!isCurrent() || resuming) return;
+          const reportClosed = (): void => {
+            if (closed) return;
+            ready = false;
+            toolGeneration += 1;
+            pendingContextRequests.clear();
+            pendingToolRequests.clear();
+            deferredGuidanceQueue.length = 0;
+            const reason = sanitizeErrorMessage(
+              event?.reason || `Connection closed (${event?.code ?? 'unknown'})`,
+              config,
+              'Gemini Live connection closed'
+            );
+            emitHealth('failed', true, reason);
+            callbacks.onError({
+              code: 'VOICE_DISCONNECTED',
+              message: reason,
+            });
+          };
+          if (!canResume()) { reportClosed(); return; }
+          // An unexpected close with a resumption handle continues the same Live session.
           ready = false;
-          toolGeneration += 1;
-          pendingContextRequests.clear();
-          pendingToolRequests.clear();
-          deferredGuidanceQueue.length = 0;
-          const reason = sanitizeErrorMessage(
-            event?.reason || `Connection closed (${event?.code ?? 'unknown'})`,
-            config,
-            'Gemini Live connection closed'
-          );
-          emitHealth('failed', true, reason);
-          callbacks.onError({
-            code: 'VOICE_DISCONNECTED',
-            message: reason,
-          });
+          void resumeSession('closed').then(resumed => { if (!resumed) reportClosed(); });
         },
       },
     });
+  };
+
+  const canResume = (): boolean => !closed && !resuming && resumptionHandle !== null && resumptions < MAX_RESUMPTIONS;
+
+  /**
+   * Swaps to a resumed Live socket (GoAway or unexpected close). Outbound input is queued while
+   * swapping. Tool calls pending on the old socket cannot be answered on the new one, so they are
+   * dropped like after an interruption. Returns false when there is no usable handle.
+   */
+  resumeSession = async (reason: 'go_away' | 'closed'): Promise<boolean> => {
+    if (!canResume() || !resumptionHandle) return false;
+    resuming = true;
+    const previous = session;
+    ready = false;
+    toolGeneration += 1;
+    pendingContextRequests.clear();
+    pendingToolRequests.clear();
+    emitHealth('connecting', true, reason === 'go_away' ? 'Gemini Live asked to reconnect; resuming the session' : 'Gemini Live closed; resuming the session');
+    try {
+      const next = await openLiveSession(resumptionHandle);
+      if (closed) {
+        try { next.close(); } catch { /* already closed */ }
+        return false;
+      }
+      session = next;
+      resumptions += 1;
+      try { previous?.close(); } catch { /* the old socket may already be gone */ }
+      resuming = false;
+      markConnectionReady();
+      return true;
+    } catch {
+      if (reason === 'go_away' && !closed) {
+        // The old socket is about to close and no longer the current one: report it now so the
+        // core reconnects from scratch (restoring the transcript as context).
+        resuming = false;
+        try { previous?.close(); } catch { /* already closing */ }
+        deferredGuidanceQueue.length = 0;
+        emitHealth('failed', true, 'Gemini Live session could not be resumed');
+        callbacks.onError({ code: 'VOICE_DISCONNECTED', message: 'Gemini Live session could not be resumed' });
+      }
+      return false;
+    } finally {
+      resuming = false;
+    }
+  };
+
+  try {
+    session = await openLiveSession(null);
   } catch (err) {
     const safeMsg = sanitizeErrorMessage(
       err,

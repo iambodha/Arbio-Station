@@ -26,10 +26,13 @@ describe('versioned prompt exports', () => {
 
   it('reflects native speech-thinking voice, separate private English supervision and native Gradium interpretation boundaries', () => {
     expect(VOICE_SYSTEM_PROMPT).toContain('Never expose hidden reasoning');
-    expect(VOICE_SYSTEM_PROMPT).toContain('English, German or French');
+    expect(VOICE_SYSTEM_PROMPT).toContain('English, German, French or Italian');
+    expect(VOICE_SYSTEM_PROMPT).toContain('Shall I send this to the Arbio team?');
+    expect(VOICE_SYSTEM_PROMPT).toContain('never read out door, key-box, backup or lock codes');
     expect(VOICE_SYSTEM_PROMPT).toContain('Ask only a question whose answer changes the useful next step');
     expect(VOICE_SYSTEM_PROMPT).toContain('not by itself a reason to restart the conversation');
-    expect(VOICE_SYSTEM_PROMPT).toContain('If a read-only context lookup is explicitly available');
+    expect(VOICE_SYSTEM_PROMPT).toContain('propose_ticket');
+    expect(VOICE_SYSTEM_PROMPT).not.toContain('request_stay_action');
     expect(VOICE_SYSTEM_PROMPT).not.toContain('mode epoch');
     expect(VOICE_SYSTEM_PROMPT).not.toContain('turnComplete');
 
