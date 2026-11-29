@@ -11,6 +11,7 @@ import {
   type ConversationId,
   type DomainEvent,
   type EvidenceItem,
+  eventEnvelope,
   hasScopes,
   type RequestContext,
   RunCompletedEventSchema,
@@ -150,7 +151,6 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
     eventSeq.set(run.id, seq);
     const actor: ActorRef = { kind: 'agent', id: run.id, displayName: 'Station' };
     const base = {
-      id: ids('evt'),
       schemaVersion: 1 as const,
       occurredAt: now(),
       tenantId: run.tenantId,
@@ -163,7 +163,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
     if (type === 'started') {
       return RunStartedEventSchema.parse({
         ...base,
-        type: 'run.started',
+        ...eventEnvelope(ids('evt'), 'run.started'),
         data: {
           runId: run.id,
           purpose: run.purpose,
@@ -176,7 +176,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
     if (type === 'completed') {
       return RunCompletedEventSchema.parse({
         ...base,
-        type: 'run.completed',
+        ...eventEnvelope(ids('evt'), 'run.completed'),
         data: {
           runId: run.id,
           caseId: run.caseId,
@@ -189,7 +189,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
     }
     return RunFailedEventSchema.parse({
       ...base,
-      type: 'run.failed',
+      ...eventEnvelope(ids('evt'), 'run.failed'),
       data: {
         runId: run.id,
         caseId: run.caseId,
@@ -204,7 +204,7 @@ export const createAgentRunService = (deps: RunServiceDeps): AgentRunService => 
     frameSeq.set(runId, n);
     const frame = AgentStreamEventSchema.parse({
       ...f,
-      id: `${runId}:${String(n).padStart(6, '0')}`,
+      ...eventEnvelope(`${runId}:${String(n).padStart(6, '0')}`, f.type),
       occurredAt: now(),
     });
     await store.appendFrame(runId, frame);

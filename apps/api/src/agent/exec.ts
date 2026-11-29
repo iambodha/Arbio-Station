@@ -48,10 +48,10 @@ export interface ExecEnv {
   ): void;
 }
 
-/** A stream frame before the run service stamps `id` and `occurredAt`. */
+/** A stream frame before the run service stamps the envelope (`eventEnvelope()`) and `occurredAt`. */
 export type FrameDraft = AgentStreamEvent extends infer F
   ? F extends AgentStreamEvent
-    ? Omit<F, 'id' | 'occurredAt'>
+    ? Omit<F, 'id' | 'eventId' | 'resource' | 'action' | 'occurredAt'>
     : never
   : never;
 
