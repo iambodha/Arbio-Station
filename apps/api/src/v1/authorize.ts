@@ -136,7 +136,9 @@ export const createAuthorizer = (deps: AuthorizeDeps): Authorizer => {
   return async (operation, req, res) => {
     const principal = await authenticate(deps, operation, req, res);
     if (operation.scopes.length > 0) {
-      const granted = new Set(await scopesFor(principal));
+      const scopes = await scopesFor(principal);
+      (res.locals as { scopes?: readonly Scope[] }).scopes = scopes;
+      const granted = new Set(scopes);
       const missing = operation.scopes.filter((s) => !granted.has(s));
       if (missing.length > 0) {
         throw new ProblemError('insufficient_scope', 403, `Missing scope: ${missing.join(', ')}`);

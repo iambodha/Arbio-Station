@@ -12,6 +12,7 @@ import { OperationsError } from '@arbio-station/tickets';
 import type { Request, RequestHandler, Response } from 'express';
 import { ZodError, z } from 'zod';
 import { AgentError } from '../agent/index.js';
+import { EvidenceServiceError } from '../context/errors.js';
 import { ProblemError } from '../errors.js';
 import { headerOf, parseParams } from '../http/index.js';
 
@@ -42,6 +43,17 @@ export const problemOf = (error: unknown): unknown => {
             ? ['invalid_transition', 409]
             : ['validation_failed', 400];
     return new ProblemError(type, status, error.message);
+  }
+  if (error instanceof EvidenceServiceError) {
+    const status =
+      error.type === 'not_found'
+        ? 404
+        : error.type === 'forbidden' || error.type === 'insufficient_scope'
+          ? 403
+          : error.type === 'conflict'
+            ? 409
+            : 400;
+    return new ProblemError(error.type, status, error.message);
   }
   return error;
 };

@@ -15,11 +15,21 @@ import {
   eventEnvelope,
   type Handoff,
   hasScopes,
+  type ProblemCategory,
   type RequestContext,
+  type RunId,
+  type SourceId,
 } from '@arbio-station/contracts';
 import { OperationsError } from '@arbio-station/tickets';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
-import type { IdGen, IntelligenceService, RunResult, TurnInterpretation } from '../agent/index.js';
+import type {
+  ContextSnapshot,
+  IdGen,
+  IntelligenceService,
+  InterpretedProblem,
+  RunResult,
+  TurnInterpretation,
+} from '../agent/index.js';
 import type { GuestTokens } from '../auth/guest-token.js';
 import type { CaseService } from '../cases/index.js';
 import { guestCaseOf } from '../cases/projections.js';
@@ -156,6 +166,12 @@ interface Processed {
   /** A question that replaces the line (correlation clarification). */
   readonly question: string | null;
   readonly processing: TurnProcessing;
+  readonly reply?: {
+    readonly text: string;
+    readonly sourceIds: string[];
+    readonly runId: string;
+    readonly sourceTurnId: string;
+  };
 }
 
 const NOTHING: Processed = {
@@ -311,6 +327,9 @@ export class ConversationService {
     const where = [eq(conversationSessions.tenantId, ctx.tenantId)];
     if (q.reservationId) where.push(eq(conversationSessions.reservationId, q.reservationId));
     if (q.status) where.push(eq(conversationSessions.status, q.status));
+    if (q.channel) {
+      where.push(sql`${conversationSessions.conversation}->>'channel' = ${q.channel}`);
+    }
     if (q.caseId) {
       if ((await this.#visibleCaseIds(ctx, [q.caseId])).size === 0)
         return { data: [], meta: { nextCursor: null, limit, hasMore: false } };
@@ -329,7 +348,7 @@ export class ConversationService {
         ),
       );
     }
-    if (isElevatedStaff(ctx) && !q.channel) {
+    if (isElevatedStaff(ctx)) {
       const rows = await this.#deps.db
         .select({ conversation: conversationSessions.conversation })
         .from(conversationSessions)
@@ -350,20 +369,16 @@ export class ConversationService {
       .where(and(...where))
       .orderBy(desc(conversationSessions.createdAt), desc(conversationSessions.conversationId));
     const me = keyOf(ctx);
-    const visible = isElevatedStaff(ctx)
-      ? null
-      : await this.#visibleCaseIds(
-          ctx,
-          rows.flatMap((r) => (r.startedByKey !== me ? r.conversation.caseIds : [])),
-        );
+    const visible = await this.#visibleCaseIds(
+      ctx,
+      rows.flatMap((r) => (r.startedByKey !== me ? r.conversation.caseIds : [])),
+    );
     const filtered = rows
       .filter(
         (r) =>
-          (!q.channel || r.conversation.channel === q.channel) &&
-          (visible === null ||
-            r.startedByKey === me ||
-            r.conversation.caseIds.length === 0 ||
-            r.conversation.caseIds.some((id) => visible.has(id))),
+          r.startedByKey === me ||
+          r.conversation.caseIds.length === 0 ||
+          r.conversation.caseIds.some((id) => visible.has(id)),
       )
       .map((r) => r.conversation);
     const data = filtered.slice(offset, offset + limit);
@@ -554,7 +569,7 @@ export class ConversationService {
         if (existing.ack && existing.processing !== 'failed')
           return { ...existing.ack, duplicate: true };
         // Stored, but central processing failed (or never finished): retry it now.
-        return this.#process(ctx, session, existing.turn, true);
+        return this.#process(ctx, session, existing.turn, true, body.report);
       }
       if (session.status !== 'active')
         throw new ProblemError('conversation_closed', 409, 'The conversation has ended');
@@ -578,7 +593,7 @@ export class ConversationService {
           `Revision ${body.revision} is not newer than ${latest}`,
         );
       const turn = await this.#store(ctx, session, body, bodyHash, latest || null);
-      return this.#process(ctx, session, turn, false);
+      return this.#process(ctx, session, turn, false, body.report);
     });
   }
 
@@ -729,6 +744,7 @@ export class ConversationService {
     session: SessionRow,
     turn: ConversationTurn,
     retry: boolean,
+    report?: SubmitTurnRequest['report'],
   ): Promise<TurnAck> {
     const tenantId = ctx.tenantId;
     const language = turn.text.language ?? session.conversation.language ?? 'en';
@@ -746,7 +762,7 @@ export class ConversationService {
     let outcome: Processed = NOTHING;
     if (turn.final && turn.speaker === 'guest' && session.capabilities.requestActions) {
       try {
-        outcome = await this.#interpretAndIntake(ctx, session, turn, language);
+        outcome = await this.#interpretAndIntake(ctx, session, turn, language, report);
       } catch (error) {
         this.#deps.onError?.('conversation turn processing failed', {
           conversationId: session.conversationId,
@@ -759,12 +775,36 @@ export class ConversationService {
         outcome = { ...NOTHING, line: 'saved_not_passed', processing: 'failed' };
       }
     }
-    const acknowledgement = outcome.question
-      ? { text: outcome.question, language: lineLanguage(language) }
-      : outcome.line
-        ? guestLine(outcome.line, language)
-        : null;
-    if (acknowledgement) await this.#recordAssistant(ctx, session, acknowledgement);
+    const acknowledgement = outcome.reply
+      ? {
+          text:
+            outcome.reply.text.length > 500
+              ? `${outcome.reply.text.slice(0, 499)}…`
+              : outcome.reply.text,
+          language: lineLanguage(language),
+        }
+      : outcome.question
+        ? { text: outcome.question, language: lineLanguage(language) }
+        : outcome.line
+          ? guestLine(outcome.line, language)
+          : null;
+    if (acknowledgement) {
+      const assistantTurnId = await this.#recordAssistant(ctx, session, {
+        text: outcome.reply ? outcome.reply.text : acknowledgement.text,
+        language: acknowledgement.language,
+      });
+      if (outcome.reply) {
+        await this.#emit(ctx.tenantId, session.conversationId, 'response.final', {
+          sourceTurnId: outcome.reply.sourceTurnId,
+          runId: outcome.reply.runId as RunId,
+          turnId: assistantTurnId,
+          text: outcome.reply.text,
+          language: acknowledgement.language,
+          cards: [],
+          sourceIds: outcome.reply.sourceIds as SourceId[],
+        });
+      }
+    }
     const ack: TurnAck = {
       accepted: true,
       processing: outcome.processing,
@@ -798,6 +838,7 @@ export class ConversationService {
     session: SessionRow,
     turn: ConversationTurn,
     language: string,
+    report?: SubmitTurnRequest['report'],
   ): Promise<Processed> {
     const { intelligence, intake } = this.#deps;
     const worker = workerContext(ctx);
@@ -807,26 +848,42 @@ export class ConversationService {
 
     // confirm-before-case: a closed answer to the pending question decides it.
     let source = turn;
+    let activeReport = report;
     if (session.pending) {
       const consent = consentOf(turn.text.original, language);
       if (consent) {
+        const heldPending = session.pending;
         await this.#setPending(ctx.tenantId, session.conversationId, null);
         if (consent === 'no') return { ...NOTHING, line: 'case_declined' };
         const held = await this.#receipt(
           ctx.tenantId,
           session.conversationId,
-          session.pending.turnId,
-          session.pending.revision,
+          heldPending.turnId,
+          heldPending.revision,
         );
-        if (held) source = held.turn;
+        if (held) {
+          source = held.turn;
+          activeReport = heldPending.report;
+        }
       }
     }
-    const about = await this.#aboutCase(worker, scope.reservationId, turn.about.caseId);
+    const explicitAbout = await this.#aboutCase(worker, scope.reservationId, turn.about.caseId);
+    let conversationCaseId: string | null = null;
+    if (!explicitAbout && session.conversation.caseIds.length > 0) {
+      for (const candidate of [...session.conversation.caseIds].reverse()) {
+        const valid = await this.#aboutCase(worker, scope.reservationId, candidate);
+        if (valid) {
+          conversationCaseId = valid;
+          break;
+        }
+      }
+    }
+    const contextCaseId = explicitAbout ?? conversationCaseId;
     const snapshot = await intelligence.assembleContext(
       worker,
-      about
+      contextCaseId
         ? {
-            caseId: about as CaseId,
+            caseId: contextCaseId as CaseId,
             problemId: (turn.about.problemId ?? null) as never,
             role: 'agent',
             purpose: 'plan',
@@ -839,22 +896,39 @@ export class ConversationService {
             query: source.text.original,
           },
     );
-    const interpretation = await intelligence.interpretTurn(snapshot, {
+    const rawInterpretation = await intelligence.interpretTurn(snapshot, {
       turnId: source.id,
       text: source.text.original,
       language: source.text.language,
       observedAt: source.observedAt,
     });
+    const interpretation = await this.#enrichWithReport(
+      ctx,
+      snapshot,
+      source,
+      rawInterpretation,
+      activeReport,
+    );
+    const hasAnswerGuest =
+      'answerGuest' in intelligence &&
+      typeof (intelligence as { answerGuest?: unknown }).answerGuest === 'function';
     const urgent =
       interpretation.urgency === 'emergency' || interpretation.problems.some((p) => p.safetyRisk);
     const reports = interpretation.problems.some(
-      (p) => p.status === 'reported' || p.status === 'requested',
+      (p) =>
+        p.status === 'reported' ||
+        (p.status === 'requested' &&
+          (!hasAnswerGuest ||
+            !interpretation.intents.some(
+              (i) => i.kind === 'ask_question' && i.problemRef === p.ref,
+            ))),
     );
     if (session.confirmBeforeCase && source === turn && reports && !urgent) {
       await this.#setPending(ctx.tenantId, session.conversationId, {
         turnId: turn.id,
         revision: turn.revision,
         askedAt: this.#deps.now(),
+        ...(activeReport ? { report: activeReport } : {}),
       });
       const question = guestLine('confirm_case', language);
       await this.#emit(ctx.tenantId, session.conversationId, 'clarification.required', {
@@ -866,7 +940,123 @@ export class ConversationService {
       });
       return { ...NOTHING, question: question.text };
     }
-    const outcomes = await intake.intake(worker, snapshot, interpretation);
+
+    const questions = hasAnswerGuest
+      ? interpretation.intents.filter((i) => i.kind === 'ask_question')
+      : [];
+    const questionRefs = new Set(questions.map((i) => i.problemRef).filter(Boolean));
+    const operational: TurnInterpretation = {
+      ...interpretation,
+      problems: interpretation.problems.filter(
+        (p) => !(p.status === 'requested' && questionRefs.has(p.ref)),
+      ),
+    };
+    let answer =
+      questions.length > 0 && hasAnswerGuest
+        ? await (
+            intelligence as unknown as {
+              answerGuest: (
+                c: RequestContext,
+                req: {
+                  readonly reservationId: string;
+                  readonly conversationId: string;
+                  readonly question: string;
+                  readonly language: string;
+                },
+              ) => Promise<{
+                readonly text: string | null;
+                readonly sourceIds: string[];
+                readonly needsHandoff: boolean;
+              }>;
+            }
+          ).answerGuest(
+            ctx.actor.kind === 'guest'
+              ? ctx
+              : {
+                  ...ctx,
+                  actor: {
+                    kind: 'guest',
+                    guestId: scope.guestId,
+                    reservationId: scope.reservationId,
+                    sessionId: session.conversationId,
+                    verification: scope.guestVerification ?? 'guest_link',
+                  },
+                  scopes: [
+                    ...new Set<RequestContext['scopes'][number]>([
+                      ...ctx.scopes,
+                      'guest:stay:read',
+                      'conversations:read',
+                      'conversations:write',
+                    ]),
+                  ],
+                },
+            {
+              reservationId: scope.reservationId,
+              conversationId: session.conversationId,
+              question: questions.map((i) => i.text).join('\n'),
+              language,
+            },
+          )
+        : null;
+    if (answer?.text) {
+      const safe = await scrubTurnText(
+        this.#deps.db,
+        this.#deps.scrubber ?? null,
+        ctx.tenantId,
+        {
+          table: 'conversation_turns',
+          recordId: source.id,
+          reservationId: scope.reservationId,
+          unitId: scope.unitId,
+          timeZone: snapshot.stay?.timeZone ?? FALLBACK_TIME_ZONE,
+        },
+        { original: answer.text, translation: null },
+      );
+      if (safe.original !== answer.text) answer = { text: null, sourceIds: [], needsHandoff: true };
+    }
+
+    const singleActiveCaseId =
+      explicitAbout ?? (session.conversation.caseIds.length === 1 ? conversationCaseId : null);
+    const stateChangingProblems = operational.problems.filter(
+      (p) => p.status === 'still_broken' || p.status === 'resolved',
+    );
+    const reportProblems = operational.problems.filter(
+      (p) => p.status === 'reported' || p.status === 'requested',
+    );
+    const outcomes = [
+      ...(stateChangingProblems.length > 0
+        ? await intake.intake(
+            worker,
+            singleActiveCaseId
+              ? {
+                  ...snapshot,
+                  subject: {
+                    ...snapshot.subject,
+                    caseId: singleActiveCaseId as CaseId,
+                    problemId: (turn.about.problemId ?? null) as never,
+                  },
+                }
+              : { ...snapshot, subject: { ...snapshot.subject, caseId: null, problemId: null } },
+            { ...operational, problems: stateChangingProblems },
+          )
+        : []),
+      ...(reportProblems.length > 0
+        ? await intake.intake(
+            worker,
+            explicitAbout
+              ? {
+                  ...snapshot,
+                  subject: {
+                    ...snapshot.subject,
+                    caseId: explicitAbout as CaseId,
+                    problemId: (turn.about.problemId ?? null) as never,
+                  },
+                }
+              : { ...snapshot, subject: { ...snapshot.subject, caseId: null, problemId: null } },
+            { ...operational, problems: reportProblems },
+          )
+        : []),
+    ];
     const linked = new Map<string, string | null>();
     let clarify: string | null = null;
     for (const o of outcomes) {
@@ -874,6 +1064,22 @@ export class ConversationService {
       if (caseId && o.correlation.decision !== 'clarify')
         linked.set(caseId, o.opened?.primaryProblemId ?? o.correlation.problemId);
       else if (o.correlation.clarificationRequired) clarify ??= o.correlation.explanation.summary;
+    }
+    if (
+      linked.size === 0 &&
+      explicitAbout &&
+      !operational.problems.some((p) => p.status === 'resolved')
+    ) {
+      linked.set(explicitAbout, turn.about.problemId ?? snapshot.problems[0]?.id ?? null);
+      clarify = null;
+    } else if (
+      linked.size === 0 &&
+      !clarify &&
+      !answer &&
+      operational.problems.length === 0 &&
+      singleActiveCaseId
+    ) {
+      linked.set(singleActiveCaseId, snapshot.problems[0]?.id ?? null);
     }
     if (linked.size === 0 && clarify) {
       // Correlation's explanation is staff-facing; the guest gets a closed, safe question.
@@ -883,11 +1089,219 @@ export class ConversationService {
         turnId: turn.id,
         question: question.text,
         options: [...(CONFIRM_OPTIONS[question.language] ?? CONFIRM_OPTIONS.en ?? [])],
-        caseId: about ? (about as CaseId) : null,
+        caseId: contextCaseId ? (contextCaseId as CaseId) : null,
       });
       return { ...NOTHING, question: question.text };
     }
-    return this.#linkAndPlan(ctx, session, source, interpretation, linked);
+    if (answer?.needsHandoff) {
+      // Persist a low-priority information request through the same intake/correlation path.
+      const fingerprint = {
+        category: 'other' as const,
+        object: { kind: 'service' as const, ref: source.id, label: 'Guest information request' },
+        location: {
+          unitId: snapshot.stay?.unitId ?? null,
+          buildingId: snapshot.stay?.buildingId ?? null,
+          room: null,
+        },
+        symptom: questions
+          .map((i) => i.text)
+          .join(' ')
+          .slice(0, 200),
+        observedFrom: source.observedAt,
+        observedUntil: null,
+        key: null,
+      };
+      const handoff = await intake.intake(
+        worker,
+        { ...snapshot, subject: { ...snapshot.subject, caseId: null, problemId: null } },
+        {
+          ...interpretation,
+          urgency: 'low',
+          problems: [
+            {
+              ref: 'p99',
+              category: 'other',
+              object: { kind: fingerprint.object.kind, label: fingerprint.object.label },
+              room: null,
+              symptom: fingerprint.symptom,
+              status: 'requested',
+              since: null,
+              safetyRisk: false,
+              vulnerableGuests: false,
+              quote: fingerprint.symptom,
+              fingerprint,
+              requiresConfirmation: false,
+            },
+          ],
+        },
+      );
+      for (const o of handoff) {
+        const id = o.opened?.id ?? o.correlation.caseId;
+        if (id && o.correlation.decision !== 'clarify')
+          linked.set(id, o.opened?.primaryProblemId ?? o.correlation.problemId);
+      }
+      if (
+        !handoff.some(
+          (o) => o.opened || (o.correlation.caseId && o.correlation.decision !== 'clarify'),
+        )
+      )
+        throw new Error('Information handoff could not be recorded');
+    }
+    const planned = await this.#linkAndPlan(ctx, session, source, operational, linked);
+    if (!answer) return planned;
+    const text = [
+      answer.text,
+      answer.needsHandoff ? "I don't have that information \u2014 I've asked the team." : null,
+      linked.size > 0 && !answer.needsHandoff ? guestLine('passed_to_team', language).text : null,
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 4000);
+    return {
+      ...planned,
+      reply: {
+        text,
+        sourceIds: answer.sourceIds,
+        runId: planned.runId ?? this.#deps.ids('run'),
+        sourceTurnId: turn.id,
+      },
+    };
+  }
+
+  /** Enriches turn interpretation with structured guest report answers (categoryHint, urgency, selfHelpTried). */
+  async #enrichWithReport(
+    ctx: RequestContext,
+    snapshot: ContextSnapshot,
+    source: ConversationTurn,
+    interpretation: TurnInterpretation,
+    report: SubmitTurnRequest['report'],
+  ): Promise<TurnInterpretation> {
+    if (!report) return interpretation;
+    const scope = snapshot.stay;
+    const cleanedSelfHelp: string[] = [];
+    if (report.selfHelpTried?.length) {
+      for (const item of report.selfHelpTried) {
+        const scrubbed = await scrubTurnText(
+          this.#deps.db,
+          this.#deps.scrubber ?? null,
+          ctx.tenantId,
+          {
+            table: 'conversation_turns',
+            recordId: source.id,
+            reservationId: scope?.reservationId ?? null,
+            unitId: scope?.unitId ?? null,
+            timeZone: scope?.timeZone ?? FALLBACK_TIME_ZONE,
+          },
+          { original: item, translation: null },
+        );
+        const trimmed = scrubbed.original.trim();
+        if (trimmed) cleanedSelfHelp.push(trimmed.slice(0, 200));
+      }
+    }
+    let urgency = interpretation.urgency;
+    if (report.urgency) {
+      const mapped: TurnInterpretation['urgency'] =
+        report.urgency === 'emergency'
+          ? 'emergency'
+          : report.urgency === 'urgent'
+            ? 'high'
+            : report.urgency === 'today'
+              ? 'normal'
+              : 'low';
+      const rank = { low: 0, normal: 1, high: 2, emergency: 3 } as const;
+      if (
+        report.urgency === 'can_wait' &&
+        !interpretation.problems.some((p) => p.safetyRisk || p.vulnerableGuests) &&
+        rank[urgency] <= rank.normal
+      ) {
+        urgency = 'low';
+      } else if (rank[mapped] > rank[urgency]) {
+        urgency = mapped;
+      }
+    }
+    const selfHelpSuffix =
+      cleanedSelfHelp.length > 0 ? ` (Self-help tried: ${cleanedSelfHelp.join('; ')})` : '';
+    let problems: InterpretedProblem[] = interpretation.problems.map((p) => {
+      const category =
+        report.categoryHint && p.category === 'other' ? report.categoryHint : p.category;
+      const quote = selfHelpSuffix ? `${p.quote}${selfHelpSuffix}`.slice(0, 500) : p.quote;
+      return {
+        ...p,
+        category,
+        quote,
+        fingerprint: { ...p.fingerprint, category },
+      };
+    });
+    let intents = [...interpretation.intents];
+    if (
+      problems.length === 0 &&
+      report.categoryHint &&
+      !intents.some((i) => i.kind === 'ask_question')
+    ) {
+      const category = report.categoryHint;
+      const isStayRequest =
+        ['stay_change', 'relocation', 'item_request', 'parking', 'compensation'].includes(
+          category,
+        ) || /^Stay request\b/i.test(source.text.original);
+      const status = isStayRequest ? ('requested' as const) : ('reported' as const);
+      const obj = defaultReportObject(category, isStayRequest ? source.id : null);
+      const cleanSummary = source.text.original.replace(/\s+/g, ' ').trim();
+      const symptom = isStayRequest
+        ? cleanSummary.slice(0, 200) || 'request'
+        : `${obj.label} issue`;
+      const quote = `${cleanSummary}${selfHelpSuffix}`.slice(0, 500) || symptom;
+      const safetyRisk = category === 'safety' || urgency === 'emergency';
+      if (safetyRisk) urgency = 'emergency';
+      problems = [
+        {
+          ref: 'p1',
+          category,
+          object: { kind: obj.kind, label: obj.label },
+          room: null,
+          symptom,
+          status,
+          since: null,
+          safetyRisk,
+          vulnerableGuests: false,
+          quote,
+          fingerprint: {
+            category,
+            object: obj,
+            location: {
+              unitId: scope?.unitId ?? null,
+              buildingId: scope?.buildingId ?? null,
+              room: null,
+            },
+            symptom,
+            observedFrom: source.observedAt,
+            observedUntil: null,
+            key: null,
+          },
+          requiresConfirmation: false,
+        },
+      ];
+      intents = [
+        ...intents.filter((i) => i.kind !== 'provide_info' && i.kind !== 'other'),
+        {
+          kind: isStayRequest ? 'request_change' : 'report_problem',
+          problemRef: 'p1',
+          text: cleanSummary.slice(0, 500) || symptom,
+        },
+      ];
+    }
+    const notes = [...interpretation.notes];
+    if (report.categoryHint) notes.push(`guest_report.categoryHint=${report.categoryHint}`);
+    if (report.urgency) notes.push(`guest_report.urgency=${report.urgency}`);
+    if (cleanedSelfHelp.length > 0) {
+      notes.push(`guest_report.selfHelpTried=${cleanedSelfHelp.join('; ')}`);
+    }
+    return {
+      ...interpretation,
+      urgency,
+      problems,
+      intents,
+      notes,
+    };
   }
 
   /** A structured guest signal about a NAMED case (UI button / voice with case ids, M-3). */
@@ -1537,6 +1951,7 @@ export class ConversationService {
         acceptedAt: at,
       });
     });
+    return id;
   }
 
   /** Appends a guest-safe frame (seq = next cursor) and publishes it after the commit. */
@@ -1602,6 +2017,46 @@ const keyOf = (ctx: RequestContext): string => {
       return `service:${a.serviceId}`;
     default:
       return `${a.kind}`;
+  }
+};
+
+const defaultReportObject = (
+  category: ProblemCategory,
+  requestRef: string | null,
+): InterpretedProblem['fingerprint']['object'] => {
+  switch (category) {
+    case 'heating_hot_water':
+    case 'power':
+    case 'water':
+      return { kind: 'building_system', ref: requestRef, label: category.replaceAll('_', ' ') };
+    case 'access':
+      return { kind: 'device', ref: requestRef, label: 'door lock' };
+    case 'equipment':
+      return { kind: 'equipment', ref: requestRef, label: 'equipment' };
+    case 'internet':
+      return { kind: 'service', ref: requestRef, label: 'wifi' };
+    case 'cleaning':
+      return { kind: 'service', ref: requestRef, label: 'cleaning' };
+    case 'parking':
+      return { kind: 'service', ref: requestRef, label: 'parking' };
+    case 'item_request':
+      return { kind: 'service', ref: requestRef, label: 'apartment item' };
+    case 'stay_change':
+    case 'relocation':
+    case 'compensation':
+    case 'double_booking':
+      return { kind: 'reservation', ref: requestRef, label: category.replaceAll('_', ' ') };
+    case 'mould_damp':
+    case 'pests':
+    case 'noise':
+    case 'safety':
+      return { kind: 'unit', ref: requestRef, label: category.replaceAll('_', ' ') };
+    case 'other':
+      return {
+        kind: requestRef ? 'service' : 'unit',
+        ref: requestRef,
+        label: requestRef ? 'stay request' : 'apartment issue',
+      };
   }
 };
 

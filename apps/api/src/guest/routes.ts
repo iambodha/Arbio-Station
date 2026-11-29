@@ -1,6 +1,7 @@
 import {
   CreateGuestRequestRequestSchema,
   EmptyRequestSchema,
+  eventEnvelope,
   GuestBackupCodeReleaseSchema,
   GuestCaseDetailSchema,
   GuestCasePageSchema,
@@ -10,12 +11,13 @@ import {
   GuestRequestPageSchema,
   GuestRequestSchema,
   GuestStaySchema,
+  GuestStreamEventSchema,
   PageQuerySchema,
   type RequestContext,
   TurnAckSchema,
 } from '@arbio-station/contracts';
 import { OperationsError } from '@arbio-station/tickets';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Request, RequestHandler, Response, Router } from 'express';
 import type { z } from 'zod';
 import type { AppDeps } from '../app.js';
@@ -26,7 +28,7 @@ import { ProblemError } from '../errors.js';
 import { jsonBodyOf } from '../http/body.js';
 import { requireIdempotencyKeyOf } from '../http/idempotency.js';
 import { paramOf, queryOf } from '../http/request.js';
-import { openSse } from '../http/sse.js';
+import { openSse, resumeCursorOf } from '../http/sse.js';
 import { stableId } from '../tools/index.js';
 import { op, v1Router } from '../v1/kit.js';
 import { createGuestServiceFromCore } from './composition.js';
@@ -68,10 +70,15 @@ export const bindGuestService = (deps: AppDeps, service: GuestService): void => 
   services.set(deps, service);
 };
 
+const clockNowOf =
+  (deps: AppDeps): (() => Date) =>
+  () =>
+    (deps.station?.demoClock() ?? deps.clock).now();
+
 export const guestServiceOf = (deps: AppDeps): GuestService => {
   let service = services.get(deps);
   if (!service) {
-    const now = () => deps.clock.now();
+    const now = clockNowOf(deps);
     const ops = operationsOf(deps);
     const conversations: GuestConversationPort = {
       async submitGuestTurn(ctx, turn, key) {
@@ -84,6 +91,8 @@ export const guestServiceOf = (deps: AppDeps): GuestService => {
                 and(
                   eq(conversationSessions.tenantId, ctx.tenantId),
                   eq(conversationSessions.reservationId, actor.reservationId),
+                  eq(conversationSessions.status, 'active'),
+                  sql`${conversationSessions.conversation}->>'channel' = 'web_chat'`,
                 ),
               )
               .orderBy(desc(conversationSessions.createdAt))
@@ -97,12 +106,13 @@ export const guestServiceOf = (deps: AppDeps): GuestService => {
               ...(turn.language ? { language: turn.language } : {}),
             })
           ).conversation.id;
+        const turnId = stableId('trn', actor ? `${actor.reservationId}:${key}` : key);
         return ops.conversations.submitTurn(
           ctx,
           conversationId,
           {
             schemaVersion: 1,
-            turnId: stableId('trn', key),
+            turnId,
             revision: 1,
             speaker: 'guest',
             text: {
@@ -116,7 +126,7 @@ export const guestServiceOf = (deps: AppDeps): GuestService => {
             ...(turn.attachmentIds ? { attachmentIds: [...turn.attachmentIds] } : {}),
             ...(turn.report ? { report: turn.report } : {}),
           },
-          key,
+          `${turnId}:1`,
         );
       },
     };
@@ -161,6 +171,7 @@ const MAX_GUEST_SEEN_NOTIFICATIONS = 500;
 export const guestRoutes = (deps: AppDeps): Router => {
   const r = v1Router();
   const svc = () => guestServiceOf(deps);
+  const now = clockNowOf(deps);
   let activeGuestStreams = 0;
   const streamsByReservation = new Map<string, number>();
   const ctxOf = async (res: Response): Promise<RequestContext> => {
@@ -179,7 +190,7 @@ export const guestRoutes = (deps: AppDeps): Router => {
         ...(typeof claim === 'string' ? { tenantId: claim } : {}),
       },
       {
-        now: deps.clock.now(),
+        now: now(),
         ...(res.locals.requestId ? { correlationId: res.locals.requestId } : {}),
       },
     );
@@ -277,8 +288,9 @@ export const guestRoutes = (deps: AppDeps): Router => {
       return svc().revealBackupCode(ctx);
     }),
   );
-  r.get('/guest/events', op('streamGuestEvents'), async (_req, res) => {
+  r.get('/guest/events', op('streamGuestEvents'), async (req, res) => {
     let ctx: RequestContext;
+    const cursor = resumeCursorOf(req);
     try {
       ctx = await ctxOf(res);
     } catch (e) {
@@ -302,45 +314,96 @@ export const guestRoutes = (deps: AppDeps): Router => {
     });
     const seen = new Set<string>();
     let closed = false;
-    let polling = false;
+    let publishing = false;
+    let initialReplay = true;
     let timer: ReturnType<typeof setInterval> | undefined;
     let cleaned = false;
+    const cursorCaseTimestamp = cursor?.startsWith('cas.')
+      ? /^cas\.[^.]+\.[^.]+\.(.+)$/.exec(cursor)?.[1]
+      : undefined;
+    const rememberSeen = (id: string) => {
+      if (seen.has(id)) return;
+      if (seen.size >= MAX_GUEST_SEEN_NOTIFICATIONS) {
+        const oldest = seen.values().next().value;
+        if (oldest !== undefined) seen.delete(oldest);
+      }
+      seen.add(id);
+    };
+    const collectFrames = async () => {
+      const [notificationsPage, casesPage] = await Promise.all([
+        svc().listNotifications(ctx, { limit: 200 }),
+        svc().listCases(ctx, { limit: 200 }),
+      ]);
+      const frames = [
+        ...[...notificationsPage.data].reverse().map((notification) =>
+          GuestStreamEventSchema.parse({
+            ...eventEnvelope(notification.id, 'notification.created'),
+            occurredAt: notification.createdAt,
+            data: { notification },
+          }),
+        ),
+        ...[...casesPage.data].reverse().map((guestCase) => {
+          const id = `cas.${guestCase.caseId}.${guestCase.status}.${guestCase.updatedAt}`;
+          return GuestStreamEventSchema.parse({
+            ...eventEnvelope(id, 'case.updated'),
+            occurredAt: guestCase.updatedAt,
+            data: { guestCase },
+          });
+        }),
+      ];
+      frames.sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.id.localeCompare(b.id));
+      return frames;
+    };
+    const publish = async () => {
+      if (closed || publishing) return;
+      publishing = true;
+      try {
+        const frames = await collectFrames();
+        if (closed) return;
+        if (initialReplay) {
+          initialReplay = false;
+          if (cursor && cursor !== '0') {
+            const idx = frames.findIndex((f) => f.id === cursor);
+            if (idx >= 0) {
+              for (const prior of frames.slice(0, idx + 1)) rememberSeen(prior.id);
+            } else if (cursorCaseTimestamp) {
+              for (const prior of frames) {
+                if (prior.occurredAt <= cursorCaseTimestamp) rememberSeen(prior.id);
+              }
+            }
+          }
+        }
+        for (const frame of frames) {
+          if (seen.has(frame.id)) continue;
+          rememberSeen(frame.id);
+          if (
+            !sse.send({
+              id: frame.id,
+              event: frame.type,
+              data: JSON.stringify(frame),
+            })
+          ) {
+            return;
+          }
+        }
+      } finally {
+        publishing = false;
+      }
+    };
+    const unsubscribe = operationsOf(deps).events.subscribeNotices(ctx.tenantId, () => {
+      void publish().catch(() => undefined);
+    });
     sse.onClose(() => {
       if (cleaned) return;
       cleaned = true;
       closed = true;
+      unsubscribe();
       if (timer !== undefined) clearInterval(timer);
       activeGuestStreams -= 1;
       const remaining = (streamsByReservation.get(reservationId) ?? 1) - 1;
       if (remaining <= 0) streamsByReservation.delete(reservationId);
       else streamsByReservation.set(reservationId, remaining);
     });
-    const publish = async () => {
-      if (polling || closed) return;
-      polling = true;
-      try {
-        const page = await svc().listNotifications(ctx, { limit: 50 });
-        if (closed) return;
-        for (const notification of [...page.data].reverse()) {
-          if (seen.has(notification.id)) continue;
-          if (seen.size >= MAX_GUEST_SEEN_NOTIFICATIONS) {
-            const oldest = seen.values().next().value;
-            if (oldest !== undefined) seen.delete(oldest);
-          }
-          seen.add(notification.id);
-          if (
-            !sse.send({
-              id: notification.id,
-              event: 'guest.notification',
-              data: JSON.stringify(notification),
-            })
-          )
-            return;
-        }
-      } finally {
-        polling = false;
-      }
-    };
     await publish();
     if (closed) return;
     timer = setInterval(() => {
@@ -350,7 +413,7 @@ export const guestRoutes = (deps: AppDeps): Router => {
       }
       void publish().catch(() => undefined);
       sse.comment('ping');
-    }, 2000);
+    }, deps.heartbeatMs ?? 2000);
     timer.unref();
   });
   return r;

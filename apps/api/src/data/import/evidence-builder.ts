@@ -342,7 +342,7 @@ export const buildEvidence = (
     });
   }
 
-  // Units: notes / technical / equipment (staff), profile / FAQs / check-in steps (guest).
+  // Units: notes / technical / equipment (staff), profile / stay times / SSID / FAQs / check-in steps (guest).
   for (const u of pack.units) {
     const profile = asRec(u.profile);
     const anchors = unitAnchors(u.resourceId);
@@ -361,39 +361,137 @@ export const buildEvidence = (
         .join(' ');
       return `${str(st.name) ?? 'Step'}: ${methods}`;
     });
-    const chunks: ChunkSpec[] = [
+    const sampleStay = ds.reservationsForUnit(u.resourceId)[0];
+    const checkInTime = str(asRec(u.houseRules).checkInTime) ?? sampleStay?.checkInTime ?? null;
+    const checkOutTime = str(asRec(u.houseRules).checkOutTime) ?? sampleStay?.checkOutTime ?? null;
+    const stayTimesText = [
+      checkInTime ? `Check-in time: from ${checkInTime}.` : '',
+      checkOutTime ? `Check-out time: until ${checkOutTime}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const ssid = str(asRec(profile.wifiDetails).ssid);
+    const unitParking = str(asRec(asRec(u.accessInfo).parking).instructions);
+
+    const candidateGuestChunks: ChunkSpec[] = [
       {
         path: '/profile',
-        text: `${u.profile.name}. ${str(profile.headline) ?? ''} ${str(profile.description) ?? ''} ${kv(facilities)}`.trim(),
+        title: `${u.profile.name}: apartment profile`,
+        text: [
+          `${u.profile.name} (${u.profile.unitType}, max occupancy ${u.maxOccupancy}, bedrooms ${u.bedrooms}, max pets ${u.maxPetsAllowed}).`,
+          u.profile.locationInBuilding ? `Location: ${u.profile.locationInBuilding}.` : '',
+          str(profile.headline) ?? '',
+          str(profile.description) ?? '',
+          kv(facilities),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .trim(),
         visibility: 'guest',
       },
     ];
-    if (u.operationalInfo?.notes)
-      chunks.push({ path: '/operationalInfo/notes', text: u.operationalInfo.notes });
-    if (kv(technical))
-      chunks.push({
-        path: '/profile/technical',
-        text: `${u.profile.name} technical: ${kv(technical)}`,
+    if (stayTimesText) {
+      candidateGuestChunks.push({
+        path: '/stayTimes',
+        title: `${u.profile.name}: check-in and check-out times`,
+        text: stayTimesText,
+        visibility: 'guest',
       });
+    }
+    if (ssid) {
+      candidateGuestChunks.push({
+        path: '/profile/wifiDetails/ssid',
+        title: `${u.profile.name}: Wi-Fi network`,
+        text: `Wi-Fi (wifi / WLAN / internet) network name (SSID): ${ssid}`,
+        visibility: 'guest',
+      });
+    }
     arr(u.operationalInfo?.faqs).forEach((f, i) => {
       const fr = asRec(f);
-      chunks.push({
+      if (str(fr.category) === 'internal') return;
+      candidateGuestChunks.push({
         path: `/operationalInfo/faqs/${i}`,
         text: `${str(fr.title) ?? ''}: ${str(fr.description) ?? ''}`,
         title: `${u.profile.name}: ${str(fr.title) ?? 'FAQ'}`,
         visibility: 'guest',
       });
     });
-    if (steps.length > 0)
-      chunks.push({
+    if (steps.length > 0) {
+      candidateGuestChunks.push({
         path: '/accessInfo/checkInSteps',
         text: steps.join('\n'),
         title: `${u.profile.name}: check-in steps`,
         visibility: 'guest',
       });
+    }
+    if (unitParking) {
+      candidateGuestChunks.push({
+        path: '/accessInfo/parking',
+        text: unitParking,
+        title: `${u.profile.name}: parking`,
+        visibility: 'guest',
+      });
+    }
+
+    // Never emit any chunk bearing a secret placeholder (door code, lockbox PIN, Wi-Fi password) under units_guest.
+    const guestChunks = candidateGuestChunks.filter((c) => !hasPlaceholder(c.text));
+    const leakedToStaff = candidateGuestChunks
+      .filter((c) => hasPlaceholder(c.text))
+      .map(({ visibility: _v, ...rest }) => rest);
+
+    if (guestChunks.length > 0) {
+      specs.push({
+        recordTable: 'units_guest',
+        recordId: u.resourceId,
+        file: 'units.json',
+        sourceType: 'unit',
+        title: `${u.profile.name}: guest guide`,
+        visibility: 'guest',
+        aiEligible: true,
+        externalRef: u.resourceId,
+        sourceTimestamp: null,
+        unitIds: [u.resourceId],
+        anchorIds: anchors,
+        content: {
+          format: 'record',
+          fields: [
+            ...field('Name', u.profile.name),
+            ...field('Type', u.profile.unitType),
+            ...field('Location', u.profile.locationInBuilding),
+            ...field('Max occupancy', u.maxOccupancy),
+            ...field('Bedrooms', u.bedrooms),
+            ...field('Pets allowed', u.maxPetsAllowed),
+            ...field('Check-in / check-out', stayTimesText || null),
+            ...field('Facilities', kv(facilities)),
+            ...(ssid && !hasPlaceholder(ssid) ? field('Wifi network', ssid) : []),
+            ...guestChunks
+              .filter(
+                (c) =>
+                  c.path.startsWith('/operationalInfo/faqs/') || c.path.startsWith('/accessInfo/'),
+              )
+              .map((c) => ({ label: c.title ?? c.path, value: clip(c.text, 5000) })),
+          ],
+        },
+        chunks: guestChunks,
+      });
+    }
+
+    const staffChunks: ChunkSpec[] = [...leakedToStaff];
+    if (u.operationalInfo?.notes)
+      staffChunks.push({ path: '/operationalInfo/notes', text: u.operationalInfo.notes });
+    if (str(asRec(u.operationalInfo).checkInHints))
+      staffChunks.push({
+        path: '/operationalInfo/checkInHints',
+        text: str(asRec(u.operationalInfo).checkInHints) as string,
+      });
+    if (kv(technical))
+      staffChunks.push({
+        path: '/profile/technical',
+        text: `${u.profile.name} technical: ${kv(technical)}`,
+      });
     u.equipmentAndAmenities.forEach((e, i) => {
       const er = asRec(e);
-      chunks.push({
+      staffChunks.push({
         path: `/equipmentAndAmenities/${i}`,
         title: `${u.profile.name}: ${e.name}`,
         text: [
@@ -433,7 +531,7 @@ export const buildEvidence = (
           ...field('Pets allowed', u.maxPetsAllowed),
           ...field('Facilities', kv(facilities)),
           ...field('Technical', kv(technical)),
-          ...field('Wifi network', str(asRec(profile.wifiDetails).ssid)),
+          ...field('Wifi network', ssid),
           ...field('Wifi password', str(asRec(profile.wifiDetails).password)),
           ...field('Operational notes', u.operationalInfo?.notes),
           ...field(
@@ -442,7 +540,7 @@ export const buildEvidence = (
           ),
         ],
       },
-      chunks,
+      chunks: staffChunks,
     });
   }
 
@@ -518,6 +616,29 @@ export const buildEvidence = (
         visibility: 'guest',
       });
     if (chunks.length === 0) continue;
+    const guestChunks = chunks.filter((c) => c.visibility === 'guest' && !hasPlaceholder(c.text));
+    const staffChunks = chunks
+      .filter((c) => c.visibility !== 'guest' || hasPlaceholder(c.text))
+      .map(({ visibility: _v, ...rest }) => rest);
+    if (guestChunks.length > 0) {
+      specs.push({
+        recordTable: 'properties_guest',
+        recordId: l.resourceId,
+        file: 'properties.json',
+        sourceType: 'property',
+        title: `${name}: guest guide`,
+        visibility: 'guest',
+        aiEligible: true,
+        externalRef: l.resourceId,
+        sourceTimestamp: null,
+        anchorIds: index.chainOfNode(l.resourceId),
+        content: {
+          format: 'record',
+          fields: guestChunks.map((c) => ({ label: c.title ?? c.path, value: clip(c.text, 5000) })),
+        },
+        chunks: guestChunks,
+      });
+    }
     specs.push({
       recordTable: 'properties',
       recordId: l.resourceId,
@@ -542,7 +663,7 @@ export const buildEvidence = (
       },
       extraRedactions:
         arr(l.pointOfContacts).length > 0 ? [{ path: '/pointOfContacts', reason: 'pii' }] : [],
-      chunks,
+      chunks: staffChunks,
     });
   }
 

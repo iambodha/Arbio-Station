@@ -83,10 +83,11 @@ export const requestContextOf = async (
   const principal = res.locals.principal;
   const actor = principal ? actorOfPrincipal(principal) : null;
   if (!principal || !actor) throw new Error('requestContextOf: the route admitted no actor');
+  const granted = (res.locals as { scopes?: readonly Scope[] }).scopes ?? (await scopes(principal));
   return {
     tenantId: tenantOfPrincipal(principal, systemTenantId),
     actor,
-    scopes: [...(await scopes(principal))],
+    scopes: [...granted],
     correlationId: res.locals.requestId ?? randomUUID(),
   };
 };

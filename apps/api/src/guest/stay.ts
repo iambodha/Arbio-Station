@@ -227,7 +227,7 @@ export const guestStayOf = (f: StayFacts, now: Date, extras: StayExtras): GuestS
   const r = f.reservation;
   const stage = stageOf(r, now);
   const steps = checkInStepsOf(f);
-  const during = ['arrival_day', 'in_stay', 'departure_day'].includes(stage);
+  const during = insideBookingWindow(r, now);
   const language =
     [r.language, f.guestLanguage, f.defaultLanguage, 'en']
       .map((l) => LanguageTagSchema.safeParse(l?.toLowerCase()).data)

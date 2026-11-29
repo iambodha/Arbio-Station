@@ -1,6 +1,9 @@
 import type {
+  AttachmentAccessSchema,
+  AttachmentUploadSchema,
   ConversationCreatedSchema,
   ConversationStatusSchema,
+  CreateAttachmentRequestSchema,
   CreateConversationRequestSchema,
   DeliveryEventsAckSchema,
   EndConversationRequestSchema,
@@ -21,6 +24,9 @@ export type TurnAck = z.infer<typeof TurnAckSchema>;
 export type ConversationStatus = z.infer<typeof ConversationStatusSchema>;
 export type IdentityChallengeRequest = z.infer<typeof IdentityChallengeRequestSchema>;
 export type IdentityChallengeResult = z.infer<typeof IdentityChallengeResultSchema>;
+export type CreateAttachmentRequest = z.infer<typeof CreateAttachmentRequestSchema>;
+export type AttachmentUpload = z.infer<typeof AttachmentUploadSchema>;
+export type AttachmentAccess = z.infer<typeof AttachmentAccessSchema>;
 export type RecordDeliveryEventsRequest = z.infer<typeof RecordDeliveryEventsRequestSchema>;
 export type DeliveryEventsAck = z.infer<typeof DeliveryEventsAckSchema>;
 export type RequestHandoffRequest = z.infer<typeof RequestHandoffRequestSchema>;

@@ -1,4 +1,5 @@
 import {
+  type DomainEvent,
   GuestBackupCodeReleaseSchema,
   GuestCaseDetailSchema,
   GuestNotificationSchema,
@@ -13,6 +14,7 @@ import { placeholderPattern, revealAccessSecrets } from '../../src/db/access-sec
 import type { Database } from '../../src/db/client.js';
 import { accessSecretReads, accessSecrets, sources } from '../../src/db/evidence-schema.js';
 import { type GuestService, resolveGuestContext } from '../../src/guest/index.js';
+import { deriveNotifications } from '../../src/guest/notifications.js';
 import { addForeignTenant, importedDatabase, TENANT, TEST_CIPHER } from '../evidence/fixture.js';
 import {
   ANNA,
@@ -416,6 +418,76 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
       expect(again.data.find((n) => n.id === first.id)?.readAt).toBe(NOW);
       const sarahs = await service.listNotifications(sarah);
       expect(sarahs.data.map((n) => n.id)).not.toContain(first.id);
+    });
+
+    it('emits clear guest-safe notifications for escalate, cancel and reopen case history events', async () => {
+      const c = (await service.listCases(anna)).data[0];
+      if (!c) throw new Error('expected a guest case');
+      const events = [
+        {
+          id: 'evt_escalate01',
+          type: 'case.state_changed',
+          occurredAt: '2026-11-28T10:05:00.000Z',
+          data: {
+            caseId: c.caseId,
+            from: 'investigating',
+            to: 'needs_human',
+            reason: 'escalated_by_staff',
+            escalation: { reason: 'guest_request', detail: 'INTERNAL escalation detail' },
+            waitingOn: null,
+            nextEvent: null,
+          },
+        },
+        {
+          id: 'evt_policyapproval01',
+          type: 'case.state_changed',
+          occurredAt: '2026-11-28T10:06:00.000Z',
+          data: {
+            caseId: c.caseId,
+            from: 'investigating',
+            to: 'needs_human',
+            reason: 'approval_required',
+            escalation: { reason: 'policy', detail: 'INTERNAL policy reason' },
+            waitingOn: null,
+            nextEvent: null,
+          },
+        },
+        {
+          id: 'evt_cancel01',
+          type: 'case.state_changed',
+          occurredAt: '2026-11-28T10:10:00.000Z',
+          data: {
+            caseId: c.caseId,
+            from: 'needs_human',
+            to: 'cancelled',
+            reason: 'cancelled_by_staff',
+            escalation: null,
+            waitingOn: null,
+            nextEvent: null,
+          },
+        },
+        {
+          id: 'evt_reopen01',
+          type: 'case.state_changed',
+          occurredAt: '2026-11-28T10:15:00.000Z',
+          data: {
+            caseId: c.caseId,
+            from: 'cancelled',
+            to: 'investigating',
+            reason: 'reopened_by_staff',
+            escalation: null,
+            waitingOn: null,
+            nextEvent: null,
+          },
+        },
+      ] as unknown as DomainEvent[];
+      const derived = deriveNotifications(anna, ANNA, [{ view: c, events }], []);
+      expect(derived.map((n) => n.title)).toEqual([
+        `${c.topic}: reopened`,
+        `${c.topic}: closed`,
+        `${c.topic}: with our team`,
+      ]);
+      expect(JSON.stringify(derived)).not.toContain('INTERNAL');
     });
   });
 

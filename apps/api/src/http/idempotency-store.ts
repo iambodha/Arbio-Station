@@ -120,7 +120,20 @@ export const principalKeyOf = (p: Principal): string => {
   }
 };
 
-/** Same request = same method, path + query, If-Match and (canonical) JSON body. */
+/** A 202 TurnAck with `processing: 'failed'` is durably stored, not finalized: retries must re-run. */
+const isFailedProcessing = (statusCode: number, body: unknown): boolean => {
+  if (statusCode !== 202 || !body || typeof body !== 'object') return false;
+  const record = body as { processing?: unknown; ack?: unknown };
+  if (record.processing === 'failed') return true;
+  if (
+    record.ack &&
+    typeof record.ack === 'object' &&
+    (record.ack as { processing?: unknown }).processing === 'failed'
+  ) {
+    return true;
+  }
+  return false;
+};
 export const requestHashOf = (req: Request): string => {
   const text = rawBodyOf(req);
   let body: unknown = text === '' ? null : text;
@@ -213,7 +226,8 @@ export const createIdempotency = (deps: {
     res.json = ((body: unknown) => {
       if (settled) return json(body);
       settled = true;
-      const ok = res.statusCode >= 200 && res.statusCode < 300;
+      const ok =
+        res.statusCode >= 200 && res.statusCode < 300 && !isFailedProcessing(res.statusCode, body);
       const headers: Record<string, string> = {};
       for (const name of REPLAYED_HEADERS) {
         const value = res.getHeader(name);

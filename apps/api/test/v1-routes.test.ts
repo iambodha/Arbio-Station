@@ -136,6 +136,16 @@ const SERVICE_HEADER = 'x-test-service';
  * every other operation still answers 501.
  */
 const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
+  // platform
+  getHealth: 200,
+  getReadiness: 200,
+  getRuntime: 200,
+  getOpenApiDocument: 200,
+  issueGuestLink: 400,
+  getMe: 200,
+  getDemoState: 404,
+  resetDemo: 404,
+  advanceDemo: 404,
   // cases
   listCases: 200,
   getCaseWorkspace: 404,
@@ -173,6 +183,23 @@ const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
   postCopilotMessage: 400,
   listCopilotMessages: 404,
   streamCopilotEvents: 404,
+  // context
+  getSource: 404,
+  listCaseEvidence: 404,
+  listProperties: 200,
+  getProperty: 404,
+  getPropertyOccupancy: 400,
+  getUnit: 404,
+  listReservations: 200,
+  getReservation: 404,
+  // history
+  searchHistoricalResolutions: 200,
+  searchHistoricalConversations: 200,
+  createFeedback: 400,
+  listFeedback: 200,
+  // conversations attachments
+  createAttachment: 400,
+  getAttachment: 404,
 };
 const LIVE_OPERATIONS = new Set(Object.keys(LIVE_STATUS));
 const PROBLEM_OF_STATUS: Readonly<Record<number, string>> = {
@@ -294,13 +321,19 @@ describe('/v1 = docs/api/openapi.yaml', () => {
       }
       const body = (await res.json()) as Json;
       const problem = type.startsWith('application/problem+json');
+      const expectedType =
+        expected !== undefined
+          ? o.operation.demoOnly && expected === 404
+            ? 'demo_mode_disabled'
+            : PROBLEM_OF_STATUS[expected]
+          : undefined;
       const ok =
         expected !== undefined
           ? res.status === expected &&
             (expected === 200
               ? !problem
               : problem &&
-                body.type === PROBLEM_OF_STATUS[expected] &&
+                body.type === expectedType &&
                 body.operationId === o.operationId &&
                 typeof body.requestId === 'string')
           : executionModule
@@ -528,8 +561,14 @@ describe('/v1 authorize(operation): scopes', () => {
         detail: 'Missing scope: cases:read',
         operationId: 'listCases',
       });
-      // me:read is granted → the skeleton answers.
-      expect((await jsonRequest(t, 'GET', '/v1/me', undefined, cookie)).status).toBe(501);
+      // me:read is granted → the caller sees its actor, tenant, scopes and runtime mode.
+      const me = await jsonRequest(t, 'GET', '/v1/me', undefined, cookie);
+      expect(me.status).toBe(200);
+      expect(await me.json()).toMatchObject({
+        actor: { kind: 'staff' },
+        scopes: ['me:read'],
+        runtime: { mode: 'simulation', demo: false },
+      });
       expect(seen).toEqual(['staff', 'staff']);
     } finally {
       await t.close();
@@ -564,6 +603,123 @@ describe('/v1 authorize(operation): scopes', () => {
         { 'idempotency-key': 'learning-0001' },
       );
       expect(learning.status).toBe(403);
+
+      // Lead may issue guest links (the default test token issuer knows no reservations → 404);
+      // a property-management member without guest_links:issue gets 403 insufficient_scope.
+      const issue = (cookie: string, key: string) =>
+        jsonRequest(t, 'POST', '/v1/guest-links', { reservationId: 'rsv-000000000001' }, cookie, {
+          'idempotency-key': key,
+        });
+      expect((await issue(lead, 'guest-link-lead-01')).status).toBe(404);
+      const propertyMember = await signInWithTotp(
+        t,
+        await provision(t, staffSpec({ team: 'property_management_de' })),
+      );
+      const forbidden = await issue(propertyMember, 'guest-link-prop-member-01');
+      expect(forbidden.status).toBe(403);
+      expect(await forbidden.json()).toMatchObject({
+        type: 'insufficient_scope',
+        detail: 'Missing scope: guest_links:issue',
+        operationId: 'issueGuestLink',
+      });
+    } finally {
+      await t.close();
+    }
+  });
+});
+
+describe('/v1 platform routes: system, guest-links, demo and loopback origins', () => {
+  it('serves health, readiness, runtime, openapi, guest-link 201 and 127.0.0.1:5174 CORS', async () => {
+    const env = loadEnv(testEnvVars());
+    expect(env.allowedOrigins).toContain('http://127.0.0.1:5173');
+    expect(env.allowedOrigins).toContain('http://127.0.0.1:5174');
+
+    const recorded: { reservationId: string; linkId: string }[] = [];
+    const t = await createTestApp({
+      guestTokens: createGuestTokens({
+        secret: env.guestTokenSecret,
+        clock: systemClock,
+        checkOutOf: (id) =>
+          id === 'rsv-3eeb36b503f1' ? new Date(Date.now() + 3 * 86_400_000) : undefined,
+      }),
+      station: {
+        current: () => ({
+          recordGuestLink: async (
+            _actor: unknown,
+            info: { reservationId: string; linkId: string },
+          ) => {
+            recorded.push(info);
+          },
+        }),
+        demoClock: () => null,
+        db: () => t.deps.db,
+        canReset: false,
+      } as unknown as NonNullable<TestApp['deps']['station']>,
+    });
+    try {
+      const lead = await signInWithTotp(t, await provision(t, staffSpec({ role: 'lead' })));
+
+      const health = await t.request('/v1/system/health', {
+        headers: { origin: 'http://127.0.0.1:5174' },
+      });
+      expect(health.status).toBe(200);
+      expect(health.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:5174');
+      expect(await health.json()).toEqual({
+        status: 'ok',
+        runtimeMode: 'simulation',
+        demo: false,
+      });
+
+      const ready = await t.request('/v1/system/readiness');
+      expect(ready.status).toBe(200);
+      expect(await ready.json()).toMatchObject({ status: 'ready' });
+
+      const runtime = await jsonRequest(t, 'GET', '/v1/system/runtime', undefined, lead);
+      expect(runtime.status).toBe(200);
+      expect(await runtime.json()).toMatchObject({
+        mode: 'simulation',
+        demo: false,
+        clock: { kind: 'system' },
+      });
+
+      const spec = await t.request('/v1/system/openapi');
+      expect(spec.status).toBe(200);
+      expect(await spec.json()).toMatchObject({ openapi: '3.1.0' });
+
+      const issued = await jsonRequest(
+        t,
+        'POST',
+        '/v1/guest-links',
+        { reservationId: 'rsv-3eeb36b503f1' },
+        lead,
+        { 'idempotency-key': 'issue-link-201-test' },
+      );
+      expect(issued.status).toBe(201);
+      const linkBody = (await issued.json()) as {
+        linkId: string;
+        token: string;
+        expiresAt: string;
+      };
+      expect(linkBody.token.length).toBeGreaterThan(20);
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]).toMatchObject({
+        reservationId: 'rsv-3eeb36b503f1',
+        linkId: linkBody.linkId,
+      });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it('allows sustained multi-tab guest portal navigation (>100 requests/min) without 429', async () => {
+    const t = await createTestApp();
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 120; i += 1) {
+        const res = await t.request('/v1/guest/stay');
+        statuses.push(res.status);
+      }
+      expect(statuses.every((s) => s === 401)).toBe(true);
     } finally {
       await t.close();
     }

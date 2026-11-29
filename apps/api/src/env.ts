@@ -88,8 +88,14 @@ export class EnvError extends Error {
   }
 }
 
-/** Dev default: Bipo console (5173), web app guest + staff (5174), legacy (3000). */
-const DEV_ORIGINS = ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'];
+/** Dev default: Bipo console (5173), web app guest + staff (5174), loopback IP + legacy (3000). */
+const DEV_ORIGINS = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174',
+  'http://localhost:3000',
+];
 
 /** Parses an env record (defaults to process.env). Throws EnvError listing every problem. */
 export const loadEnv = (

@@ -37,8 +37,35 @@ const caseNotice = (
       body: 'We received your report and are on it.',
     };
   }
+  if (e.type === 'handoff.required') {
+    return {
+      kind: 'case_update',
+      title: `${topic}: with our team`,
+      body: 'A member of our team is taking over your case and will follow up.',
+    };
+  }
   if (e.type !== 'case.state_changed') return null;
   switch (e.data.to) {
+    case 'investigating':
+      return ['resolved', 'failed', 'cancelled'].includes(e.data.from) ||
+        e.data.reason.includes('reopen')
+        ? {
+            kind: 'case_update',
+            title: `${topic}: reopened`,
+            body: 'We reopened your case and are looking into it again.',
+          }
+        : null;
+    case 'needs_human':
+      return e.data.reason !== 'approval_required' &&
+        (e.data.escalation !== null ||
+          e.data.reason.includes('escalat') ||
+          e.data.reason === 'guest_requested_human')
+        ? {
+            kind: 'case_update',
+            title: `${topic}: with our team`,
+            body: 'A member of our team is looking into your case and will follow up.',
+          }
+        : null;
     case 'verifying':
       return {
         kind: 'case_update',
@@ -64,6 +91,12 @@ const caseNotice = (
         kind: 'case_update',
         title: `${topic}: we will contact you`,
         body: 'We could not fix this remotely. Our team will contact you.',
+      };
+    case 'cancelled':
+      return {
+        kind: 'case_update',
+        title: `${topic}: closed`,
+        body: 'This case was closed. Contact us if you still need help.',
       };
     default:
       return null;

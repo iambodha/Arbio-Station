@@ -44,7 +44,6 @@ import {
   insideBookingWindow,
   loadStayFacts,
   type StayFacts,
-  stageOf,
 } from './stay.js';
 
 export type GuestReplyBody = z.infer<typeof GuestReplyRequestSchema>;
@@ -175,8 +174,7 @@ export const createGuestService = (deps: GuestServiceDeps) => {
           ),
         )
         .limit(1);
-      const stage = stageOf(facts.reservation, now);
-      const during = ['arrival_day', 'in_stay', 'departure_day'].includes(stage);
+      const during = insideBookingWindow(facts.reservation, now);
       return guestStayOf(facts, now, {
         wifiPassword: during ? await wifiPassword(ctx, facts) : null,
         guide: await guide(ctx, facts),

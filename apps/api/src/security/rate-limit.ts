@@ -30,7 +30,8 @@ export const RATE_LIMITS = {
   signIn: { windowMs: 60_000, max: 5 },
   twoFactor: { windowMs: 60_000, max: 10 },
   auth: { windowMs: 60_000, max: 60 },
-  guest: { windowMs: 60_000, max: 60 },
+  /** Guest portal SPA loads stay/cases/requests/notifications/events/conversations across tabs. */
+  guest: { windowMs: 60_000, max: 600 },
   /** POST /intake/guest-token (voice server): one per verified call is the normal rate. */
   guestToken: { windowMs: 60_000, max: 20 },
   conversations: { windowMs: 60_000, max: 60 },

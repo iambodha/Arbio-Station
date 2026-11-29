@@ -3,6 +3,7 @@ import {
   type CreateGuestRequestRequestSchema,
   type GuestRequest,
   GuestRequestSchema,
+  type ProblemCategory,
   type RequestContext,
 } from '@arbio-station/contracts';
 import type { OperationsSnapshot } from '@arbio-station/tickets';
@@ -39,10 +40,20 @@ const REQUIRED: Record<GuestRequest['kind'], keyof CreateGuestRequestBody | null
   late_checkout: 'requestedTime',
   early_checkin: 'requestedTime',
   extend_stay: 'nights',
-  extra_cleaning: 'requestedDate',
+  extra_cleaning: null,
   item_request: 'text',
-  parking: 'requestedDate',
+  parking: null,
   other: 'text',
+};
+
+const REQUEST_CATEGORY: Record<GuestRequest['kind'], ProblemCategory> = {
+  late_checkout: 'stay_change',
+  early_checkin: 'stay_change',
+  extend_stay: 'stay_change',
+  extra_cleaning: 'cleaning',
+  item_request: 'item_request',
+  parking: 'parking',
+  other: 'other',
 };
 
 const SUMMARY: Record<GuestRequest['kind'], string> = {
@@ -68,7 +79,9 @@ export const validateRequest = (
     throw new GuestError('validation_failed', 400, `${needed} is required for ${body.kind}`);
   }
   const stage = stageOf(facts.reservation, now);
-  if (stage === 'post_stay') throw unprocessable('Your stay has ended');
+  if (stage === 'post_stay' && body.kind !== 'other') {
+    throw unprocessable('Your stay has ended');
+  }
   if (body.kind === 'early_checkin' && !['pre_arrival', 'arrival_day'].includes(stage)) {
     throw unprocessable('Early check-in can only be requested before you arrive');
   }
@@ -252,9 +265,13 @@ const forwardRequest = async (
       {
         text: [parts.join(', '), body.text].filter(Boolean).join('\n').slice(0, 8000),
         observedAt: row.submittedAt.toISOString(),
+        report: { categoryHint: REQUEST_CATEGORY[body.kind] },
       },
       `guest-request:${row.id}`,
     );
+    if (ack.processing === 'failed') {
+      throw new Error('Central turn processing failed');
+    }
     // A multi-case turn is ambiguous. Never select a different guest's case or guess an id.
     let caseId: string | null = null;
     if (ack.caseIds.length === 1 && ack.caseIds[0]) {
@@ -312,7 +329,7 @@ export const cancelRequest = async (
     // A local status change alone cannot withdraw work already handed to the planner.
     // Retry the same cancellation turn if its ACK or the following local write is lost.
     try {
-      await deps.conversations.submitGuestTurn(
+      const ack = await deps.conversations.submitGuestTurn(
         ctx,
         {
           text: `Please withdraw my stay request ${row.id}: ${SUMMARY[current.kind]}.`,
@@ -321,6 +338,9 @@ export const cancelRequest = async (
         },
         `guest-request:${row.id}:cancel`,
       );
+      if (ack.processing === 'failed') {
+        throw new Error('Central cancellation processing failed');
+      }
     } catch {
       throw new GuestError('service_unavailable', 503, 'Withdrawal has not been acknowledged yet');
     }

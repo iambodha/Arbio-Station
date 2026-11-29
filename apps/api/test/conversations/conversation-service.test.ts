@@ -3,13 +3,17 @@ import type { RequestContext } from '@arbio-station/contracts';
 import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CentralRelay } from '../../../voice/apps/server/src/central/relay.js';
-import { randomIds, type TurnInterpretationOutput } from '../../src/agent/index.js';
+import {
+  interpretTurnRules,
+  randomIds,
+  type TurnInterpretationOutput,
+} from '../../src/agent/index.js';
 import {
   createGuestTokens,
   GUEST_TOKEN_AUDIENCE,
   GUEST_TOKEN_ISSUER,
 } from '../../src/auth/guest-token.js';
-import { type Composition, composeCaseCore } from '../../src/composition.js';
+import { type Composition, composeCaseCore, workerContext } from '../../src/composition.js';
 import { ConversationService, guestLine } from '../../src/conversations/index.js';
 import { conversationEvents } from '../../src/conversations/schema.js';
 import { type FakeResponder, fakeError } from '../../src/llm/index.js';
@@ -51,11 +55,27 @@ const heating: TurnInterpretationOutput = {
 const respond: FakeResponder = (req) => {
   const content = req.messages.map((m) => m.content).join('\n');
   prompts.push(content);
-  const data = dataOf(req.messages.at(-1)?.content ?? '') as { triggerTurn?: { text?: string } };
-  if (req.schemaName === 'TurnInterpretation')
-    return /heating/i.test(data.triggerTurn?.text ?? '')
-      ? heating
-      : { problems: [], intents: [], language: 'en', urgency: 'low' };
+  const data = dataOf(req.messages.at(-1)?.content ?? '') as {
+    triggerTurn?: { text?: string };
+    case?: { category?: string } | null;
+    problems?: { category: string; objectLabel: string | null }[];
+  };
+  if (req.schemaName === 'TurnInterpretation') {
+    const text = data.triggerTurn?.text ?? '';
+    if (/heating/i.test(text) && !/wi.?fi/i.test(text) && !/lock/i.test(text)) return heating;
+    const fbProblem = data.problems?.[0];
+    return interpretTurnRules(text, {
+      fallbackObject: fbProblem
+        ? {
+            category:
+              fbProblem.category as TurnInterpretationOutput['problems'][number]['category'],
+            label: fbProblem.objectLabel,
+            kind: 'building_system',
+          }
+        : null,
+      languageHint: 'en',
+    });
+  }
   if (req.schemaName === 'Plan') return planJson({ proposedActions: [] });
   return fakeError('provider_error', `unexpected task ${req.schemaName}`);
 };
@@ -412,5 +432,147 @@ describe('ConversationService', () => {
       status: 404,
       type: 'not_found',
     });
+  }, 120_000);
+
+  it('enriches intake with body.report (categoryHint, urgency, selfHelpTried)', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'web_chat', language: 'en' });
+    const body = {
+      ...turn('Something in the kitchen will not turn on'),
+      report: {
+        categoryHint: 'equipment' as const,
+        urgency: 'urgent' as const,
+        selfHelpTried: ['Checked wall switch', 'Checked power plug'],
+      },
+    };
+    const ack = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    expect(ack.caseIds).toHaveLength(1);
+    const snap = await core.cases.snapshot(workerContext(guest), ack.caseIds[0] ?? '');
+    expect(snap.case.category).toBe('equipment');
+    expect(snap.case.priority).toBe('high');
+    expect(snap.problems[0]?.facts.summary).toContain('Checked wall switch');
+    await svc.idle();
+  }, 120_000);
+
+  it('passes active session.conversation.caseIds context on follow-up turns without blocking new problems', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'web_chat', language: 'en' });
+    const first = turn('the heating is not working');
+    const ack1 = await svc.submitTurn(guest, conversation.id, first, `${first.turnId}:1`);
+    expect(ack1.caseIds).toHaveLength(1);
+    await svc.idle();
+
+    // Follow-up turn without explicit about.caseId inherits active case context ("still nothing").
+    const second = turn('still nothing');
+    const ack2 = await svc.submitTurn(guest, conversation.id, second, `${second.turnId}:1`);
+    expect(ack2.caseIds).toEqual(ack1.caseIds);
+    await svc.idle();
+
+    // A distinct new problem in the same conversation opens a new case rather than clarifying.
+    const third = turn('the front door lock is broken');
+    const ack3 = await svc.submitTurn(guest, conversation.id, third, `${third.turnId}:1`);
+    expect(ack3.caseIds).toHaveLength(1);
+    expect(ack3.caseIds[0]).not.toBe(ack1.caseIds[0]);
+    await svc.idle();
+  }, 120_000);
+
+  it('pushes channel filter into SQL WHERE before limit/offset in list()', async () => {
+    const staffActor: RequestContext['actor'] = {
+      kind: 'staff',
+      staffId: 'lena.hartmann',
+      team: 'guest_comm_de_at',
+      roles: ['lead'],
+      sessionId: 'staff-sess',
+      mfaVerified: true,
+    };
+    const staff: RequestContext = {
+      tenantId: TENANT as RequestContext['tenantId'],
+      actor: staffActor,
+      scopes: scopesFor(staffActor),
+      correlationId: 'cor_staff_list',
+    };
+    const webConv = await svc.create(guest, { channel: 'web_chat', language: 'en' });
+    for (let i = 0; i < 4; i++) {
+      await svc.create(guest, { channel: 'voice', language: 'en' });
+    }
+    const page1 = await svc.list(staff, { channel: 'web_chat', limit: 1 });
+    expect(page1.data).toHaveLength(1);
+    expect(page1.data[0]?.channel).toBe('web_chat');
+    // Walk pages to confirm webConv is found and every returned item matches channel='web_chat'.
+    const seenIds = new Set(page1.data.map((c) => c.id));
+    let cursor = page1.meta.nextCursor;
+    while (cursor) {
+      const next = await svc.list(staff, { channel: 'web_chat', limit: 2, cursor });
+      expect(next.data.every((c) => c.channel === 'web_chat')).toBe(true);
+      for (const c of next.data) seenIds.add(c.id);
+      cursor = next.meta.nextCursor;
+    }
+    expect(seenIds.has(webConv.conversation.id)).toBe(true);
+  }, 120_000);
+
+  it('wires optional answerGuest with matching sourceTurnId/turnId and honest ungrounded handoff', async () => {
+    const calls: { reservationId: string; conversationId: string; question: string }[] = [];
+    const qaSvc = new ConversationService({
+      db: imported.database.db,
+      cases: core.cases,
+      intelligence: Object.assign({}, core.intelligence, {
+        answerGuest: async (
+          _ctx: RequestContext,
+          req: {
+            reservationId: string;
+            conversationId: string;
+            question: string;
+            language: string;
+          },
+        ) => {
+          calls.push(req);
+          if (/checkout/i.test(req.question)) {
+            return {
+              text: 'Checkout is at 11:00.',
+              sourceIds: ['src_houserules01'],
+              needsHandoff: false,
+            };
+          }
+          return { text: null, sourceIds: [], needsHandoff: true };
+        },
+      }),
+      intake: core.intake,
+      ids: randomIds,
+      now: () => new Date().toISOString(),
+    });
+    const { conversation } = await qaSvc.create(guest, { channel: 'web_chat', language: 'en' });
+    const q1 = turn('What time is checkout?');
+    const ack1 = await qaSvc.submitTurn(guest, conversation.id, q1, `${q1.turnId}:1`);
+    expect(ack1.caseIds).toEqual([]);
+    expect(ack1.acknowledgement?.text).toBe('Checkout is at 11:00.');
+    expect(calls[0]).toMatchObject({
+      reservationId: S01,
+      conversationId: conversation.id,
+    });
+    const frames = await qaSvc.replay(guest, conversation.id, '0');
+    const finalFrame = frames.find((f) => f.type === 'response.final');
+    expect(finalFrame?.type === 'response.final' && finalFrame.data.sourceTurnId).toBe(ack1.turnId);
+    expect(finalFrame?.type === 'response.final' && finalFrame.data.sourceIds).toEqual([
+      'src_houserules01',
+    ]);
+    const turns = await qaSvc.listTurns(guest, conversation.id, {});
+    expect(
+      turns.data.some(
+        (t) =>
+          t.speaker === 'assistant' &&
+          t.id === (finalFrame?.type === 'response.final' ? finalFrame.data.turnId : null) &&
+          t.text.original === 'Checkout is at 11:00.',
+      ),
+    ).toBe(true);
+
+    // Ungrounded question opens a low-priority info case and gives an honest handoff reply.
+    const q2 = turn('Where is the moon shuttle?');
+    const ack2 = await qaSvc.submitTurn(guest, conversation.id, q2, `${q2.turnId}:1`);
+    expect(ack2.caseIds).toHaveLength(1);
+    expect(ack2.acknowledgement?.text).toBe(
+      "I don't have that information \u2014 I've asked the team.",
+    );
+    const snap = await core.cases.snapshot(workerContext(guest), ack2.caseIds[0] ?? '');
+    expect(snap.case.priority).toBe('low');
+    expect(snap.case.category).toBe('other');
+    await qaSvc.idle();
   }, 120_000);
 });

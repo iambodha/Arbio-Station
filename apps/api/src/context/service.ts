@@ -78,6 +78,8 @@ export interface Anchors {
 export type EvidenceKind = EvidenceItem['kind'];
 
 export interface RetrievalQuery {
+  /** Model-bound retrieval must exclude sources opted out of AI. */
+  readonly aiEligibleOnly?: boolean;
   readonly text?: string | null;
   readonly anchors?: Anchors;
   readonly kinds?: readonly EvidenceKind[];
@@ -404,8 +406,13 @@ export const createContextService = (deps: ContextServiceDeps) => {
     window: { offset: number; limit: number },
     pinned: ReadonlyMap<string, string> = new Map(),
   ): Promise<{ hits: RetrievalHit[]; more: boolean }> => {
-    const tiers = await expandAnchors(ctx.tenantId, query.anchors ?? {});
-    const allAnchors = uniq(Object.values(tiers).flat());
+    const rawTiers = await expandAnchors(ctx.tenantId, query.anchors ?? {});
+    const explicitAnchors = uniq(Object.values(rawTiers).flat());
+    const guestDefaultTiers =
+      audience.guest && explicitAnchors.length === 0
+        ? await expandAnchors(ctx.tenantId, { reservationIds: [audience.guest.reservationId] })
+        : null;
+    const tiers = guestDefaultTiers ?? rawTiers;
     // Words of the anchored unit/property names ("Kanalblick Work and Stay") would match every
     // record of that unit; the relation already covers them, so they are not search terms.
     const nameWords = await anchorNameWords(ctx.tenantId, tiers);
@@ -413,6 +420,12 @@ export const createContextService = (deps: ContextServiceDeps) => {
     const tsq = q
       ? sql`(to_tsquery('simple', ${q}) || to_tsquery('english', ${q}) || to_tsquery('german', ${q}))`
       : null;
+    const allAnchors =
+      explicitAnchors.length > 0
+        ? explicitAnchors
+        : !tsq && pinned.size === 0 && guestDefaultTiers
+          ? uniq(Object.values(guestDefaultTiers).flat())
+          : [];
     const tierHit = (tier: Tier) =>
       tiers[tier].length > 0
         ? sql<boolean>`(${evidence.anchorIds} && ${textArray(tiers[tier])})`
@@ -517,10 +530,14 @@ export const createContextService = (deps: ContextServiceDeps) => {
         ),
       )
       .as('ranked');
+    const perSourceMax =
+      audience.guest && query.perSource === undefined
+        ? sql`(case when ${ranked.sourceType} in ('unit', 'property') then 8 else ${perSource} end)`
+        : sql`${perSource}`;
     const rows = await db
       .select()
       .from(ranked)
-      .where(sql`${ranked.sourceRank} <= ${perSource}`)
+      .where(sql`${ranked.sourceRank} <= ${perSourceMax}`)
       .orderBy(desc(ranked.score), asc(ranked.id))
       .limit(window.limit + 1)
       .offset(window.offset);
@@ -573,7 +590,14 @@ export const createContextService = (deps: ContextServiceDeps) => {
     retrieve: async (ctx: RequestContext, query: RetrievalQuery): Promise<RetrievalHit[]> => {
       const audience = await audienceOf(db, ctx);
       const limit = Math.min(Math.max(1, query.limit ?? 20), MAX_PAGE_LIMIT);
-      return (await retrieveWith(ctx, audience, query, { offset: 0, limit })).hits;
+      return (
+        await retrieveWith(
+          ctx,
+          { ...audience, aiEligibleOnly: audience.aiEligibleOnly || query.aiEligibleOnly === true },
+          query,
+          { offset: 0, limit },
+        )
+      ).hits;
     },
 
     /**
@@ -613,7 +637,13 @@ export const createContextService = (deps: ContextServiceDeps) => {
       }
       if (filter.q) query = { ...query, text: [query.text, filter.q].filter(Boolean).join(' ') };
       if (filter.kinds) query = { ...query, kinds: filter.kinds };
-      const { hits, more } = await retrieveWith(ctx, audience, query, window, pinned);
+      const { hits, more } = await retrieveWith(
+        ctx,
+        { ...audience, aiEligibleOnly: audience.aiEligibleOnly || query.aiEligibleOnly === true },
+        query,
+        window,
+        pinned,
+      );
       return offsetPage(
         hits.map((h) => h.item),
         window,

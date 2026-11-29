@@ -18,7 +18,7 @@ import {
   text,
 } from 'drizzle-orm/pg-core';
 import { conversations } from '../db/evidence-schema.js';
-import type { TurnAck } from './types.js';
+import type { SubmitTurnRequest, TurnAck } from './types.js';
 
 /**
  * Operational state of live conversations (migration drizzle/0011_conversations.sql). The
@@ -37,6 +37,7 @@ export interface PendingProposal {
   readonly turnId: string;
   readonly revision: number;
   readonly askedAt: string;
+  readonly report?: SubmitTurnRequest['report'];
 }
 
 export const conversationSessions = pgTable(
