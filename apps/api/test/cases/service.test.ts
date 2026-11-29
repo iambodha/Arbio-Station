@@ -11,12 +11,13 @@ import {
   CorrelationService,
   type InterpretedProblemSignal,
 } from '../../src/correlation/index.js';
-import { createTestDatabase, type Database } from '../../src/db/client.js';
+import type { Database } from '../../src/db/client.js';
 import { approvalCard, approvalExpiry, authorize, scopesFor } from '../../src/policy/index.js';
 import { VerificationService } from '../../src/verification/index.js';
 import {
   action,
   context,
+  createCasesTestDatabase,
   fixture,
   guest,
   NOW,
@@ -31,7 +32,7 @@ describe('operations services on PostgreSQL/PGlite', () => {
   let cases: CaseService;
   let seq = 0;
   beforeAll(async () => {
-    database = await createTestDatabase();
+    database = await createCasesTestDatabase();
     cases = new CaseService({
       db: database.db,
       now: () => NOW,
@@ -319,6 +320,23 @@ describe('operations services on PostgreSQL/PGlite', () => {
       ),
     ).rejects.toThrow('outbox unavailable');
     await expect(cases.snapshot(context(), s.case.id)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('refuses case writes for a tenant that does not exist (tenant FK, 0010)', async () => {
+    const s = fixture(38);
+    const tenantId = 'ten_0000000f' as typeof s.case.tenantId;
+    s.case.tenantId = tenantId;
+    problemOf(s).tenantId = tenantId;
+    const ctx = { ...context(), tenantId };
+    await expect(
+      cases.execute(
+        ctx,
+        s.case.id,
+        { type: 'open', case: s.case, problem: problemOf(s) },
+        { ifMatch: 0 },
+      ),
+    ).rejects.toThrow();
+    await expect(cases.snapshot(ctx, s.case.id)).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('requires a matching unexpired approval and keeps consequential actions out of execution until approved', async () => {
@@ -654,7 +672,7 @@ describe('operations services on PostgreSQL/PGlite', () => {
 
 describe('problem membership', () => {
   it('one problem cannot belong to two cases, including across independent writers', async () => {
-    const database = await createTestDatabase();
+    const database = await createCasesTestDatabase();
     try {
       const cases = new CaseService({ db: database.db });
       const original = fixture(16),

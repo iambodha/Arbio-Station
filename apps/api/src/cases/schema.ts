@@ -11,8 +11,15 @@ import {
   primaryKey,
   text,
 } from 'drizzle-orm/pg-core';
+import { tenants } from '../db/evidence-schema.js';
 
-/** Migration: drizzle/0004_cases.sql (drizzle-kit reads this file; see drizzle.config.ts). */
+/**
+ * Migration: drizzle/0004_cases.sql (drizzle-kit reads this file; see drizzle.config.ts), plus
+ * 0010_case_tenant_fks.sql: case snapshots and the work outbox belong to a W1 tenant (`ten_` id
+ * from the pack organisationId); history and problems reach it through their case. Scope refs
+ * (reservation/unit/property ids) stay unenforced: they live in jsonb arrays, and live intake
+ * must not wait for the next PMS/pack sync.
+ */
 export const caseSnapshots = pgTable(
   'case_snapshots',
   {
@@ -35,6 +42,11 @@ export const caseSnapshots = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.caseId] }),
+    foreignKey({
+      name: 'case_snapshots_tenant_fk',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }).onDelete('restrict'),
     check('case_snapshots_version_check', sql`${t.version} > 0`),
     index('case_snapshots_property_idx').on(t.tenantId, t.propertyId, t.updatedAt, t.caseId),
     index('case_snapshots_building_idx').on(t.tenantId, t.buildingId, t.updatedAt, t.caseId),
@@ -78,6 +90,11 @@ export const caseWorkOutbox = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.key] }),
+    foreignKey({
+      name: 'case_work_outbox_tenant_fk',
+      columns: [t.tenantId],
+      foreignColumns: [tenants.id],
+    }).onDelete('restrict'),
     check(
       'case_work_outbox_kind_check',
       sql`${t.kind} IN ('next_event', 'execute_action', 'reconcile_action')`,
