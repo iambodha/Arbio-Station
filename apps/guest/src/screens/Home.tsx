@@ -9,6 +9,7 @@ import { formatDay, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
 import { AnswerBlock } from '../ui/AnswerBlock';
 import { ChatLine } from '../ui/ChatLine';
+import { isActiveRequest, REQUEST_TONE } from '../ui/requestTone';
 import { BackupCode } from './home/BackupCode';
 
 // Talk to Station opens right here when the guest taps the mic (loaded on demand).
@@ -18,7 +19,7 @@ export default function Home() {
   const [voiceHere, setVoiceHere] = useState(false);
   const t = useT();
   const nav = useNavigate();
-  const { stay, reservationId, tickets } = useStay();
+  const { stay, reservationId, tickets, requests } = useStay();
   const base = `/s/${reservationId}`;
   const go = (to: string) => nav(`${base}/${to}`);
   const tz = stay.unit.timeZone;
@@ -29,6 +30,9 @@ export default function Home() {
   const latest = byUpdated(list.filter(isOpen))[0];
   const status = stay.stay.status;
   const night = nightOf(stay, now);
+  // The newest request Arbio is still working on, else one settled in the last 24 h.
+  const recent = [...(requests.data?.requests ?? [])].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const request = recent.find(isActiveRequest) ?? recent.find((r) => now.getTime() - Date.parse(r.updatedAt) < 86_400_000);
 
   const subtitle =
     status === 'in_house'
@@ -75,6 +79,14 @@ export default function Home() {
             </TextLink>
           </p>
         )
+      )}
+      {request && (
+        <p className="ark-t-display-14 flex items-center gap-2.5 text-[var(--ark-text-subtle)] sm:justify-center">
+          <StatusDot tone={REQUEST_TONE[request.status]} halo={isActiveRequest(request)} />
+          <TextLink to={`${base}/requests?id=${encodeURIComponent(request.requestId)}`} muted>
+            {`${request.title ?? t(`requests.kind.${request.kind}`)} · ${request.statusText ?? t(`requests.status.${request.status}`)}`}
+          </TextLink>
+        </p>
       )}
       {tickets.error != null && !tickets.data && (
         <p role="alert" className="ark-t-display-14 text-[var(--ark-text-subtle)] sm:text-center">

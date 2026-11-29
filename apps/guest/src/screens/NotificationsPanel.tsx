@@ -37,6 +37,12 @@ export default function NotificationsPanel({ onClose }: { onClose(): void }) {
   if (items.length === 0) return <EmptyState title={t('notifications.empty')} body={t('notifications.emptyBody')} />;
 
   const open = (n: GuestNotification) => {
+    // Request updates open the request; ticket updates open the issue.
+    if (n.id.startsWith('request:')) {
+      navigate(`/s/${reservationId}/requests?id=${encodeURIComponent(n.id.split(':').slice(1, -1).join(':'))}`);
+      onClose();
+      return;
+    }
     if (!n.ticketId) return;
     navigate(`/s/${reservationId}/issues/${encodeURIComponent(n.ticketId)}`);
     onClose();
@@ -57,7 +63,7 @@ export default function NotificationsPanel({ onClose }: { onClose(): void }) {
         );
         return (
           <li key={n.id} className="border-b border-[var(--ark-divider)] last:border-b-0">
-            {n.ticketId ? (
+            {n.ticketId || n.id.startsWith('request:') ? (
               <button type="button" onClick={() => open(n)} className="ark-focusable block w-full py-4 text-left">
                 {body}
               </button>
