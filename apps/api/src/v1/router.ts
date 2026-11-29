@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { agentRoutes } from '../agent/routes.js';
 import type { AppDeps } from '../app.js';
 import { casesRoutes } from '../cases/routes.js';
+import { policyScopesFor } from '../composition/context.js';
 import { contextRoutes } from '../context/routes.js';
 import { conversationsRoutes } from '../conversations/routes.js';
 import { correlationRoutes } from '../correlation/routes.js';
@@ -45,6 +46,8 @@ export const createV1Router = (deps: AppDeps): Router => {
     auth: deps.auth,
     guestTokens: deps.guestTokens,
     ...deps.authorization,
+    // The policy engine's role → scope matrix (SEC-002); tests may override it.
+    scopesFor: deps.authorization?.scopesFor ?? policyScopesFor,
   });
   v1.use((_req, res, next) => {
     res.locals.authorizer = authorizer;

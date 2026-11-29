@@ -1,0 +1,119 @@
+import { type OperationsSnapshot, systemClock } from '@arbio-station/tickets';
+import { createGuestTokens } from '../../src/auth/guest-token.js';
+import { operationsOf } from '../../src/composition/operations.js';
+import { loadEnv } from '../../src/env.js';
+import { context, fixture, problemOf, tool } from '../cases/fixtures.js';
+import {
+  createTestApp,
+  jsonRequest,
+  provision,
+  signInWithTotp,
+  staffSpec,
+  type TestApp,
+} from '../helpers/app.js';
+import { testEnvVars } from '../helpers/env.js';
+
+export interface Frame {
+  readonly id: string | null;
+  readonly event: string | null;
+  readonly data: Record<string, unknown>;
+}
+
+/** Reads SSE frames until `until(frames)` holds or `ms` passed, then closes the stream. */
+export const readFrames = async (
+  res: Response,
+  until: (frames: readonly Frame[]) => boolean,
+  ms = 10_000,
+): Promise<Frame[]> => {
+  if (!res.body) throw new Error('no stream body');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const frames: Frame[] = [];
+  const deadline = Date.now() + ms;
+  let buffer = '';
+  try {
+    while (!until(frames) && Date.now() < deadline) {
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), deadline - Date.now())),
+      ]);
+      if (!chunk || chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      for (let at = buffer.indexOf('\n\n'); at !== -1; at = buffer.indexOf('\n\n')) {
+        const lines = buffer.slice(0, at).split('\n');
+        buffer = buffer.slice(at + 2);
+        const field = (name: string) =>
+          lines.filter((l) => l.startsWith(`${name}: `)).map((l) => l.slice(name.length + 2));
+        const data = field('data').join('\n');
+        if (data) {
+          frames.push({
+            id: field('id')[0] ?? null,
+            event: field('event')[0] ?? null,
+            data: JSON.parse(data) as Record<string, unknown>,
+          });
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return frames;
+};
+
+export const TENANT = 'ten_00000001';
+
+/**
+ * A test app on the fixtures' tenant, plus signed-in staff: `member` and `lead` of the
+ * fixtures' case team (property_management_de) and `outsider` of another team.
+ */
+export const routeTestApp = async () => {
+  const env = loadEnv(testEnvVars());
+  const t: TestApp = await createTestApp({
+    // Guest tokens for any reservation (the staff routes must refuse them).
+    guestTokens: createGuestTokens({
+      secret: env.guestTokenSecret,
+      clock: systemClock,
+      checkOutOf: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    }),
+    operations: {
+      tenantId: TENANT,
+      tool: (id) => tool(id, id === 'maintenance.test_change' ? 'approval' : 'safe_auto'),
+    },
+  });
+  const member = await signInWithTotp(
+    t,
+    await provision(t, staffSpec({ team: 'property_management_de' })),
+  );
+  const lead = await signInWithTotp(
+    t,
+    await provision(t, staffSpec({ team: 'property_management_de', role: 'lead' })),
+  );
+  const outsider = await signInWithTotp(t, await provision(t));
+  const ops = operationsOf(t.deps);
+  let key = 0;
+  /** A /v1 call with the staff cookie (mutations get a fresh Idempotency-Key). */
+  const call = (
+    method: string,
+    path: string,
+    cookie: string | undefined,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) =>
+    jsonRequest(t, method, path, body, cookie, {
+      ...(method === 'GET' ? {} : { 'idempotency-key': `route-test-${++key}` }),
+      ...headers,
+    });
+  /** Opens fixture case `n` (team property_management_de) through the case service. */
+  const seed = async (n: number, edit: (s: OperationsSnapshot) => void = () => undefined) => {
+    const s = fixture(n);
+    edit(s);
+    const opened = await ops.cases.execute(
+      context(),
+      s.case.id,
+      { type: 'open', case: s.case, problem: problemOf(s) },
+      { ifMatch: 0 },
+    );
+    return opened.case as OperationsSnapshot['case'];
+  };
+  return { t, ops, member, lead, outsider, call, seed };
+};

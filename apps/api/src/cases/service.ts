@@ -1,9 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
+  type ApprovalCard,
   actorRefOf,
   type CaseWorkspace,
   type Case as ContractCase,
   DEFAULT_PAGE_LIMIT,
+  type DomainEvent,
   type EvidenceItem,
   type GuestCase,
   hasScopes,
@@ -11,6 +13,7 @@ import {
   type Problem,
   ProblemSchema,
   type RequestContext,
+  type Resolution,
   type Scope,
   type ToolDef,
 } from '@arbio-station/contracts';
@@ -24,7 +27,7 @@ import {
   OperationsSnapshotSchema,
   redactText,
 } from '@arbio-station/tickets';
-import { and, asc, desc, eq, gt, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import {
   type AuthorizationInput,
@@ -79,7 +82,16 @@ export interface OperationsQuery {
   readonly buildingId?: string;
   readonly team?: string;
   readonly type?: ContractCase['category'];
+  readonly states?: readonly ContractCase['state'][];
+  readonly priorities?: readonly ContractCase['priority'][];
+  readonly categories?: readonly ContractCase['category'][];
+  /** "me", "unassigned" or a staff id. */
+  readonly assignee?: string;
+  /** Case-insensitive substring of the case title. */
+  readonly q?: string;
   readonly sort?: 'priority' | 'sla' | 'updated' | 'created';
+  /** Default: ascending for priority/sla, descending for updated/created. */
+  readonly order?: 'asc' | 'desc';
   readonly cursor?: string | null;
   readonly limit?: number;
 }
@@ -90,6 +102,9 @@ const ensureScope = (ctx: RequestContext, scope: Scope) => {
 const isElevated = (ctx: RequestContext) =>
   ctx.actor.kind === 'staff' &&
   ctx.actor.roles.some((r) => ['senior', 'manager', 'admin'].includes(r));
+const PRIORITIES = ['urgent', 'high', 'medium', 'low'] as const;
+const digest = (value: unknown) =>
+  createHash('sha256').update(JSON.stringify(value)).digest('base64url').slice(0, 22);
 const cursorOf = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const readCursor = (value: string): unknown => {
   try {
@@ -114,6 +129,15 @@ const checkAccess = (ctx: RequestContext, c: ContractCase): void => {
       throw new OperationsError('not_found', 'Case not found');
   } else if (ctx.actor.kind === 'staff' && !isElevated(ctx) && c.owner.team !== ctx.actor.team)
     throw new OperationsError('forbidden', 'Case belongs to another team');
+};
+
+const canAccess = (ctx: RequestContext, c: ContractCase): boolean => {
+  try {
+    checkAccess(ctx, c);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /** The operational writer. A compare-and-swap plus all events/read models/outbox share one DB transaction. */
@@ -331,7 +355,7 @@ export class CaseService {
       buildingId: c.scope.buildingId,
       category: c.category,
       agentMode: c.agentMode,
-      priority: ['urgent', 'high', 'medium', 'low'].indexOf(c.priority),
+      priority: PRIORITIES.indexOf(c.priority),
       slaRisk: c.sla.risk,
       slaDueAt: c.sla.dueAt,
       createdAt: c.createdAt,
@@ -465,6 +489,26 @@ export class CaseService {
     if (query.buildingId) conditions.push(eq(caseSnapshots.buildingId, query.buildingId));
     if (query.team) conditions.push(eq(caseSnapshots.team, query.team));
     if (query.type) conditions.push(eq(caseSnapshots.category, query.type));
+    if (query.states?.length) conditions.push(inArray(caseSnapshots.state, [...query.states]));
+    if (query.priorities?.length)
+      conditions.push(
+        inArray(
+          caseSnapshots.priority,
+          query.priorities.map((p) => PRIORITIES.indexOf(p)),
+        ),
+      );
+    if (query.categories?.length)
+      conditions.push(inArray(caseSnapshots.category, [...query.categories]));
+    if (query.assignee === 'unassigned') conditions.push(isNull(caseSnapshots.assignee));
+    else if (query.assignee === 'me') {
+      if (ctx.actor.kind !== 'staff')
+        throw new OperationsError('forbidden', 'Staff required for assignee=me');
+      conditions.push(eq(caseSnapshots.assignee, ctx.actor.staffId));
+    } else if (query.assignee) conditions.push(eq(caseSnapshots.assignee, query.assignee));
+    if (query.q)
+      conditions.push(
+        sql`${caseSnapshots.snapshot}->'case'->>'title' ILIKE ${`%${query.q.replace(/[\\%_]/g, '\\$&')}%`}`,
+      );
     switch (query.view) {
       case 'needs_me':
         if (ctx.actor.kind !== 'staff')
@@ -504,8 +548,9 @@ export class CaseService {
         break;
     }
     const sort = query.sort ?? 'updated';
-    // All sort keys include a stable case-id tie breaker; cursors bind to tenant and full query.
-    const signature = JSON.stringify({
+    // All sort keys include a stable case-id tie breaker; cursors bind to tenant and full query
+    // (hashed, so the opaque cursor stays within the 512-character PageCursor).
+    const signature = digest({
       tenant: ctx.tenantId,
       actor: actorRefOf(ctx.actor),
       view: query.view ?? 'all',
@@ -513,7 +558,13 @@ export class CaseService {
       building: query.buildingId ?? null,
       team: query.team ?? null,
       type: query.type ?? null,
+      states: query.states ?? null,
+      priorities: query.priorities ?? null,
+      categories: query.categories ?? null,
+      assignee: query.assignee ?? null,
+      q: query.q ?? null,
       sort,
+      order: query.order ?? null,
     });
     const key =
       sort === 'priority'
@@ -523,7 +574,7 @@ export class CaseService {
           : sort === 'created'
             ? caseSnapshots.createdAt
             : caseSnapshots.updatedAt;
-    const ascending = sort === 'priority' || sort === 'sla';
+    const ascending = query.order ? query.order === 'asc' : sort === 'priority' || sort === 'sla';
     if (query.cursor) {
       const raw = readCursor(query.cursor) as {
         signature?: unknown;
@@ -675,6 +726,116 @@ export class CaseService {
       )
       .where(and(...conditions));
     return rows.map((r) => ProblemSchema.parse(r.problem));
+  }
+
+  /** One problem by id (indexed lookup; tenant and team access of its case). */
+  async problem(ctx: RequestContext, problemId: string): Promise<Problem> {
+    ensureScope(ctx, 'problems:read');
+    if (ctx.actor.kind === 'guest')
+      throw new OperationsError('forbidden', 'Staff projection required');
+    const [row] = await this.options.db
+      .select({ problem: caseProblems.problem, caseId: caseProblems.caseId })
+      .from(caseProblems)
+      .where(and(eq(caseProblems.tenantId, ctx.tenantId), eq(caseProblems.problemId, problemId)))
+      .limit(1);
+    if (!row || !(await this.#read(ctx, row.caseId)))
+      throw new OperationsError('not_found', 'Problem not found');
+    return ProblemSchema.parse(row.problem);
+  }
+
+  /** Domain events of a case after `afterSeq`, oldest first (case stream replay). */
+  async events(
+    ctx: RequestContext,
+    caseId: string,
+    afterSeq = 0,
+    limit = 1000,
+  ): Promise<DomainEvent[]> {
+    await this.snapshot(ctx, caseId);
+    const rows = await this.options.db
+      .select({ record: caseHistory.record })
+      .from(caseHistory)
+      .where(
+        and(
+          eq(caseHistory.tenantId, ctx.tenantId),
+          eq(caseHistory.caseId, caseId),
+          gt(caseHistory.seq, afterSeq),
+        ),
+      )
+      .orderBy(asc(caseHistory.seq))
+      .limit(limit);
+    return rows.map((r) => OperationsEventSchema.parse(r.record).event);
+  }
+
+  /** Approval cards the caller may see: on a case they can access, or one they may decide. */
+  async approvals(
+    ctx: RequestContext,
+  ): Promise<{ snapshot: OperationsSnapshot; card: ApprovalCard }[]> {
+    ensureScope(ctx, 'approvals:read');
+    if (ctx.actor.kind === 'guest')
+      throw new OperationsError('forbidden', 'Staff projection required');
+    const rows = await this.options.db
+      .select({ snapshot: caseSnapshots.snapshot })
+      .from(caseSnapshots)
+      .where(
+        and(
+          eq(caseSnapshots.tenantId, ctx.tenantId),
+          sql`jsonb_array_length(${caseSnapshots.snapshot}->'approvals') > 0`,
+        ),
+      )
+      .orderBy(asc(caseSnapshots.caseId));
+    return rows.flatMap(({ snapshot }) => {
+      const s = OperationsSnapshotSchema.parse(snapshot);
+      const caseVisible = canAccess(ctx, s.case);
+      return s.approvals
+        .filter((card) => caseVisible || mayApprove(ctx, card.requiredApprover))
+        .map((card) => ({ snapshot: s, card }));
+    });
+  }
+
+  /** One approval card and its case snapshot (approvers outside the case team included). */
+  async approval(
+    ctx: RequestContext,
+    approvalId: string,
+  ): Promise<{ snapshot: OperationsSnapshot; card: ApprovalCard }> {
+    ensureScope(ctx, 'approvals:read');
+    if (ctx.actor.kind === 'guest')
+      throw new OperationsError('forbidden', 'Staff projection required');
+    const caseId = await this.#caseContaining(ctx, 'approvals', { approvalId });
+    const s = caseId ? await this.#read(ctx, caseId, approvalId) : null;
+    const card = s?.approvals.find((a) => a.approvalId === approvalId);
+    if (!s || !card) throw new OperationsError('not_found', 'Approval not found');
+    return { snapshot: s, card };
+  }
+
+  /** One resolution by id (tenant and team access of its case). */
+  async resolution(ctx: RequestContext, resolutionId: string): Promise<Resolution> {
+    ensureScope(ctx, 'cases:read');
+    if (ctx.actor.kind === 'guest')
+      throw new OperationsError('forbidden', 'Staff projection required');
+    const caseId = await this.#caseContaining(ctx, 'resolutions', { id: resolutionId });
+    const r = caseId
+      ? (await this.#read(ctx, caseId))?.resolutions.find((x) => x.id === resolutionId)
+      : undefined;
+    if (!r) throw new OperationsError('not_found', 'Resolution not found');
+    return r;
+  }
+
+  async #caseContaining(
+    ctx: RequestContext,
+    list: 'approvals' | 'resolutions',
+    item: Record<string, string>,
+  ): Promise<string | null> {
+    const [row] = await this.options.db
+      .select({ caseId: caseSnapshots.caseId })
+      .from(caseSnapshots)
+      .where(
+        and(
+          eq(caseSnapshots.tenantId, ctx.tenantId),
+          sql`${caseSnapshots.snapshot}->${sql.raw(`'${list}'`)} @> ${JSON.stringify([item])}::jsonb`,
+        ),
+      )
+      .limit(1);
+    return row?.caseId ?? null;
   }
 
   async verifyHistory(ctx: RequestContext, caseId: string): Promise<boolean> {
