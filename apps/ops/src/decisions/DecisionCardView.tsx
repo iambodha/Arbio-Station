@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
 import type { DecisionRequest } from '@arbio-station/api-client';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Sparkles } from 'lucide-react';
 import type { AgentCard } from '../agent/api';
 import { StationMark } from '../agent/StationMark';
 import { teamLabel, timeOnly } from '../i18n/format';
@@ -9,7 +8,7 @@ import { useLocale, useT, type T } from '../i18n/i18n';
 import type { MessageKey } from '../i18n/en';
 import { Menu, menuItem } from '../ui/Menu';
 import { Spinner } from '../ui/chips';
-import { alternativesOf, basedOnOf, headlineOf, suggestedByOf, whyOf } from './cardText';
+import { alternativesOf, basedOnOf, headlineOf, whyOf } from './cardText';
 import type { CardResult } from './decide';
 
 const approverText = (t: T, a: AgentCard['requiredApprover']): string | null => {
@@ -27,9 +26,10 @@ const approverText = (t: T, a: AgentCard['requiredApprover']): string | null => 
 const QUICK_REASONS: MessageKey[] = ['card.reasonWrong', 'card.reasonHandled', 'card.reasonNotNow'];
 
 export const cardBtnPrimary =
-  'ark-focusable inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--ark-text-default)] px-5 text-[14px] font-medium text-[var(--ark-background)] disabled:cursor-not-allowed disabled:opacity-50';
+  'ark-focusable inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--ark-text-default)] px-5 text-[14px] font-medium text-[var(--ark-background)] focus-visible:shadow-[0_0_0_3px_var(--ark-brand)] disabled:cursor-not-allowed disabled:opacity-50';
 export const cardBtn =
-  'ark-focusable inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--ark-divider-strong)] px-4 text-[14px] disabled:cursor-not-allowed disabled:opacity-50';
+  'ark-focusable inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[14px] text-[var(--ark-text-default)] shadow-[inset_0_0_0_1px_var(--ark-divider-medium)] hover:bg-[var(--ark-background-tint)] disabled:cursor-not-allowed disabled:opacity-50';
+const quiet = 'ark-focusable rounded-sm text-[14px] text-[var(--ark-text-subtle)] hover:text-[var(--ark-text-default)]';
 
 export function ResultLine({ result }: { result: CardResult }) {
   const t = useT();
@@ -44,21 +44,25 @@ export function ResultLine({ result }: { result: CardResult }) {
   );
 }
 
-export interface CardContext {
-  readonly ticketTitle: string;
-  readonly line: string | null;
+/** Who suggested it: the AI sparkle for the Gemini planner, Station's mark otherwise. */
+export function SuggestedBy({ card }: { card: AgentCard }) {
+  const t = useT();
+  const ai = card.suggestedBy?.kind === 'ai';
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[13px] font-medium" title={ai ? t('card.byAi') : card.suggestedBy?.kind === 'rules' ? t('card.byRules') : t('card.byStation')}>
+      {ai ? <Sparkles size={14} aria-hidden className="text-[var(--ark-text-default)]" /> : <StationMark size={14} />}
+      {t('card.suggests')}
+    </span>
+  );
 }
 
 /**
- * One decision, built for "read and confirm": a one-sentence headline, one "why" line, who
- * suggested it, what it is based on, then Confirm / Other option / Reject.
+ * One decision, built for "read and confirm": who suggests it, the headline, one "why" line,
+ * Confirm / Other option / Reject, and one quiet "Based on" line.
  */
-export function DecisionCardView({ card: c, context, active = false, rejectTick = 0, result, onDecide }: {
+export function DecisionCardView({ card: c, rejectTick = 0, result, onDecide }: {
   card: AgentCard;
-  /** Ticket line above the headline (inbox). Left out on the ticket page. */
-  context?: CardContext;
-  active?: boolean;
-  /** Bumped by the inbox's "x" key: opens the reject reason. */
+  /** Bumped by the "x" key: opens the reject reason. */
   rejectTick?: number;
   result?: CardResult;
   onDecide(d: DecisionRequest): Promise<void>;
@@ -67,19 +71,18 @@ export function DecisionCardView({ card: c, context, active = false, rejectTick 
   const loc = useLocale();
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [showBasis, setShowBasis] = useState(false);
   const [reason, setReason] = useState('');
   const reasonRef = useRef<HTMLInputElement>(null);
-  const ref = useRef<HTMLElement>(null);
 
+  // Only a new press opens the reason (not the count the card was mounted with).
+  const mountedTick = useRef(rejectTick);
   useEffect(() => {
-    if (rejectTick > 0) setRejecting(true);
+    if (rejectTick !== mountedTick.current) setRejecting(true);
   }, [rejectTick]);
   useEffect(() => {
     if (rejecting) reasonRef.current?.focus();
   }, [rejecting]);
-  useEffect(() => {
-    if (active) ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }, [active]);
 
   const go = (d: DecisionRequest) => {
     setBusy(true);
@@ -93,46 +96,25 @@ export function DecisionCardView({ card: c, context, active = false, rejectTick 
   const based = basedOnOf(t, c);
   const approver = approverText(t, c.requiredApprover);
   const headline = headlineOf(c);
+  const why = whyOf(c);
+  const basisText = based.map((b) => b.label).join(', ');
 
   return (
-    <article
-      ref={ref}
-      aria-label={headline}
-      data-card={c.id}
-      className={`rounded-[20px] border bg-[var(--ark-background)] px-5 py-5 transition-shadow sm:px-6 ${active ? 'border-[var(--ark-text-default)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--ark-brand)_70%,transparent)]' : 'border-[var(--ark-divider-medium)]'}`}
-    >
-      {context && (
-        <p className="m-0 mb-2 truncate text-[13px] text-[var(--ark-text-subtle)]">
-          <Link to={`/tickets/${encodeURIComponent(c.ticketId)}`} state={{ from: '/' }} className="ark-focusable rounded-sm text-[var(--ark-text-default)] hover:underline">{context.ticketTitle}</Link>
-          {context.line && <span> · {context.line}</span>}
-        </p>
-      )}
-      <h3 className="ark-t-display-20 m-0 font-normal tracking-[-0.01em] text-balance">{headline}</h3>
-      {whyOf(c) && whyOf(c) !== headline && <p className="ark-t-display-14 m-0 mt-2 text-[var(--ark-text-subtle)]">{whyOf(c)}</p>}
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--ark-text-subtle)]">
-        <span className="inline-flex items-center gap-1.5">
-          <StationMark size={16} />
-          {suggestedByOf(t, c)}
-        </span>
+    <article aria-label={headline} data-card={c.id} className="flex flex-col gap-3 py-5 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--ark-text-subtle)]">
+        <SuggestedBy card={c} />
         {c.deadline && <span className={overdue ? 'text-[var(--ark-red)]' : ''}>{t('card.decideBy', { when: timeOnly(c.deadline, loc) })}</span>}
         {approver && <span>{approver}</span>}
       </div>
+      <div>
+        <h3 className="ark-t-display-20 m-0 font-normal leading-[1.25] tracking-[-0.01em] text-balance">{headline}</h3>
+        {why && why !== headline && <p className="m-0 mt-1.5 text-[14px] leading-[1.5] text-[var(--ark-text-subtle)]">{why}</p>}
+      </div>
 
-      {based.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px]">
-          <span className="text-[var(--ark-text-subtle)]">{t('card.basedOn')}</span>
-          {based.map((b) => (
-            <span key={`${b.kind}:${b.label}`} className="rounded-full bg-[var(--ark-background-tint)] px-2.5 py-[3px]">{b.label}</span>
-          ))}
-        </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-1 flex flex-wrap items-center gap-2">
         <button type="button" disabled={busy} onClick={() => go({ cardId: c.id, outcome: 'confirm' })} className={cardBtnPrimary}>
           {busy && <Spinner />}
           {t('card.confirm')}
-          {active && <kbd aria-hidden className="ml-0.5 rounded-[4px] border border-current px-1 font-mono text-[10px] opacity-60">↵</kbd>}
         </button>
         {alts.length > 0 && (
           <Menu
@@ -165,19 +147,29 @@ export function DecisionCardView({ card: c, context, active = false, rejectTick 
             }
           </Menu>
         )}
-        <button
-          type="button"
-          aria-expanded={rejecting}
-          onClick={() => setRejecting((r) => !r)}
-          className="ark-focusable ml-1 rounded-sm text-[14px] text-[var(--ark-text-subtle)] underline decoration-[var(--ark-divider-strong)] underline-offset-4 hover:text-[var(--ark-text-default)]"
-        >
+        <button type="button" aria-expanded={rejecting} onClick={() => setRejecting((r) => !r)} className={`${quiet} ml-2`}>
           {t('card.reject')}
         </button>
       </div>
 
+      {based.length > 0 && (
+        <div className="text-[13px] text-[var(--ark-text-subtle)]">
+          <button type="button" aria-expanded={showBasis} onClick={() => setShowBasis((v) => !v)} title={basisText} className="ark-focusable rounded-sm text-left hover:text-[var(--ark-text-default)]">
+            {t('card.basedOnLine', { what: basisText })}
+          </button>
+          {showBasis && (
+            <ul className="m-0 mt-1.5 flex list-none flex-col gap-0.5 p-0">
+              {based.map((b) => (
+                <li key={`${b.kind}:${b.label}`}>· {b.label}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {rejecting && (
         <form
-          className="mt-3 flex flex-col gap-2 rounded-[14px] bg-[var(--ark-background-tint)] p-3"
+          className="flex flex-col gap-2 rounded-[14px] bg-[var(--ark-background)] p-3"
           onSubmit={(e) => {
             e.preventDefault();
             reject(reason);
@@ -192,7 +184,7 @@ export function DecisionCardView({ card: c, context, active = false, rejectTick 
           <label htmlFor={`reject-${c.id}`} className="text-[13px]">{t('card.rejectWhy')}</label>
           <div className="flex flex-wrap gap-1.5">
             {QUICK_REASONS.map((k) => (
-              <button key={k} type="button" disabled={busy} className="ark-focusable rounded-full border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] px-2.5 py-1 text-[12px]" onClick={() => reject(t(k))}>
+              <button key={k} type="button" disabled={busy} className="ark-focusable rounded-full px-2.5 py-1 text-[13px] shadow-[inset_0_0_0_1px_var(--ark-divider-medium)] hover:bg-[var(--ark-background-tint)]" onClick={() => reject(t(k))}>
                 {t(k)}
               </button>
             ))}
@@ -205,13 +197,27 @@ export function DecisionCardView({ card: c, context, active = false, rejectTick 
               onChange={(e) => setReason(e.target.value)}
               maxLength={1000}
               placeholder={t('card.rejectPlaceholder')}
-              className="ark-focusable h-9 min-w-0 flex-1 rounded-full border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-3.5 text-[13px]"
+              className="ark-focusable h-9 min-w-0 flex-1 rounded-full bg-[var(--ark-background-tint)] px-3.5 text-[14px] outline-none"
             />
             <button type="submit" className={cardBtn} disabled={busy || !reason.trim()}>{t('card.sendReject')}</button>
           </div>
         </form>
       )}
-      {result && <div className="mt-3"><ResultLine result={result} /></div>}
+      {result && <ResultLine result={result} />}
     </article>
+  );
+}
+
+/** The hero of a ticket: every open decision, stacked in one lime-tinted card. */
+export function StationCards({ cards, results, rejectTick = 0, onDecide }: { cards: readonly AgentCard[]; results: ReadonlyMap<string, CardResult>; rejectTick?: number; onDecide(d: DecisionRequest): Promise<void> }) {
+  const t = useT();
+  return (
+    <section aria-label={t('page.suggestion')} className="rounded-[20px] bg-[color-mix(in_srgb,var(--ark-brand)_22%,var(--ark-background))] px-5 py-5 sm:px-6">
+      <div className="flex flex-col divide-y divide-[var(--ark-divider)]">
+        {cards.map((c, i) => (
+          <DecisionCardView key={c.id} card={c} result={results.get(c.id)} rejectTick={i === 0 ? rejectTick : 0} onDecide={onDecide} />
+        ))}
+      </div>
+    </section>
   );
 }

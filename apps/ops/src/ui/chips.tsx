@@ -11,7 +11,7 @@ const PRI: Record<Priority, string> = {
 
 export function PriorityChip({ p }: { p: Priority }) {
   const t = useT();
-  return <span className={`inline-block whitespace-nowrap rounded px-[5px] py-[2px] font-mono text-[11px] uppercase ${PRI[p]}`}>{label(t, 'priority', p)}</span>;
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2 py-[1px] text-[12px] font-medium first-letter:uppercase ${PRI[p]}`}>{label(t, "priority", p)}</span>;
 }
 
 // Shape + colour per group so it never relies on colour alone.

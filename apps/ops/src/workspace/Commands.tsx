@@ -1,13 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { TicketCommand, TicketDetail } from '@arbio-station/api-client';
 import type { CaseStatus, TeamId } from '@arbio-station/tickets';
-import { MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal, Users } from 'lucide-react';
 import { errorIssues, errorStatus, staff } from '../api';
 import { useDirectory } from '../data/directory';
 import { label, teamLabel } from '../i18n/format';
 import { useT } from '../i18n/i18n';
 import type { MessageKey } from '../i18n/en';
-import { useSession } from '../session/session';
+import { initials, useSession } from '../session/session';
 import { btn, btnPrimary, field, fieldLabel, Spinner, textarea } from '../ui/chips';
 import { Dialog } from '../ui/Dialog';
 import { errorMessage } from '../ui/errors';
@@ -118,7 +118,7 @@ function StatusForm({ detail, onSubmit, busy, error }: { detail: TicketDetail; o
   );
 }
 
-const pill = 'ark-focusable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--ark-divider-strong)] px-3.5 text-[13px] disabled:cursor-not-allowed disabled:opacity-50';
+const pill = 'ark-focusable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[13px] shadow-[inset_0_0_0_1px_var(--ark-divider-medium)] hover:bg-[var(--ark-background-tint)] disabled:cursor-not-allowed disabled:opacity-50';
 const pillPrimary = 'ark-focusable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--ark-text-default)] px-3.5 text-[13px] text-[var(--ark-background)] disabled:cursor-not-allowed disabled:opacity-50';
 
 const MORE: readonly { cmd: Extract<TicketCommand, 'escalate' | 'status' | 'close'>; key: MessageKey }[] = [
@@ -132,7 +132,7 @@ const MORE: readonly { cmd: Extract<TicketCommand, 'escalate' | 'status' | 'clos
  * [Hand over] [Release]"), a pending handover inline, and the rarer commands under "More actions".
  * Every button is driven by `allowedCommands`; the dialogs are the same as before.
  */
-export function Ownership({ detail, state }: { detail: TicketDetail; state: TicketDetailState }) {
+export function Ownership({ detail, state, menuExtra }: { detail: TicketDetail; state: TicketDetailState; menuExtra?: (close: () => void) => ReactNode }) {
   const t = useT();
   const me = useSession();
   const [open, setOpen] = useState<Open>(null);
@@ -156,23 +156,27 @@ export function Ownership({ detail, state }: { detail: TicketDetail; state: Tick
   const inlineErrors = (['claim', 'accept'] as const).filter((k) => state.errors[k]);
   const team = r.owningTeam ? teamLabel(t, r.owningTeam) : t('own.noTeam');
 
+  const who = mine ? me.name : r.assignee?.name ?? null;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p className="m-0 text-[14px]">
+        <span aria-hidden className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-medium ${who ? 'bg-[var(--ark-text-default)] text-[var(--ark-background)]' : 'bg-[var(--ark-background-tint)] text-[var(--ark-text-subtle)]'}`}>
+          {who ? initials(who) : <Users size={13} />}
+        </span>
+        <p className="m-0 min-w-0 text-[14px]">
           {mine ? (
-            <span className="font-medium">{t('own.you')}</span>
+            <span className="font-medium">{t('who.you')}</span>
           ) : r.assignee ? (
             <>
-              <span className="text-[var(--ark-text-subtle)]">{t('own.owner')}</span> {team} · <span className="font-medium">{r.assignee.name}</span>
+              <span className="font-medium">{r.assignee.name}</span> <span className="text-[var(--ark-text-subtle)]">· {team}</span>
             </>
           ) : (
             <>
-              <span className="text-[var(--ark-text-subtle)]">{t('own.owner')}</span> {team} · <span className="text-[var(--ark-text-subtle)]">{t('own.nobody')}</span>
+              <span className="font-medium">{team}</span> <span className="text-[var(--ark-text-subtle)]">· {t('own.unassigned')}</span>
             </>
           )}
         </p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {can('claim') && (
             <button type="button" className={pillPrimary} disabled={busy('claim')} onClick={() => void state.run('claim', () => staff().claim(id))}>
               {busy('claim') && <Spinner />}
@@ -187,18 +191,15 @@ export function Ownership({ detail, state }: { detail: TicketDetail; state: Tick
           )}
         </div>
         <span className="flex-1" />
-        {more.length > 0 && (
-          <Menu
-            label={t('own.more')}
-            triggerClass="ark-focusable inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]"
-            trigger={
-              <>
-                <MoreHorizontal size={16} aria-hidden /> {t('own.more')}
-              </>
-            }
-          >
-            {(close) =>
-              more.map((m) => (
+        <Menu
+          label={t('own.more')}
+          width="w-[240px]"
+          triggerClass="ark-focusable grid h-8 w-8 place-items-center rounded-full text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]"
+          trigger={<MoreHorizontal size={18} aria-hidden />}
+        >
+          {(close) => (
+            <>
+              {more.map((m) => (
                 <button
                   key={m.cmd}
                   type="button"
@@ -211,13 +212,15 @@ export function Ownership({ detail, state }: { detail: TicketDetail; state: Tick
                 >
                   {t(m.key)}
                 </button>
-              ))
-            }
-          </Menu>
-        )}
+              ))}
+              {more.length > 0 && menuExtra && <div className="my-1 border-t border-[var(--ark-divider)]" />}
+              {menuExtra?.(close)}
+            </>
+          )}
+        </Menu>
       </div>
       {(can('accept') || can('decline')) && (
-        <div className="flex flex-wrap items-center gap-2 rounded-[14px] bg-[color-mix(in_srgb,var(--ark-brand)_40%,transparent)] px-3.5 py-2.5 text-[14px]">
+        <div className="flex flex-wrap items-center gap-2 rounded-[14px] bg-[color-mix(in_srgb,var(--ark-brand)_22%,var(--ark-background))] px-3.5 py-2.5 text-[14px]">
           <span className="flex-1">{t('own.handoverWaiting')}</span>
           {can('accept') && (
             <button type="button" className={pillPrimary} disabled={busy('accept')} onClick={() => void state.run('accept', () => staff().accept(id))}>

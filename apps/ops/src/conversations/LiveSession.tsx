@@ -143,8 +143,8 @@ export default function LiveSession() {
         <Link to="/live" className={btn}>← {t('nav.live')}</Link>
         <h1 id="session-title" className="m-0 text-lg font-medium">{c.guestName ?? t('live.unknownGuest')}</h1>
         <ConversationMeta c={c} />
-        {c.ticketIds.map((id) => (
-          <Link key={id} className="ark-focusable font-mono text-[11px] underline underline-offset-4" to={`/tickets/${encodeURIComponent(id)}`}>{id}</Link>
+        {c.ticketIds.map((id, i) => (
+          <Link key={id} className="ark-focusable text-[13px] underline underline-offset-4" to={`/t/${encodeURIComponent(id)}`}>{c.ticketIds.length > 1 ? `${t('activity.openTicket')} ${i + 1}` : t('activity.openTicket')}</Link>
         ))}
         <span className="flex-1" />
         {!ended && access && (

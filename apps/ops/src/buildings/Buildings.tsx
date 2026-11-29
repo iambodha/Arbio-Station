@@ -149,7 +149,7 @@ export function BuildingDetail() {
               {n.ticketIds.map((id, i) => (
                 <span key={id}>
                   {i > 0 && <span className="text-[var(--ark-text-subtle)]">, </span>}
-                  <Link className={`${link} underline`} to={`/tickets/${encodeURIComponent(id)}`}>{ticketTitle.get(id) ?? t('activity.openTicket')}</Link>
+                  <Link className={`${link} underline`} to={`/t/${encodeURIComponent(id)}`}>{ticketTitle.get(id) ?? t('activity.openTicket')}</Link>
                 </span>
               ))}
             </li>
@@ -166,7 +166,7 @@ export function BuildingDetail() {
               <div className="flex flex-wrap items-center gap-2">
                 <PriorityChip p={tk.priority} />
                 <StatusChip s={tk.status as CaseStatus} />
-                <Link className={`${link} font-medium`} to={`/tickets/${encodeURIComponent(tk.id)}`}>{tk.title}</Link>
+                <Link className={`${link} font-medium`} to={`/t/${encodeURIComponent(tk.id)}`}>{tk.title}</Link>
               </div>
               <div className="text-[var(--ark-text-subtle)]">
                 {teamLabel(t, tk.owningTeam)} · {tk.assignee ? dir.names.get(tk.assignee) ?? tk.assignee : t('sheet.unassigned')} · {t('case.due', { when: dateTime(tk.dueAt, loc) })}
