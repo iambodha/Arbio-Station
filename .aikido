@@ -1,0 +1,14 @@
+exclude:
+  paths:
+    - apps/voice/graphify-out/
+    - apps/api/drizzle/meta/
+    - arbio_data/
+    - apps/voice/fixtures/
+    - docs/
+    - e2e-live/
+    - .test.ts
+    - .test.tsx
+    - .test.mjs
+    - /test/
+    - /tests/
+    - /__tests__/
