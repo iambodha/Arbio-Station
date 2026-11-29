@@ -14,6 +14,7 @@ export {
   type Anchors,
   type CaseAnchorResolver,
   type CaseAnchors,
+  type CaseAuthorizer,
   type ContextService,
   type ContextServiceDeps,
   createContextService,
