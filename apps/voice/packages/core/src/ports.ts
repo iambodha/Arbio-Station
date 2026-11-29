@@ -21,10 +21,15 @@ export interface ProviderPort {
 }
 
 export interface ContextPort {
+  /** Guest-scoped apartment facts (search gets the session id; no verified guest → no facts). */
   repository: ContextRepository;
-  /** Deterministic, labelled local fallback; never presented as a live LLM. */
-  buildLocalGuidance(input: SupervisorInput): SupervisorResult;
-  /** Optional read-only / draft voice tool executor (5 Gemini Live tools). */
+  /**
+   * Code guard for everything sent to a model (Gemini Live and the supervisor): tool results,
+   * context, guidance, typed text and restored transcripts. Must withhold door, key-box and
+   * backup codes. Applied to every string; absent means text passes unchanged (tests only).
+   */
+  guardModelText?: (sessionId: string, text: string) => string;
+  /** Voice tool executor (stay, guide, tickets, confirm-before-ticket, concierge). */
   executeVoiceTool?: (input: {
     sessionId: string;
     unitId: string;

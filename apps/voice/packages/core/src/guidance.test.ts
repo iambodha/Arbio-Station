@@ -5,7 +5,7 @@ import { SessionStore } from './store';
 import { otherUnitSource, privateHistory, wifiSource } from './testing/fakes';
 
 function setup() {
-  const store = new SessionStore({ persistence: new MemoryPersistence(), unitId: 'demo-unit-01' });
+  const store = new SessionStore({ persistence: new MemoryPersistence(), unitId: 'synthetic-unit-01' });
   const { record } = store.create({ language: 'en', humanLanguage: 'de', transport: 'local' });
   const guest = store.join(record.id, 'guest');
   const say = (text: string) => store.appendTranscript(record.id, {

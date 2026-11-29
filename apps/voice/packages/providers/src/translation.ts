@@ -49,9 +49,10 @@ const PRE_INTERRUPT_MARGIN_MS = 160;
 /**
  * Authenticated Gradium public catalog voice IDs for each supported target language.
  * These are public voice identifiers (not credentials) and may be overridden via
- * configuration or per-stream options.
+ * configuration or per-stream options. Italian has no verified catalog voice yet: interpreting
+ * INTO Italian needs `GRADIUM_VOICE_IT` (otherwise the stream reports unsupported honestly).
  */
-export const GRADIUM_TARGET_VOICES: Readonly<Record<Language, string>> = {
+export const GRADIUM_TARGET_VOICES: Readonly<Partial<Record<Language, string>>> = {
   en: 'vjFyp2BcCyTlUmYb', // Everly: authenticated public English catalog voice
   de: 'KTGOT2zKx4qk7BbF', // Carlotta: authenticated public German catalog voice
   fr: 'm8gFF1h4OyN25fRO', // Clémence: authenticated public French catalog voice
@@ -105,17 +106,16 @@ function resolveTargetVoiceId(
   deps?: TranslationAdapterDeps
 ): string {
   const defaultVoice = GRADIUM_TARGET_VOICES[options.targetLanguage];
-  if (!defaultVoice) {
+  const explicitOverride =
+    options.voiceId ??
+    deps?.targetVoices?.[options.targetLanguage] ??
+    config.gradiumVoices?.[options.targetLanguage];
+  if (!defaultVoice && explicitOverride === undefined) {
     throw new ProviderError(
       'TRANSLATION_INVALID_OPTIONS',
       `Unsupported targetLanguage for Gradium S2S: ${String(options.targetLanguage)}`
     );
   }
-
-  const explicitOverride =
-    options.voiceId ??
-    deps?.targetVoices?.[options.targetLanguage] ??
-    config.gradiumVoices?.[options.targetLanguage];
 
   if (explicitOverride !== undefined) {
     const trimmed = typeof explicitOverride === 'string' ? explicitOverride.trim() : '';
@@ -128,7 +128,7 @@ function resolveTargetVoiceId(
     return trimmed;
   }
 
-  return defaultVoice;
+  return defaultVoice as string;
 }
 
 function detachAndCloseSocket(sock: WebSocketLike | null | undefined): void {

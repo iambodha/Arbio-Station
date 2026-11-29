@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import type { TranscriptItem, SupervisorResult } from '@arbio-station/voice-protocol';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
-import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64 } from '../../packages/core/src/testing/fakes';
+import { createFakeContext, createFakeProviders, SYNTHETIC_UNIT, pcmBase64 } from '../../packages/core/src/testing/fakes';
 import { connectTranscription } from '../../packages/providers/src/transcription';
 
 class GradiumWire extends EventEmitter {
@@ -20,7 +20,7 @@ class GradiumWire extends EventEmitter {
 
 function setup(caps:Parameters<typeof createFakeProviders>[0]={}) {
   const providers=createFakeProviders(caps);
-  const controller=new SessionController({providers,context:createFakeContext(),persistence:new MemoryPersistence(),unitId:DEMO_UNIT,webOrigin:'http://localhost:5173'});
+  const controller=new SessionController({providers,context:createFakeContext(),persistence:new MemoryPersistence(),unitId:SYNTHETIC_UNIT,webOrigin:'http://localhost:5173'});
   return {providers,controller};
 }
 

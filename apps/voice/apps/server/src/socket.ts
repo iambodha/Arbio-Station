@@ -3,18 +3,16 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import {
   clientCommandSchema,
-  type CaseDraftSnapshot,
   type ClientCommand,
   type ExecutionTraceStep,
-  type GuestTicketStatusView,
   type Guidance,
   type Role,
   type ScreenCard,
-  type ServerEvent
+  type ServerEvent,
+  type TicketProposal
 } from '@arbio-station/voice-protocol';
 import { can, isSafeId, LIMITS, SessionError, type OutboundAudio, type RuntimeSink, type SessionController } from '@arbio-station/core';
 import { clientKey, hostAllowed, originAllowed, RateLimiter, type OriginPolicy } from './guards';
-import { sanitizeDraftForGuest } from './v2t';
 
 export interface SocketHubOptions {
   controller: SessionController;
@@ -23,6 +21,12 @@ export interface SocketHubOptions {
   heartbeatMs?: number;
   maxPayloadBytes?: number;
   onRuntimeTrace?: (sessionId: string, step: ExecutionTraceStep) => void;
+  /** Applied to every trace step before it reaches a staff socket (storage code guard). */
+  redactTrace?: (sessionId: string, step: ExecutionTraceStep) => ExecutionTraceStep;
+  /** Current ticket proposals of a session (sent to each socket when it becomes ready). */
+  proposals?: (sessionId: string) => TicketProposal[];
+  /** The guest tapped Send / Not now on a proposal card (CONTRACTS.md §3b). */
+  onProposalAnswer?: (sessionId: string, proposalId: string, confirm: boolean) => { ok: boolean; code?: string };
   warn?: (message: string) => void;
 }
 
@@ -96,8 +100,6 @@ export class SocketHub implements RuntimeSink {
             guidance: (id, guidance) => this.guidance(id, guidance),
             audio: (id, audio) => this.audio(id, audio),
             stopped: (id, epoch, recipients) => this.stopped(id, epoch, recipients),
-            caseDraft: (id, draft) => this.caseDraft(id, draft),
-            ticketStatus: (id, tickets) => this.ticketStatus(id, tickets),
             trace: (id, step) => {
               try { options.onRuntimeTrace?.(id, step); } catch { /* trace observers must never disrupt runtime */ }
               this.trace(id, step);
@@ -289,6 +291,8 @@ export class SocketHub implements RuntimeSink {
     const payload = this.snapshotPayload(client.sessionId, role);
     if (this.admitDirectSnapshot(client.sessionId, payload)) this.sendRaw(client, payload);
     else this.snapshotChanged(client.sessionId);
+    // A reconnecting guest sees the card it was answering (and staff see what is pending).
+    for (const proposal of this.options.proposals?.(client.sessionId) ?? []) this.send(client, { type: 'ticket_proposal', proposal });
     if (role !== 'operator') void this.controller.runtime(client.sessionId).participantJoined();
   }
 
@@ -342,6 +346,13 @@ export class SocketHub implements RuntimeSink {
         if (!valid || !this.controller.store.setDelivery(id, command.itemId, delivery, role)) {
           this.error(client, 'invalid_playback', 'Playback claim does not match an item delivered to this participant.', 500);
         }
+        return;
+      }
+      case 'ticket_proposal_answer': {
+        // Only the guest decides what is sent to the Arbio team; staff and operators cannot answer.
+        if (role !== 'guest') { this.error(client, 'forbidden', 'Only the guest can answer a ticket proposal.'); return; }
+        const answered = this.options.onProposalAnswer?.(id, command.proposalId, command.confirm) ?? { ok: false, code: 'unavailable' };
+        if (!answered.ok) this.error(client, answered.code ?? 'proposal_not_waiting', 'That proposal is not waiting for an answer.');
         return;
       }
       case 'signal': {
@@ -542,27 +553,10 @@ export class SocketHub implements RuntimeSink {
     }
   }
 
-  /** Live case draft updates: strictly sanitized for guests, full staff details for human/operator. */
-  caseDraft(sessionId: string, draft: CaseDraftSnapshot): void {
-    let guestPayload: string | undefined;
-    let staffPayload: string | undefined;
-    for (const client of this.clientsFor(sessionId)) {
-      if (client.role === 'guest') {
-        guestPayload ??= JSON.stringify({ type: 'case_draft', draft: sanitizeDraftForGuest(draft) } satisfies ServerEvent);
-        this.sendRaw(client, guestPayload);
-      } else {
-        staffPayload ??= JSON.stringify({ type: 'case_draft', draft } satisfies ServerEvent);
-        this.sendRaw(client, staffPayload);
-      }
-    }
-  }
-
-  /** Strictly guest-visible ticket status updates broadcast to all ready participants of a session. */
-  ticketStatus(sessionId: string, tickets: GuestTicketStatusView[]): void {
-    const payload = JSON.stringify({ type: 'ticket_status', tickets } satisfies ServerEvent);
-    for (const client of this.clientsFor(sessionId)) {
-      this.sendRaw(client, payload);
-    }
+  /** Ticket proposal status (guest-safe text): to the guest and to staff watching the session. */
+  ticketProposal(sessionId: string, proposal: TicketProposal): void {
+    const payload = JSON.stringify({ type: 'ticket_proposal', proposal } satisfies ServerEvent);
+    for (const client of this.clientsFor(sessionId)) this.sendRaw(client, payload);
   }
 
   /**
@@ -573,7 +567,7 @@ export class SocketHub implements RuntimeSink {
     let payload: string | undefined;
     for (const client of this.clientsFor(sessionId)) {
       if (client.role !== 'operator' && client.role !== 'human') continue;
-      payload ??= JSON.stringify({ type: 'trace', step } satisfies ServerEvent);
+      payload ??= JSON.stringify({ type: 'trace', step: this.options.redactTrace ? this.options.redactTrace(sessionId, step) : step } satisfies ServerEvent);
       this.sendRaw(client, payload);
     }
   }

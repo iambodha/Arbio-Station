@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type {
-  AudioInput, CaseDraftSnapshot, ConversationMode, ExecutionTraceStep, GuestTicketStatusView, Guidance, Language, ProviderCallbacks, ProviderHealth, ScreenCard, SourceReference,
+  AudioInput, ConversationMode, ExecutionTraceStep, Guidance, Language, ProviderCallbacks, ProviderHealth, ScreenCard, SourceReference,
   SupervisorResult, TranscriptionConnection, TranscriptItem, TranslationConnection, VoiceConnection, VoiceContextResult, VoiceToolRequest, VoiceToolResult
 } from '@arbio-station/voice-protocol';
 import { languageSchema } from '@arbio-station/voice-protocol';
@@ -22,10 +22,6 @@ export interface RuntimeSink {
   audio(sessionId: string, audio: OutboundAudio): void;
   /** `recipients` omitted means every participant (mode change / operator stop). */
   stopped(sessionId: string, modeEpoch: number, recipients?: SourceRole[]): void;
-  /** Live editable guest case draft snapshot (must be guest-sanitized for guest sockets). */
-  caseDraft?(sessionId: string, draft: CaseDraftSnapshot): void;
-  /** Strictly guest-visible ticket status updates. */
-  ticketStatus?(sessionId: string, tickets: GuestTicketStatusView[]): void;
   /** Real-time AI execution trace steps (staff/operator ONLY; never sent to guest sockets). */
   trace?(sessionId: string, step: ExecutionTraceStep): void;
 }
@@ -239,31 +235,71 @@ interface PendingVoiceToolCall {
 interface LookupBudget { windowStart: number; inWindow: number; total: number; logged: number; seen: Set<string> }
 
 /**
- * Fixed guest-safe reply templates for the text/demo path. Private supervisor guidance text is
+ * Fixed guest-safe reply templates for typed text answered by the live supervisor. Private supervisor guidance text is
  * never copied to the guest; only these templates and approved speakable source excerpts are.
  */
 export const GUEST_REPLY: Record<'unconfirmed' | 'clarify' | 'fromSource' | 'onScreen', Record<Language, string>> = {
   unconfirmed: {
     en: 'I cannot confirm that from the approved house information yet.',
     de: 'Das kann ich anhand der freigegebenen Hausinformationen noch nicht bestätigen.',
-    fr: 'Je ne peux pas encore le confirmer à partir des informations approuvées du logement.'
+    fr: 'Je ne peux pas encore le confirmer à partir des informations approuvées du logement.',
+    it: 'Non posso ancora confermarlo dalle informazioni approvate sull’alloggio.'
   },
   clarify: {
     en: 'Could you tell me a little more about that?',
     de: 'Können Sie mir dazu bitte etwas mehr sagen?',
-    fr: 'Pouvez-vous m’en dire un peu plus, s’il vous plaît ?'
+    fr: 'Pouvez-vous m’en dire un peu plus, s’il vous plaît ?',
+    it: 'Può dirmi qualcosa in più, per favore?'
   },
   fromSource: {
     en: 'The approved house information says:',
     de: 'In den freigegebenen Hausinformationen steht:',
-    fr: 'Les informations approuvées du logement indiquent :'
+    fr: 'Les informations approuvées du logement indiquent :',
+    it: 'Le informazioni approvate sull’alloggio dicono:'
   },
   onScreen: {
     en: 'I found this in the approved house information; it is shown on your screen.',
     de: 'Ich habe das in den freigegebenen Hausinformationen gefunden; es wird auf Ihrem Bildschirm angezeigt.',
-    fr: 'J’ai trouvé cela dans les informations approuvées du logement ; c’est affiché sur votre écran.'
+    fr: 'J’ai trouvé cela dans les informations approuvées du logement ; c’est affiché sur votre écran.',
+    it: 'L’ho trovato nelle informazioni approvate sull’alloggio; lo vedi sullo schermo.'
   }
 };
+
+/**
+ * Said when there is no live assistant to answer typed text (Google not configured, or the
+ * supervisor failed). Never a scripted reply posing as the AI.
+ */
+export const ASSISTANT_UNAVAILABLE: Record<Language, string> = {
+  en: 'The Arbio Station assistant is not available right now, so I cannot answer this. You can still report a problem in the app. In an emergency, call 112.',
+  de: 'Der Arbio Station Assistent ist gerade nicht verfügbar, daher kann ich das nicht beantworten. Sie können ein Problem trotzdem in der App melden. Im Notfall rufen Sie 112 an.',
+  fr: "L'assistant Arbio Station n'est pas disponible pour le moment, je ne peux donc pas répondre. Vous pouvez toujours signaler un problème dans l'application. En cas d'urgence, appelez le 112.",
+  it: "L'assistente Arbio Station non è disponibile in questo momento, quindi non posso rispondere. Puoi comunque segnalare un problema nell'app. In caso di emergenza chiama il 112."
+};
+
+/** Applies a text guard to every string in a JSON-like value (bytes and non-strings pass through). */
+export function guardDeep<T>(value: T, guard: (text: string) => string, depth = 0): T {
+  if (typeof value === 'string') return guard(value) as T;
+  if (depth > 12 || value === null || typeof value !== 'object' || value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) return value.map(item => guardDeep(item, guard, depth + 1)) as T;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = guardDeep(item, guard, depth + 1);
+  return out as T;
+}
+
+/** Wraps a voice connection so every text path to the model passes the guard. Audio is untouched. */
+export function guardVoiceConnection(conn: VoiceConnection, guard: (text: string) => string): VoiceConnection {
+  const wrapped: VoiceConnection = {
+    sendAudio: frame => conn.sendAudio(frame),
+    sendText: text => conn.sendText(guard(text)),
+    guide: guidance => conn.guide(guardDeep(guidance, guard)),
+    interrupt: () => conn.interrupt(),
+    close: () => conn.close()
+  };
+  if (conn.provideContext) wrapped.provideContext = (id, result) => conn.provideContext!(id, guardDeep(result, guard));
+  if (conn.provideToolResult) wrapped.provideToolResult = (id, result) => conn.provideToolResult!(id, guardDeep(result, guard));
+  if (conn.restoreContext) wrapped.restoreContext = items => conn.restoreContext!(guardDeep(items, guard));
+  return wrapped;
+}
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -293,6 +329,8 @@ export function guestReply(decision: Pick<GateDecision, 'guidance' | 'speakable'
   if (g.status === 'applied' && g.action === 'clarify') return { text: GUEST_REPLY.clarify[language], sourceIds: [] };
   return { text: GUEST_REPLY.unconfirmed[language], sourceIds: [] };
 }
+
+const NO_GUIDANCE: SupervisorResult = { action: 'wait', text: '', sourceIds: [], uncertainties: ['No live supervisor; no guidance.'] };
 
 const safe = (value: string, max = 200): string => value.replace(/[\r\n\t]+/g, ' ').slice(0, max);
 
@@ -349,6 +387,9 @@ export class SessionRuntime {
    */
   private readonly providedSources = new Map<number, Set<string>>();
   private lastVoiceActivityAt = 0;
+  /** Last generated assistant audio chunk (to deliver application notices between utterances). */
+  private lastAssistantAudioAt = 0;
+  private readonly noticeTimers = new Set<NodeJS.Timeout>();
   private missedVadTimer: NodeJS.Timeout | null = null;
   /** Test/diagnostic counters; contain no content. */
   readonly stats = {
@@ -389,7 +430,7 @@ export class SessionRuntime {
     return [...merged.values()];
   }
 
-  isDemo(): boolean {
+  providersIncomplete(): boolean {
     const caps = this.providers.capabilities;
     return !(caps.voice && caps.supervisor && caps.transcription);
   }
@@ -651,12 +692,12 @@ export class SessionRuntime {
     const label = 'Arbio Station voice';
     if (!this.providers.capabilities.voice) {
       this.health.set('voice', { id: 'voice', label, configured: false, state: 'unconfigured' });
-      this.resourceGap('voice', 'Arbio Station voice not configured; guest audio is not answered (typed demo replies only).', guest.id);
+      this.resourceGap('voice', 'Arbio Station voice not configured; the assistant is unavailable and guest audio is not answered.', guest.id);
       return;
     }
     const slot = this.newSlot<VoiceConnection>('voice', 'guest', guest.id, record.modeEpoch);
     this.voice = slot;
-    await this.connectSlot(slot, label, cb => this.providers.connectVoice(record.language, slot.epoch, cb), conn => {
+    await this.connectSlot(slot, label, cb => this.providers.connectVoice(record.language, slot.epoch, cb).then(conn => this.guarded(conn)), conn => {
       // Seed only observable public conversation (the guest's own view), including intervening
       // human turns, before any guest frame/text reaches the new connection. Private guidance,
       // operator notices, superseded revisions and guest→human renditions are not in that view.
@@ -887,6 +928,8 @@ export class SessionRuntime {
     this.supervisorPending = null;
     this.replyOwed = false;
     this.clearMissedVadTimer();
+    for (const timer of this.noticeTimers) clearTimeout(timer);
+    this.noticeTimers.clear();
     this.dropLookups(() => true, 'shutdown');
     this.lookupBudgets.clear();
     this.providedSources.clear();
@@ -1228,6 +1271,7 @@ export class SessionRuntime {
   }
 
   private onProviderAudio(slot: Slot<unknown>, audio: { pcm: Uint8Array; sampleRate: number; modeEpoch: number; recipient: SourceRole; source: 'arbio-station' | 'translation'; itemId?: string }): void {
+    if (slot.kind === 'voice') this.lastAssistantAudioAt = this.now();
     const record = this.record();
     if (!this.isLive(slot) || !record || record.status !== 'active') { this.stats.staleOutputsDropped += 1; return; }
     if (slot.kind === 'stt') return;
@@ -1419,7 +1463,7 @@ export class SessionRuntime {
     });
     // Only the session's own unit is searched; a synchronous throw is a repository error too.
     const search = Promise.resolve()
-      .then(() => this.context.repository.search(query, unitId))
+      .then(() => this.context.repository.search(query, unitId, this.sessionId))
       .then(sources => ({ sources: sources as unknown }), () => 'failed' as const);
     let outcome: { sources: unknown } | 'failed' | 'timeout' | 'aborted';
     try { outcome = await Promise.race([search, timedOut, aborted]); } finally { if (timer) clearTimeout(timer); }
@@ -1960,6 +2004,40 @@ export class SessionRuntime {
     return [...new Set(claimed)].filter(id => provided.has(id)).slice(0, LIMITS.maxSourceIdsPerItem);
   }
 
+  // ---- application notices to the live model --------------------------------------------
+
+  /**
+   * Gives the live model an application notice as a turn (e.g. the real ticket id), so it says it
+   * in the guest's language. Delivered between utterances: it waits until assistant audio has been
+   * quiet for a moment (at most `maxWaitMs`), so it never cuts the assistant off mid-sentence.
+   * Returns false when there is no live voice in AI mode (the caller writes a transcript line instead).
+   */
+  notifyModel(text: string, options: { quietMs?: number; maxWaitMs?: number; pollMs?: number } = {}): boolean {
+    if (!this.voiceLive()) return false;
+    const quietMs = options.quietMs ?? 1_200;
+    const deadline = this.now() + (options.maxWaitMs ?? 15_000);
+    const attempt = (): void => {
+      const voice = this.voice;
+      if (!this.voiceLive() || !voice?.conn) return;
+      if (this.now() - this.lastAssistantAudioAt < quietMs && this.now() < deadline) {
+        const timer = setTimeout(() => { this.noticeTimers.delete(timer); attempt(); }, options.pollMs ?? 300);
+        timer.unref?.();
+        this.noticeTimers.add(timer);
+        return;
+      }
+      try { voice.conn.sendText(text); this.log('model_notice', 'system'); }
+      catch { this.onProviderError(voice, { code: 'send_failed', message: 'Voice rejected a notice.' }); }
+    };
+    attempt();
+    return true;
+  }
+
+  private voiceLive(): boolean {
+    const record = this.record();
+    const voice = this.voice;
+    return Boolean(record && record.status === 'active' && !this.ended && record.mode === 'ai' && voice?.conn && this.isLive(voice));
+  }
+
   // ---- supervisor -------------------------------------------------------------------------
 
   private requestGuidance(input: { role: SourceRole; text: string; triggerItemId?: string; reply: boolean }): void {
@@ -1993,7 +2071,7 @@ export class SessionRuntime {
     const traceId = `trc_sup_${++this.traceSeq}`;
     let sources: SourceReference[] = [];
     try {
-      sources = (await withTimeout(this.context.repository.search(request.text, record.unitId), LIMITS.supervisorTimeoutMs, 'context'))
+      sources = (await withTimeout(this.context.repository.search(request.text, record.unitId, this.sessionId), LIMITS.supervisorTimeoutMs, 'context'))
         .filter(source => source.unitId === record.unitId).slice(0, 20);
     } catch {
       this.log('context_unavailable', 'system');
@@ -2012,9 +2090,11 @@ export class SessionRuntime {
       summary: `Evaluating ${request.role} turn against ${sources.length} source(s)…`,
       input: supervisorTraceInput
     });
-    const snapshot = buildSnapshot(record, 'operator', this.providerHealth(), this.isDemo());
-    const input = { session: snapshot, role: request.role, text: request.text, sources };
+    const snapshot = buildSnapshot(record, 'operator', this.providerHealth(), this.providersIncomplete());
+    // Everything the supervisor model sees passes the code guard too.
+    const input = this.guardText({ session: snapshot, role: request.role, text: request.text, sources });
     let result: SupervisorResult | unknown;
+    // No live supervisor means no guidance at all: nothing scripted stands in for the model.
     let simulated = !this.providers.capabilities.supervisor;
     if (this.providers.capabilities.supervisor) {
       try {
@@ -2022,10 +2102,10 @@ export class SessionRuntime {
       } catch {
         this.log('supervisor_failed', 'provider');
         simulated = true;
-        result = this.safeLocal(input);
+        result = NO_GUIDANCE;
       }
     } else {
-      result = this.safeLocal(input);
+      result = NO_GUIDANCE;
     }
     if (this.ended) {
       const completedMs = this.now();
@@ -2087,6 +2167,15 @@ export class SessionRuntime {
       if (this.supervisorPending) this.supervisorPending.reply = true;
       else this.replyOwed = true;
     }
+    if (request.reply && simulated && current.status === 'active' && current.mode === 'ai') {
+      // Typed text with no live assistant to answer it: say so plainly, once per message.
+      const unavailable = this.store.appendTranscript(this.sessionId, {
+        participantId: 'arbio-station', role: 'arbio-station', kind: 'notice', language: current.language, text: ASSISTANT_UNAVAILABLE[current.language],
+        sourceIds: [], delivery: 'generated', recipient: 'guest', provider: 'arbio-station-core', modeEpoch: current.modeEpoch, final: true
+      });
+      if (unavailable) this.emitSpeechTrace(unavailable);
+      return;
+    }
     if (decision.guidance.status !== 'applied' || current.status !== 'active') return;
     if (decision.card) this.store.addCard(this.sessionId, decision.card);
     if (current.mode !== 'ai') return;
@@ -2101,13 +2190,21 @@ export class SessionRuntime {
       const reply = guestReply(decision, current.language);
       const replyItem = this.store.appendTranscript(this.sessionId, {
         participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: current.language, text: reply.text, sourceIds: reply.sourceIds,
-        delivery: 'generated', recipient: 'guest', provider: simulated ? 'local-demo' : 'supervisor-text', modeEpoch: current.modeEpoch, final: true
+        delivery: 'generated', recipient: 'guest', provider: 'supervisor-text', modeEpoch: current.modeEpoch, final: true
       });
       if (replyItem) this.emitSpeechTrace(replyItem);
     }
   }
 
-  private safeLocal(input: Parameters<ContextPort['buildLocalGuidance']>[0]): unknown {
-    try { return this.context.buildLocalGuidance(input); } catch { return { action: 'wait', text: '', sourceIds: [], uncertainties: ['Local guidance unavailable.'] }; }
+  /** Code guard for model-bound values (identity when the context port has none). */
+  private guardText<T>(value: T): T {
+    const guard = this.context.guardModelText;
+    if (!guard) return value;
+    return guardDeep(value, text => guard(this.sessionId, text));
+  }
+
+  private guarded(conn: VoiceConnection): VoiceConnection {
+    const guard = this.context.guardModelText;
+    return guard ? guardVoiceConnection(conn, text => guard(this.sessionId, text)) : conn;
   }
 }

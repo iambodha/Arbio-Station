@@ -230,6 +230,8 @@ export interface RecorderOptions {
   now?: () => number;
   patchIntervalMs?: number;
   maxPendingBytes?: number;
+  /** Storage code guard for transcript text written to disk (codes and Wi-Fi password withheld). */
+  redact?: (sessionId: string, text: string) => string;
 }
 
 /** Structural view of the controller the recorder observes (ends and stop events). */
@@ -250,6 +252,7 @@ export class SessionRecorder {
   private readonly log: (message: string) => void;
   private readonly warn: (message: string) => void;
   private readonly now: () => number;
+  private readonly redact: (sessionId: string, text: string) => string;
   private readonly maxPendingBytes: number;
   private readonly timer: NodeJS.Timeout;
   private unsubscribe: (() => void) | null = null;
@@ -261,6 +264,7 @@ export class SessionRecorder {
     this.log = options.log ?? (() => undefined);
     this.warn = options.warn ?? (() => undefined);
     this.now = options.now ?? Date.now;
+    this.redact = options.redact ?? ((_sessionId, text) => text);
     this.maxPendingBytes = options.maxPendingBytes ?? DEFAULT_MAX_PENDING_BYTES;
     this.timer = setInterval(() => { for (const recording of this.sessions.values()) guard(this.warn, () => recording.patch()); }, options.patchIntervalMs ?? DEFAULT_PATCH_INTERVAL_MS);
     this.timer.unref();
@@ -327,7 +331,7 @@ export class SessionRecorder {
         const rec = current();
         if (!rec) return base.connectVoice(language, modeEpoch, callbacks);
         guard(this.warn, () => rec.timeline('voice_connect', { modeEpoch, language }));
-        const conn = await base.connectVoice(language, modeEpoch, this.tapVoiceCallbacks(rec, callbacks));
+        const conn = await base.connectVoice(language, modeEpoch, this.tapVoiceCallbacks(rec, callbacks, sessionId));
         return this.tapVoiceConnection(rec, conn, modeEpoch);
       },
       connectTranscription: (options, callbacks) => {
@@ -336,7 +340,7 @@ export class SessionRecorder {
         return base.connectTranscription(options, {
           ...callbacks,
           onTranscript: item => {
-            if (item.final) guard(this.warn, () => rec.event('transcript', { source: 'gradium', role: options.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: true, text: item.text }));
+            if (item.final) guard(this.warn, () => rec.event('transcript', { source: 'gradium', role: options.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: true, text: this.redact(sessionId, item.text) }));
             callbacks.onTranscript(item);
           }
         });
@@ -351,7 +355,7 @@ export class SessionRecorder {
   }
 
   /** Optional callbacks stay absent when absent: their presence configures the provider (tools). */
-  private tapVoiceCallbacks(rec: SessionRecording, callbacks: ProviderCallbacks): ProviderCallbacks {
+  private tapVoiceCallbacks(rec: SessionRecording, callbacks: ProviderCallbacks, sessionId: string): ProviderCallbacks {
     const warn = this.warn;
     const tapped: ProviderCallbacks = {
       ...callbacks,
@@ -361,7 +365,7 @@ export class SessionRecorder {
       },
       onTranscript: item => {
         guard(warn, () => {
-          rec.event('transcript', { source: 'gemini', role: item.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: item.final, delivery: item.delivery, text: item.text });
+          rec.event('transcript', { source: 'gemini', role: item.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: item.final, delivery: item.delivery, text: this.redact(sessionId, item.text) });
           // The provider finalises the Arbio Station caption on turnComplete (or output-transcript finished);
           // ProviderCallbacks carries no separate turn-complete signal.
           if (item.role === 'arbio-station' && item.final) rec.timeline('turnComplete', { modeEpoch: item.modeEpoch, delivery: item.delivery, inferredFrom: 'final_output_transcript' });

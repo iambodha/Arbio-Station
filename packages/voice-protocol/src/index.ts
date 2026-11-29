@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { CaseDraftSnapshot, ExecutionTraceStep, GuestTicketStatusView } from './cases.js';
 
-export const languageSchema = z.enum(['en', 'de', 'fr']);
+/** Guest and support languages. The guest app sends `it` too (docs/product/BRIEF.md, Agent D). */
+export const languageSchema = z.enum(['en', 'de', 'fr', 'it']);
 export type Language = z.infer<typeof languageSchema>;
 export const modeSchema = z.enum(['ai', 'direct', 'translated']);
 export type ConversationMode = z.infer<typeof modeSchema>;
@@ -34,19 +35,36 @@ export interface SessionSnapshot {
   mode: ConversationMode; modeEpoch: number; version: number;
   language: Language; humanLanguage: Language; transport: 'local' | 'vonage';
   participants: Participant[]; transcript: TranscriptItem[]; cards: ScreenCard[];
-  gaps: CoverageGap[]; providers: ProviderHealth[]; demo: boolean;
+  gaps: CoverageGap[]; providers: ProviderHealth[];
+  /** True when voice, supervisor or transcription is not configured (the assistant says it is unavailable; nothing is simulated). Legacy name. */
+  demo: boolean;
 }
 export interface SessionAccess { guest: string; human: string; operator: string; }
 export interface SessionCreated { session: SessionSnapshot; tokens: SessionAccess; links: Record<Role, string>; }
 export interface RoomCredentials { provider: 'local' | 'vonage'; applicationId?: string; sessionId?: string; token?: string; }
 export const unitIdParamSchema = z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/i);
+/**
+ * `POST /voice/api/sessions` (CONTRACTS.md §3). A guest token is REQUIRED: the voice server checks it
+ * with `GET /guest/stay` on the API (401 refuses) and takes the reservation and unit from the API,
+ * never from the body. `unitId` is accepted for older clients and only cross-checked.
+ */
 export const createSessionSchema = z.object({
+  guestToken: z.string().min(16).max(4096),
   language: languageSchema.default('en'),
   humanLanguage: languageSchema.default('de'),
   transport: z.enum(['local', 'vonage']).default('local'),
-  unitId: unitIdParamSchema.optional(),
-  reservationId: z.string().min(1).max(120).optional()
+  unitId: unitIdParamSchema.optional()
 }).strict();
+export type CreateSessionInput = z.infer<typeof createSessionSchema>;
+/** `POST /voice/api/sessions/:sessionId/operator` body: the staff join grant from `POST /conversations/:id/join`. */
+export const operatorGrantRequestSchema = z.object({ grant: z.string().min(20).max(4096) }).strict();
+/**
+ * Answer to a verified grant. `operatorToken` watches and steers (mode, end); `humanToken` is the
+ * staff member's own media seat for take over (direct/translated). Both work for that session only.
+ */
+export interface OperatorAccess { operatorToken: string; humanToken: string; expiresAt: string; }
+/** What the guest app gets back from session creation: its own token only, never staff tokens. */
+export interface GuestSessionCreated { session: SessionSnapshot; tokens: { guest: string }; links: { guest: string }; verification: 'verified'; }
 export const audioFrameSchema = z.object({ type: z.literal('audio'), pcm: z.string().max(100_000), sampleRate: z.union([z.literal(16000), z.literal(24000)]), sequence: z.number().int().nonnegative(), modeEpoch: z.number().int().nonnegative() }).strict();
 export const clientCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('authenticate'), token: z.string().min(16).max(256) }).strict(),
@@ -81,8 +99,11 @@ export type ServerEvent =
   | { type: 'snapshot'; session: SessionSnapshot }
   | { type: 'ticket_proposal'; proposal: TicketProposal }
   | { type: 'guidance'; guidance: Guidance }
+  /** @deprecated Never sent since v1 (local drafts are gone); kept until voice-client drops its handler. */
   | { type: 'case_draft'; draft: CaseDraftSnapshot }
+  /** @deprecated Never sent since v1 (local ticket ids are gone); use `ticket_proposal` and `/guest/tickets`. */
   | { type: 'ticket_status'; tickets: GuestTicketStatusView[] }
+  /** Execution trace for operators only (never guests). */
   | { type: 'trace'; step: ExecutionTraceStep }
   | { type: 'audio'; pcm: string; sampleRate: number; modeEpoch: number; itemId?: string; recipient: 'guest' | 'human'; source: 'arbio-station' | 'translation' }
   | { type: 'signal'; from: 'guest' | 'human'; data: unknown }
@@ -135,12 +156,18 @@ export interface ProviderConfig {
   systemOneUrl?: string; systemOneApiKey?: string; systemOneModel?: string;
   voiceName?: string; voiceTemperature?: number; liveApiVersion?: 'v1alpha' | 'v1beta';
   gradiumApiKey?: string; gradiumUrl?: string; vonageApplicationId?: string;
+  /** Gradium S2S target voices by language (overrides the built-in catalog voices). */
+  gradiumVoices?: Partial<Record<Language, string>>;
   vonagePrivateKey?: string; publicBaseUrl: string; qontextApiKey?: string;
   qontextApiUrl?: string; tavilyApiKey?: string;
 }
 export interface DocumentDisclosure { maySpeak: boolean; mayDisplay: boolean; }
 export interface KnowledgeDocument { id: string; title: string; unitId: string; version: string; kind: 'house' | 'history'; pages: { page: number; text: string }[]; approved: boolean; createdAt: string; disclosure?: DocumentDisclosure; }
-export interface ContextRepository { search(query: string, unitId: string): Promise<SourceReference[]>; list(unitId: string): Promise<KnowledgeDocument[]>; ingestPdf(bytes: Uint8Array, input: { title: string; unitId: string }): Promise<KnowledgeDocument>; approve(id: string, unitId: string, disclosure?: DocumentDisclosure): Promise<KnowledgeDocument>; }
+/**
+ * Guest-scoped apartment facts for one session. In v1 the voice server answers it from the Arbio API
+ * with the session's guest token (`/guest/guide`, `/guest/stay`); without a verified guest it is empty.
+ */
+export interface ContextRepository { search(query: string, unitId: string, sessionId?: string): Promise<SourceReference[]>; }
 export interface SupervisorInput { session: SessionSnapshot; role: 'guest' | 'human'; text: string; sources: SourceReference[]; }
 export interface SupervisorResult { action: Guidance['action']; text: string; sourceIds: string[]; uncertainties: string[]; screenCard?: ScreenCard; }
 export * from './cases.js';

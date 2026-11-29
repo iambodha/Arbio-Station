@@ -1,48 +1,75 @@
-import { createServer } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import type { ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-station/voice-protocol';
+import type { GuestSessionCreated, OperatorAccess, ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-station/voice-protocol';
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
-import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64, wifiSource, type FakeProviders } from '../../../packages/core/src/testing/fakes';
+import { createFakeProviders, pcmBase64, wifiSource, type FakeProviders } from '../../../packages/core/src/testing/fakes';
 import { createArbioStationServer, type ArbioStationServer } from './app';
+import { createArbioApi } from './arbio/api';
 import { capabilitiesFrom, GRADIUM_S2S_MODEL, loadServerConfig, providerConfigFrom } from './config';
+import { signGrant } from './grants';
+import { createVoiceServices } from './services';
+import { createFakeArbioApi, GUEST_TOKEN, listenInTestRange, OTHER_GUEST_TOKEN, TEST_GRANT_SECRET, TEST_INTAKE_SECRET, TEST_UNIT } from './testing/fakeArbioApi';
 
-const ORIGIN = 'http://localhost:5173';
+const ORIGIN = 'http://localhost:4000';
+const RANGE_HOSTS = Array.from({ length: 100 }, (_, i) => `127.0.0.1:${28_000 + i}`);
 const running: ArbioStationServer[] = [];
-afterEach(async () => { for (const app of running.splice(0)) await app.close(); });
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const app of running.splice(0)) await app.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      probe.close(() => resolve(port));
-    });
-  });
-}
+const grantFor = (sessionId: string, claims: Record<string, unknown> = {}, secret = TEST_GRANT_SECRET): string =>
+  signGrant({ sub: 'stf-anna', name: 'Anna Ops', sid: sessionId, cid: sessionId, aud: 'voice-operator', exp: Math.floor(Date.now() / 1000) + 600, ...claims }, secret);
 
-async function start(caps: Parameters<typeof createFakeProviders>[0] = {}) {
+async function start(caps: Parameters<typeof createFakeProviders>[0] = {}, options: { grantSecret?: string | null } = {}) {
   const providers = createFakeProviders(caps);
-  const context = createFakeContext();
-  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: ORIGIN });
-  const port = await freePort();
-  const app = createArbioStationServer({ controller, allowedOrigins: [ORIGIN], allowedHosts: [`127.0.0.1:${port}`], authTimeoutMs: 300 });
+  const fakeApi = createFakeArbioApi();
+  const outboxDir = mkdtempSync(joinPath(tmpdir(), 'voice-app-outbox-'));
+  dirs.push(outboxDir);
+  const services = createVoiceServices({
+    api: createArbioApi({ baseUrl: 'http://arbio-api.test', intakeSecret: TEST_INTAKE_SECRET, fetch: fakeApi.fetch }),
+    outboxDir,
+    ...(options.grantSecret === null ? {} : { grantSecret: options.grantSecret ?? TEST_GRANT_SECRET }),
+    conversationDebounceMs: 20,
+    transcriptWaitMs: 50
+  });
+  const controller = new SessionController({ providers, context: services.context, persistence: new MemoryPersistence(), unitId: 'unassigned', webOrigin: ORIGIN });
+  services.attach(controller);
+  const app = createArbioStationServer({ controller, services, allowedOrigins: [ORIGIN], allowedHosts: RANGE_HOSTS, authTimeoutMs: 300 });
   running.push(app);
-  await new Promise<void>(resolve => app.server.listen(port, '127.0.0.1', () => resolve()));
+  const port = await listenInTestRange(app.server);
   const base = `http://127.0.0.1:${port}`;
   const api = (path: string, init: RequestInit & { token?: string } = {}) => {
     const headers = new Headers(init.headers);
     if (init.token) headers.set('authorization', `Bearer ${init.token}`);
     return fetch(`${base}${path}`, { ...init, headers });
   };
-  const create = async (body: object = {}): Promise<SessionCreated> => {
-    const res = await api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN }, body: JSON.stringify(body) });
+  const json = { 'content-type': 'application/json', origin: ORIGIN };
+  const createGuest = async (body: object = {}, guestToken = GUEST_TOKEN): Promise<GuestSessionCreated> => {
+    const res = await api('/api/sessions', { method: 'POST', headers: json, body: JSON.stringify({ guestToken, ...body }) });
     expect(res.status).toBe(201);
-    return res.json() as Promise<SessionCreated>;
+    return res.json() as Promise<GuestSessionCreated>;
   };
-  return { providers, context, controller, port, base, api, create };
+  const join = async (sessionId: string): Promise<OperatorAccess> => {
+    const res = await api(`/api/sessions/${sessionId}/operator`, { method: 'POST', headers: json, body: JSON.stringify({ grant: grantFor(sessionId) }) });
+    expect(res.status).toBe(200);
+    return res.json() as Promise<OperatorAccess>;
+  };
+  /** A guest session plus the staff tokens a join grant gives (the shape older tests use). */
+  const create = async (body: object = {}): Promise<SessionCreated> => {
+    const guest = await createGuest(body);
+    const staff = await join(guest.session.id);
+    return {
+      session: guest.session,
+      tokens: { guest: guest.tokens.guest, human: staff.humanToken, operator: staff.operatorToken },
+      links: { guest: guest.links.guest, human: '', operator: '' }
+    };
+  };
+  return { providers, controller, services, fakeApi, port, base, api, create, createGuest, join, json };
 }
 
 class Client {
@@ -102,27 +129,77 @@ describe('HTTP API', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
   });
 
-  it('creates sessions with distinct high-entropy capabilities and fragment-only links', async () => {
-    const { create } = await start();
-    const created = await create({ language: 'fr', humanLanguage: 'de' });
-    const tokens = Object.values(created.tokens);
-    expect(new Set(tokens).size).toBe(3);
-    for (const token of tokens) expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    for (const role of ['guest', 'human', 'operator'] as const) {
-      const url = new URL(created.links[role]);
-      expect(url.search).not.toContain(created.tokens[role]);
-      expect(url.hash).toBe(`#token=${created.tokens[role]}`);
-      expect(url.searchParams.get('role')).toBe(role);
+  it('requires a guest token, checks it with the API and takes reservation and unit from the API', async () => {
+    const { api, json, createGuest, fakeApi, controller } = await start();
+    const post = (body: unknown) => api('/api/sessions', { method: 'POST', headers: json, body: JSON.stringify(body) });
+    expect((await post({ language: 'en' })).status).toBe(401);
+    expect((await post({ guestToken: 'not-a-known-guest-token-xxxx' })).status).toBe(401);
+    fakeApi.revoked.add(GUEST_TOKEN);
+    expect((await post({ guestToken: GUEST_TOKEN })).status).toBe(401);
+    fakeApi.revoked.clear();
+    const created = await createGuest({ language: 'it' });
+    expect(Object.keys(created.tokens)).toEqual(['guest']);
+    expect(Object.keys(created.links)).toEqual(['guest']);
+    expect(created.verification).toBe('verified');
+    expect(created.tokens.guest).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(created.session).toMatchObject({ language: 'it', unitId: TEST_UNIT, reservationId: 'rsv-0123456789ab', mode: 'ai' });
+    const record = controller.store.get(created.session.id)!;
+    expect(record).toMatchObject({ verification: 'guest_token', timeZone: 'Europe/Berlin', unitId: TEST_UNIT });
+    expect(fakeApi.calls.some(call => call.path === '/guest/stay' && call.headers.authorization === `Bearer ${GUEST_TOKEN}`)).toBe(true);
+    // The guest token never comes back, in the body or the snapshot.
+    expect(JSON.stringify(created)).not.toContain(GUEST_TOKEN);
+  });
+
+  it('refuses a unit the token does not cover, and answers 503 when the API is unreachable', async () => {
+    const { api, json, fakeApi } = await start();
+    const post = (body: unknown) => api('/api/sessions', { method: 'POST', headers: json, body: JSON.stringify(body) });
+    expect((await post({ guestToken: GUEST_TOKEN, unitId: 'unt-ffffffffffff' })).status).toBe(400);
+    fakeApi.down = true;
+    const res = await post({ guestToken: GUEST_TOKEN });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'upstream_unavailable' });
+  });
+
+  it('gives staff operator and human tokens for one session only, from a valid grant only', async () => {
+    const { api, json, createGuest, join } = await start();
+    const a = await createGuest();
+    const b = await createGuest({}, OTHER_GUEST_TOKEN);
+    const post = (id: string, grant: string) => api(`/api/sessions/${id}/operator`, { method: 'POST', headers: json, body: JSON.stringify({ grant }) });
+    expect((await post(a.session.id, grantFor(b.session.id))).status).toBe(401);
+    expect((await post(a.session.id, grantFor(a.session.id, { aud: 'someone-else' }))).status).toBe(401);
+    expect((await post(a.session.id, grantFor(a.session.id, { exp: Math.floor(Date.now() / 1000) - 5 }))).status).toBe(401);
+    expect((await post(a.session.id, grantFor(a.session.id, {}, 'wrong-secret-wrong-secret-wrong-secret!!'))).status).toBe(401);
+    expect((await post(a.session.id, `${grantFor(a.session.id).slice(0, -3)}abc`)).status).toBe(401);
+    const access = await join(a.session.id);
+    expect(access.operatorToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(access.humanToken).not.toBe(access.operatorToken);
+    expect(Date.parse(access.expiresAt)).toBeGreaterThan(Date.now());
+    // Valid for THIS session only: no "try every session" lookup exists.
+    expect((await api(`/api/sessions/${a.session.id}/guidance`, { token: access.operatorToken })).status).toBe(200);
+    expect((await api(`/api/sessions/${b.session.id}/guidance`, { token: access.operatorToken })).status).toBe(401);
+    expect((await api(`/api/sessions/${a.session.id}/mode`, { method: 'POST', token: access.humanToken, headers: json, body: '{"mode":"direct"}' })).status).toBe(403);
+    expect((await api(`/api/sessions/${a.session.id}/mode`, { method: 'POST', token: access.operatorToken, headers: json, body: '{"mode":"direct"}' })).status).toBe(200);
+    expect((await api(`/api/sessions/${a.session.id}/mode`, { method: 'POST', token: access.operatorToken, headers: json, body: '{"mode":"ai"}' })).status).toBe(200);
+    // Old routes that handed out tokens or tickets are gone.
+    for (const path of ['/api/tickets', '/api/units', '/api/cases', '/api/kb-drafts', '/api/situations']) {
+      expect((await api(path, { token: access.operatorToken })).status, path).toBe(404);
     }
-    expect(created.session).toMatchObject({ language: 'fr', humanLanguage: 'de', mode: 'ai', modeEpoch: 0, transport: 'local', demo: false });
+  });
+
+  it('refuses staff joins when no grant secret is configured', async () => {
+    const { api, json, createGuest } = await start({}, { grantSecret: null });
+    const { session } = await createGuest();
+    const res = await api(`/api/sessions/${session.id}/operator`, { method: 'POST', headers: json, body: JSON.stringify({ grant: grantFor(session.id) }) });
+    expect(res.status).toBe(503);
   });
 
   it('guards creation by exact origin, schema and size', async () => {
     const { api } = await start();
     const post = (body: string, origin = ORIGIN) => api('/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json', origin }, body });
-    expect((await post('{}', 'http://evil.example')).status).toBe(403);
-    expect((await post(JSON.stringify({ language: 'xx' }))).status).toBe(400);
-    expect((await post(JSON.stringify({ role: 'operator' }))).status).toBe(400);
+    expect((await post(JSON.stringify({ guestToken: GUEST_TOKEN }), 'http://evil.example')).status).toBe(403);
+    expect((await post(JSON.stringify({ guestToken: GUEST_TOKEN, language: 'xx' }))).status).toBe(400);
+    expect((await post(JSON.stringify({ guestToken: GUEST_TOKEN, role: 'operator' }))).status).toBe(400);
+    expect((await post(JSON.stringify({ guestToken: GUEST_TOKEN, reservationId: 'rsv-ffffffffffff' }))).status).toBe(400);
     expect((await post(JSON.stringify({ pad: 'x'.repeat(40_000) }))).status).toBe(413);
     expect((await post('{bad')).status).toBe(400);
   });
@@ -157,121 +234,17 @@ describe('HTTP API', () => {
     const { session, tokens } = await create();
     const id = session.id;
     const json = { 'content-type': 'application/json', origin: ORIGIN };
-    for (const [path, method] of [['guidance', 'GET'], ['export', 'GET'], ['documents', 'GET'], ['documents', 'POST'], ['documents/doc-1/approve', 'POST'], ['mode', 'POST']] as const) {
+    for (const [path, method] of [['guidance', 'GET'], ['export', 'GET'], ['trace', 'GET'], ['mode', 'POST']] as const) {
       const res = await api(`/api/sessions/${id}/${path}`, { method, token: tokens.guest, headers: json, ...(method === 'POST' ? { body: '{"mode":"direct"}' } : {}) });
       expect(res.status, `${method} ${path}`).toBe(403);
     }
     expect((await api(`/api/sessions/${id}/mode`, { method: 'POST', token: tokens.human, headers: json, body: '{"mode":"direct"}' })).status).toBe(403);
-    expect((await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.human, headers: json, body: '{}' })).status).toBe(403);
     expect((await api(`/api/sessions/${id}/guidance`, { token: tokens.human })).status).toBe(200);
     expect((await api(`/api/sessions/${id}/export`, { token: tokens.human })).status).toBe(200);
     const res = await api(`/api/sessions/${id}/mode`, { method: 'POST', token: tokens.operator, headers: json, body: '{"mode":"translated"}' });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ mode: 'translated', modeEpoch: 1 });
     expect((await api(`/api/sessions/${id}/mode`, { method: 'POST', token: tokens.operator, headers: json, body: '{"mode":"translated","modeEpoch":9}' })).status).toBe(400);
-  });
-
-  it('uploads PDFs as unapproved, approves operator-only and preserves unit scope', async () => {
-    const { create, api, context } = await start();
-    const { session, tokens } = await create();
-    const id = session.id;
-    const form = (bytes: string, title = 'Dummy guide') => {
-      const data = new FormData();
-      data.set('title', title);
-      data.set('file', new Blob([bytes], { type: 'application/pdf' }), 'guide.pdf');
-      return data;
-    };
-    const uploaded = await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, headers: { origin: ORIGIN }, body: form('%PDF-1.4 dummy') });
-    expect(uploaded.status).toBe(201);
-    const doc = await uploaded.json() as { id: string; approved: boolean; unitId: string };
-    expect(doc).toMatchObject({ approved: false, unitId: DEMO_UNIT });
-    expect((await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, body: form('not a pdf') })).status).toBe(400);
-    expect((await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, body: form('%PDF-1.4', '') })).status).toBe(400);
-    const big = await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, body: form(`%PDF-${'x'.repeat(10 * 1024 * 1024 + 10)}`) });
-    expect(big.status).toBe(413);
-    expect((await api(`/api/sessions/${id}/documents/${doc.id}/approve`, { method: 'POST', token: tokens.human })).status).toBe(403);
-    expect((await api(`/api/sessions/${id}/documents/..%2F..%2Fetc/approve`, { method: 'POST', token: tokens.operator })).status).toBe(400);
-    const approved = await api(`/api/sessions/${id}/documents/${doc.id}/approve`, { method: 'POST', token: tokens.operator });
-    expect(approved.status).toBe(200);
-    expect(await approved.json()).toMatchObject({ approved: true });
-    context.documents.push({ id: 'doc-other', title: 'x', unitId: 'other-unit', version: 'v1', kind: 'house', pages: [], approved: false, createdAt: '' });
-    expect((await api(`/api/sessions/${id}/documents/doc-other/approve`, { method: 'POST', token: tokens.operator })).status).toBe(404);
-    const listed = await (await api(`/api/sessions/${id}/documents`, { token: tokens.human })).json() as { documents: { id: string }[] };
-    expect(listed.documents.map(d => d.id)).toEqual([doc.id]);
-    // Approval without a body keeps the repository's private default (no disclosure passed).
-    expect(context.approvals.at(-2)).toEqual({ id: doc.id, unitId: DEMO_UNIT });
-  });
-
-  it('passes an explicit, validated disclosure decision to the repository on approval', async () => {
-    const { create, api, context, controller } = await start();
-    const { session, tokens } = await create();
-    const id = session.id;
-    const json = { 'content-type': 'application/json', origin: ORIGIN };
-    const upload = async () => {
-      const data = new FormData();
-      data.set('title', 'Dummy house guide');
-      data.set('file', new Blob(['%PDF-1.4 dummy'], { type: 'application/pdf' }), 'guide.pdf');
-      return (await (await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, headers: { origin: ORIGIN }, body: data })).json()) as { id: string };
-    };
-    const doc = await upload();
-    const approve = (body: string) => api(`/api/sessions/${id}/documents/${doc.id}/approve`, { method: 'POST', token: tokens.operator, headers: json, body });
-    // Malformed disclosure objects are rejected before reaching the repository.
-    for (const body of ['{"disclosure":{"maySpeak":"yes","mayDisplay":false}}', '{"disclosure":{"maySpeak":true}}', '{"disclosure":{"maySpeak":true,"mayDisplay":true,"staffPrivate":false}}', '{"approved":true}', '[]']) {
-      expect((await approve(body)).status, body).toBe(400);
-    }
-    expect(context.approvals).toHaveLength(0);
-    const res = await approve('{"disclosure":{"maySpeak":true,"mayDisplay":false}}');
-    expect(res.status).toBe(200);
-    expect(context.approvals.at(-1)).toEqual({ id: doc.id, unitId: DEMO_UNIT, disclosure: { maySpeak: true, mayDisplay: false } });
-    expect(await res.json()).toMatchObject({ approved: true, disclosure: { maySpeak: true, mayDisplay: false } });
-    // The bare form is the same decision; an explicit all-false decision stays private.
-    const second = await upload();
-    expect((await api(`/api/sessions/${id}/documents/${second.id}/approve`, { method: 'POST', token: tokens.operator, headers: json, body: '{"maySpeak":false,"mayDisplay":false}' })).status).toBe(200);
-    expect(context.approvals.at(-1)?.disclosure).toEqual({ maySpeak: false, mayDisplay: false });
-    const event = controller.store.get(id)!.events.filter(e => e.type === 'document_approved').at(0);
-    expect(event?.detail).toMatchObject({ documentId: doc.id, maySpeak: true, mayDisplay: false });
-  });
-
-  it('maps known PDF failures to clear user-facing errors without leaking repository internals', async () => {
-    const { create, api, context } = await start();
-    const { session, tokens } = await create();
-    const id = session.id;
-    const internal = 'pdfjs: XRef parse failure at /private/var/data/context/store-7f.json';
-    const coded = (code: string) => Object.assign(new Error(internal), { code, details: { path: '/private/var/data' } });
-    const upload = () => {
-      const data = new FormData();
-      data.set('title', 'Dummy');
-      data.set('file', new Blob(['%PDF-1.4 dummy'], { type: 'application/pdf' }), 'guide.pdf');
-      return api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, headers: { origin: ORIGIN }, body: data });
-    };
-    for (const [code, status, error] of [['PDF_MALFORMED', 422, 'pdf_malformed'], ['PDF_PASSWORD_PROTECTED', 422, 'pdf_password_protected'], ['PDF_TOO_MANY_PAGES', 422, 'pdf_too_many_pages'], ['STORE_LIMIT_EXCEEDED', 507, 'storage_limited']] as const) {
-      context.failNextIngest = coded(code);
-      const res = await upload();
-      const text = await res.text();
-      expect(res.status, code).toBe(status);
-      expect(JSON.parse(text)).toMatchObject({ error });
-      expect(JSON.parse(text).message).toMatch(/\S/);
-      expect(text).not.toContain('pdfjs');
-      expect(text).not.toContain('/private');
-    }
-    // Unknown failures stay generic.
-    context.failNextIngest = new Error(internal);
-    const unknown = await upload();
-    expect(unknown.status).toBe(422);
-    const unknownText = await unknown.text();
-    expect(JSON.parse(unknownText)).toMatchObject({ error: 'ingest_failed' });
-    expect(unknownText).not.toContain('pdfjs');
-    // Approval of a scanned PDF explains OCR is required.
-    const doc = await (await upload()).json() as { id: string };
-    context.failNextApprove = coded('OCR_REQUIRED');
-    const blocked = await api(`/api/sessions/${id}/documents/${doc.id}/approve`, { method: 'POST', token: tokens.operator });
-    const blockedText = await blocked.text();
-    expect(blocked.status).toBe(422);
-    expect(JSON.parse(blockedText)).toMatchObject({ error: 'ocr_required' });
-    expect(JSON.parse(blockedText).message).toMatch(/OCR/);
-    expect(blockedText).not.toContain('/private');
-    context.failNextApprove = coded('INVALID_INPUT');
-    expect((await api(`/api/sessions/${id}/documents/${doc.id}/approve`, { method: 'POST', token: tokens.operator })).status).toBe(400);
   });
 
   it('exports complete evidence without capability tokens', async () => {
@@ -294,79 +267,6 @@ describe('HTTP API', () => {
     expect(await ended.json()).toMatchObject({ status: 'ended' });
     const res = await api(`/api/sessions/${session.id}/mode`, { method: 'POST', token: tokens.operator, headers: { 'content-type': 'application/json' }, body: '{"mode":"direct"}' });
     expect(res.status).toBe(409);
-  });
-
-  it('revokes document mutation authority when the session ends, without affecting active sessions', async () => {
-    const { create, api, context } = await start();
-    const ended = await create();
-    const active = await create();
-    const json = { 'content-type': 'application/json', origin: ORIGIN };
-    const form = () => {
-      const data = new FormData();
-      data.set('title', 'Dummy house guide');
-      data.set('file', new Blob(['%PDF-1.4 dummy'], { type: 'application/pdf' }), 'guide.pdf');
-      return data;
-    };
-    const upload = (id: string, token: string) => api(`/api/sessions/${id}/documents`, { method: 'POST', token, headers: { origin: ORIGIN }, body: form() });
-    const approve = (id: string, token: string, docId: string, body = '{"disclosure":{"maySpeak":true,"mayDisplay":true}}') =>
-      api(`/api/sessions/${id}/documents/${docId}/approve`, { method: 'POST', token, headers: json, body });
-    // Uploaded while active, still pending review when the session ends.
-    const pending = await (await upload(ended.session.id, ended.tokens.operator)).json() as { id: string };
-    expect((await api(`/api/sessions/${ended.session.id}/end`, { method: 'POST', token: ended.tokens.operator })).status).toBe(200);
-    const documentsBefore = context.documents.length;
-    const approvalsBefore = context.approvals.length;
-
-    const blockedUpload = await upload(ended.session.id, ended.tokens.operator);
-    expect(blockedUpload.status).toBe(409);
-    expect(await blockedUpload.json()).toEqual({ error: 'session_ended' });
-    for (const body of ['{"disclosure":{"maySpeak":true,"mayDisplay":true}}', '{"maySpeak":true,"mayDisplay":false}', '{}']) {
-      const blocked = await approve(ended.session.id, ended.tokens.operator, pending.id, body);
-      expect(blocked.status, body).toBe(409);
-      expect(await blocked.json()).toEqual({ error: 'session_ended' });
-    }
-    expect(context.documents).toHaveLength(documentsBefore);
-    expect(context.approvals).toHaveLength(approvalsBefore);
-    expect(context.documents.find(d => d.id === pending.id)).toMatchObject({ approved: false });
-    // Role checks still come first: an ended session's guest is forbidden, not merely "ended".
-    expect((await upload(ended.session.id, ended.tokens.guest)).status).toBe(403);
-    // Read-only review of the ended session stays available.
-    expect((await api(`/api/sessions/${ended.session.id}/documents`, { token: ended.tokens.operator })).status).toBe(200);
-    expect((await api(`/api/sessions/${ended.session.id}/export`, { token: ended.tokens.operator })).status).toBe(200);
-
-    // An active operator of the same unit keeps full, strictly validated authority.
-    const fresh = await upload(active.session.id, active.tokens.operator);
-    expect(fresh.status).toBe(201);
-    const freshDoc = await fresh.json() as { id: string };
-    expect((await approve(active.session.id, active.tokens.operator, freshDoc.id, '{"disclosure":{"maySpeak":"yes","mayDisplay":true}}')).status).toBe(400);
-    const approved = await approve(active.session.id, active.tokens.operator, freshDoc.id);
-    expect(approved.status).toBe(200);
-    expect(context.approvals.at(-1)).toEqual({ id: freshDoc.id, unitId: DEMO_UNIT, disclosure: { maySpeak: true, mayDisplay: true } });
-  });
-
-  it('judges document authority at initiation: an ingest already running when the session ends completes privately', async () => {
-    const { create, api, context, controller } = await start();
-    const { session, tokens } = await create();
-    const id = session.id;
-    const original = context.repository.ingestPdf.bind(context.repository);
-    // The session ends while the repository call is in flight (no cancellation/rollback exists).
-    context.repository.ingestPdf = async (bytes, input) => {
-      await controller.end(id, 'operator', 'ended during dummy ingest');
-      return original(bytes, input);
-    };
-    const data = new FormData();
-    data.set('title', 'Dummy house guide');
-    data.set('file', new Blob(['%PDF-1.4 dummy'], { type: 'application/pdf' }), 'guide.pdf');
-    const res = await api(`/api/sessions/${id}/documents`, { method: 'POST', token: tokens.operator, headers: { origin: ORIGIN }, body: data });
-    expect(res.status).toBe(201);
-    const doc = await res.json() as { id: string };
-    expect(controller.isActive(id)).toBe(false);
-    // Completed, private by default, and still on the session's evidence trail.
-    expect(context.documents.find(d => d.id === doc.id)).toMatchObject({ approved: false, disclosure: { maySpeak: false, mayDisplay: false } });
-    expect(controller.store.get(id)!.events.some(e => e.type === 'document_ingested')).toBe(true);
-    // Anything initiated after the end is refused: the late document cannot be disclosed.
-    const approve = await api(`/api/sessions/${id}/documents/${doc.id}/approve`, { method: 'POST', token: tokens.operator, headers: { 'content-type': 'application/json', origin: ORIGIN }, body: '{"disclosure":{"maySpeak":true,"mayDisplay":true}}' });
-    expect(approve.status).toBe(409);
-    expect(context.approvals).toHaveLength(0);
   });
 
   it('rejects unexpected Host headers (DNS rebinding)', async () => {
@@ -681,7 +581,7 @@ describe('WebSocket protocol', () => {
     await controller.runtime(session.id).settled();
     const voice = (providers as FakeProviders).open('voice')[0]!;
     // A text-only assistant item (no audio ever generated) cannot be claimed as played.
-    const textOnly = controller.store.appendTranscript(session.id, { participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: 'en', text: 'Typed fallback', sourceIds: [], delivery: 'generated', recipient: 'guest', provider: 'local-demo', modeEpoch: 0, final: true })!;
+    const textOnly = controller.store.appendTranscript(session.id, { participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: 'en', text: 'Typed fallback', sourceIds: [], delivery: 'generated', recipient: 'guest', provider: 'supervisor-text', modeEpoch: 0, final: true })!;
     guest.send({ type: 'playback', itemId: textOnly.id, delivery: 'rendered' });
     await guest.waitFor('error', e => e.code === 'invalid_playback');
     expect(controller.store.getItem(session.id, textOnly.id)?.delivery).toBe('generated');
@@ -785,13 +685,29 @@ describe('WebSocket protocol', () => {
 });
 
 describe('configuration', () => {
-  it('refuses non-loopback hosts and reports configured state only from presence', () => {
-    expect(() => loadServerConfig({ HOST: '0.0.0.0' })).toThrow(/loopback/);
+  it('allows one origin from WEB_ORIGIN / PUBLIC_BASE_URL and reports configured state only from presence', () => {
     const config = loadServerConfig({});
-    expect(config).toMatchObject({ host: '127.0.0.1', port: 3001, unitId: 'kastanienhof-3b' });
-    expect(loadServerConfig({ ARBIO_STATION_UNIT_ID: 'demo-unit-01' }).unitId).toBe('demo-unit-01');
+    expect(config).toMatchObject({ host: '127.0.0.1', port: 3001, webOrigin: 'http://localhost:4000', allowedOrigins: ['http://localhost:4000'] });
+    expect(config.outboxDir).toMatch(/[\\/]\.data[\\/]outbox$/);
+    const prod = loadServerConfig({ HOST: '0.0.0.0', WEB_ORIGIN: 'https://station.example.com', OUTBOX_DIR: '/var/voice/outbox' });
+    expect(prod.allowedOrigins).toEqual(['https://station.example.com']);
+    expect(prod.allowedHosts).toContain('station.example.com');
+    expect(prod.outboxDir).toBe('/var/voice/outbox');
+    expect(() => loadServerConfig({ HOST: 'evil host' })).toThrow(/HOST/);
     const provider = providerConfigFrom({ GOOGLE_API_KEY: 'dummy-test-key' }, config, undefined);
     expect(capabilitiesFrom(provider)).toEqual({ voice: true, supervisor: true, transcription: false, translation: false, vonage: false });
+  });
+
+  it('validates the Arbio API, intake and grant secrets (all required in production)', () => {
+    const secret = 'x'.repeat(32);
+    expect(loadServerConfig({ ARBIO_API_URL: 'http://127.0.0.1:8787', INTAKE_WEBHOOK_SECRET: secret, VOICE_GRANT_SECRET: secret }))
+      .toMatchObject({ arbioApiUrl: 'http://127.0.0.1:8787', intakeSecret: secret, grantSecret: secret });
+    expect(() => loadServerConfig({ ARBIO_API_URL: 'http://127.0.0.1:8787' })).toThrow(/together/);
+    expect(() => loadServerConfig({ VOICE_GRANT_SECRET: 'short' })).toThrow(/32 bytes/);
+    expect(() => loadServerConfig({ ARBIO_API_URL: 'http://169.254.169.254', INTAKE_WEBHOOK_SECRET: secret })).toThrow(/metadata/);
+    expect(() => loadServerConfig({ NODE_ENV: 'production' })).toThrow(/required in production/);
+    expect(() => loadServerConfig({ NODE_ENV: 'production', ARBIO_API_URL: 'https://api.example.com', INTAKE_WEBHOOK_SECRET: secret })).toThrow(/VOICE_GRANT_SECRET/);
+    expect(providerConfigFrom({ GRADIUM_VOICE_IT: 'it-voice-1' }, loadServerConfig({}), undefined).gradiumVoices).toEqual({ it: 'it-voice-1' });
   });
 
   it('uses Gradium native S2S as the only human interpretation engine, with the verified model defaults', () => {

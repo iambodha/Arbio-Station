@@ -15,7 +15,7 @@ export interface SessionPersistence {
   close(): void;
 }
 
-/** Memory-only persistence for tests and ephemeral demos. */
+/** Memory-only persistence for tests. */
 export class MemoryPersistence implements SessionPersistence {
   readonly saved = new Map<string, SessionRecord>();
   writes = 0;

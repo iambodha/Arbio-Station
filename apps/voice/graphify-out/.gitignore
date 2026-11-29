@@ -1,8 +1,0 @@
-cache/
-.graphify_python
-.graphify_root
-.graphify_build_state.json
-.graphify_labels.json.sig
-.graphify_labels.pending.json
-.graphify_partition_cache.json
-2026-*/

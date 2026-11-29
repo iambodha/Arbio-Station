@@ -75,7 +75,7 @@ interface GradiumSttServerMessage {
 function parseContractLanguage(raw: string | undefined): Language | undefined {
   if (!raw || typeof raw !== 'string') return undefined;
   const prefix = raw.trim().toLowerCase().slice(0, 2);
-  if (prefix === 'en' || prefix === 'de' || prefix === 'fr') {
+  if (prefix === 'en' || prefix === 'de' || prefix === 'fr' || prefix === 'it') {
     return prefix;
   }
   return undefined;
@@ -113,7 +113,7 @@ function appendSegmentToken(current: string, token: string): string {
  * Connects a streaming Gradium STT session (`wss://api.gradium.ai/api/speech/asr`)
  * for a single original speaker (`guest` or `human`).
  *
- * Uses the selected language hint when known (`en` | `de` | `fr`) and falls back to
+ * Uses the selected language hint when Gradium knows it (`en` | `de` | `fr`; Italian auto-detects) and falls back to
  * Gradium's documented `language: 'any'` auto-detection when unknown.
  * Strictly validates `participantId`, `role`, `modeEpoch`, and sequence continuity
  * so generated audio or other tracks can never contaminate source originals.
@@ -263,7 +263,7 @@ export async function connectTranscription(
           : undefined;
 
     // Stamp provider-reported language when present and representable in @arbio-station/voice-protocol Language;
-    // otherwise fall back to the participant's configured Language (contract requires 'en'|'de'|'fr').
+    // otherwise fall back to the participant's configured Language (contract requires 'en'|'de'|'fr'|'it').
     const resolvedLanguage: Language =
       segmentLanguage ?? streamDetectedLanguage ?? fallbackLanguage;
 

@@ -3,13 +3,13 @@ import type { Guidance } from '@arbio-station/voice-protocol';
 import { SessionController } from './controller';
 import { LIMITS } from './limits';
 import { MemoryPersistence } from './persistence';
-import { GUEST_REPLY, type OutboundAudio } from './runtime';
-import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64, wifiSource } from './testing/fakes';
+import { ASSISTANT_UNAVAILABLE, GUEST_REPLY, type OutboundAudio } from './runtime';
+import { createFakeContext, createFakeProviders, SYNTHETIC_UNIT, pcmBase64, wifiSource } from './testing/fakes';
 
 function setup(caps: Parameters<typeof createFakeProviders>[0] = {}, now?: () => number) {
   const providers = createFakeProviders(caps);
   const context = createFakeContext();
-  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: 'http://localhost:5173', ...(now ? { now } : {}) });
+  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: SYNTHETIC_UNIT, webOrigin: 'http://localhost:5173', ...(now ? { now } : {}) });
   const events = { audio: [] as OutboundAudio[], guidance: [] as Guidance[], stopped: [] as number[] };
   controller.subscribe({
     snapshotChanged: () => undefined,
@@ -180,19 +180,37 @@ describe('SessionRuntime orchestration', () => {
     expect(voice.guided).toHaveLength(1);
     expect(events.guidance[0]?.status).toBe('applied');
     expect(record.cards).toHaveLength(1);
-    expect(context.searches[0]).toEqual({ query: 'what is the wifi', unitId: DEMO_UNIT });
+    expect(context.searches[0]).toEqual({ query: 'what is the wifi', unitId: SYNTHETIC_UNIT, sessionId: record.id });
     expect(runtime.handleText('human', 'hi', 'de')).toBe('not_joined');
   });
 
-  it('demo mode answers typed text locally with a labelled provider', async () => {
-    const { controller } = setup({ voice: false, supervisor: false });
+  it('without Google configured it says plainly that the assistant is unavailable (no scripted replies)', async () => {
+    const { providers, controller } = setup({ voice: false, supervisor: false });
     const { runtime, record } = await joined(controller);
     runtime.handleText('guest', 'wifi?', 'fr');
     await runtime.settled();
-    const reply = record.transcript.find(i => i.kind === 'assistant')!;
-    expect(reply.provider).toBe('local-demo');
-    expect(reply.recipient).toBe('guest');
-    expect(record.cards[0]?.simulated).toBe(true);
+    expect(providers.supervisorCalls).toHaveLength(0);
+    expect(record.transcript.some(i => i.kind === 'assistant')).toBe(false);
+    const notice = record.transcript.find(i => i.kind === 'notice' && i.recipient === 'guest')!;
+    expect(notice.text).toBe(ASSISTANT_UNAVAILABLE.fr);
+    expect(notice.provider).toBe('arbio-station-core');
+    expect(record.cards).toHaveLength(0);
+    runtime.handleText('guest', 'ciao', 'it');
+    await runtime.settled();
+    expect(record.transcript.filter(i => i.kind === 'notice' && i.recipient === 'guest')).toHaveLength(2);
+  });
+
+  it('passes the code guard on everything sent to the voice model and the supervisor', async () => {
+    const { providers, controller, context } = setup();
+    context.guardModelText = (_sessionId, text) => text.replace(/4711/g, '[code withheld]');
+    providers.supervisorResult = { action: 'answer', text: 'The door code is 4711.', sourceIds: ['src-wifi'], uncertainties: [] };
+    const { runtime } = await joined(controller);
+    runtime.handleText('guest', 'my code 4711 does not work', 'en');
+    await runtime.settled();
+    const voice = providers.open('voice')[0]!;
+    expect(voice.texts.join(' ')).not.toContain('4711');
+    expect(JSON.stringify(voice.guided)).not.toContain('4711');
+    expect(JSON.stringify(providers.supervisorCalls)).not.toContain('4711');
   });
 
   it('never copies private guidance text to the guest in the text reply path (F2)', async () => {

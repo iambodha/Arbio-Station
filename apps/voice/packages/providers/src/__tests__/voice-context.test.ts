@@ -69,7 +69,7 @@ function makeSource(overrides: Partial<SourceReference> = {}): SourceReference {
     id: 'approved-blankets',
     title: 'Synthetic House Guide',
     page: 2,
-    unitId: 'unit-demo-1',
+    unitId: 'unit-synthetic-1',
     version: '1',
     excerpt: 'Spare blankets are stored in the bedroom wardrobe.',
     kind: 'house',
