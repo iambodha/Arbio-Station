@@ -78,6 +78,7 @@ describe('ConversationService', () => {
   let imported: ImportedDb;
   let core: Composition;
   let failIntake = false;
+  const errors: string[] = [];
   let svc: ConversationService;
   const guestTokens = createGuestTokens({
     secret: TOKEN_SECRET,
@@ -122,6 +123,7 @@ describe('ConversationService', () => {
       ids: randomIds,
       now: () => new Date().toISOString(),
       guestTokens,
+      onError: (msg) => errors.push(msg),
     });
   }, 120_000);
   afterAll(async () => {
@@ -147,6 +149,59 @@ describe('ConversationService', () => {
     const third = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
     expect(third).toEqual({ ...retry, duplicate: true });
     await svc.idle();
+  }, 120_000);
+
+  it('a failed turn is logged, shown as pending (handoff frame) and recorded on the conversation', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const body = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    failIntake = false;
+    expect(errors).toContain('conversation turn processing failed');
+    const frames = await svc.replay(guest, conversation.id, undefined);
+    const handoff = frames.find((f) => f.action === 'required' && f.resource === 'handoff');
+    expect(JSON.stringify(handoff)).toContain(guestLine('saved_not_passed', 'en').text);
+    const got = await svc.status(guest, conversation.id);
+    expect(got.handoff?.state).toBe('requested');
+    expect(got.conversation.status).toBe('active');
+    const retry = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    expect(retry.caseIds).toHaveLength(1);
+    expect((await svc.status(guest, conversation.id)).handoff?.state).toBe('cancelled');
+    await svc.idle();
+  }, 120_000);
+
+  it('heating report without an explicit unit opens a case for the reservation unit', async () => {
+    const bare = new ConversationService({
+      db: imported.database.db,
+      cases: core.cases,
+      intelligence: {
+        ...core.intelligence,
+        assembleContext: core.intelligence.assembleContext,
+        interpretTurn: async (snap, input) => {
+          const out = await core.intelligence.interpretTurn(snap, input);
+          return {
+            ...out,
+            problems: out.problems.map((p) => ({
+              ...p,
+              fingerprint: {
+                ...p.fingerprint,
+                location: { unitId: null, buildingId: null, room: null },
+              },
+            })),
+          };
+        },
+      } as typeof core.intelligence,
+      intake: core.intake,
+      ids: randomIds,
+      now: () => new Date().toISOString(),
+      guestTokens,
+    });
+    const { conversation } = await bare.create(guest, { channel: 'web_chat', language: 'en' });
+    const body = turn('the heating is not working');
+    const ack = await bare.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    expect(ack.caseIds).toHaveLength(1);
+    expect(ack.processing).not.toBe('failed');
+    await bare.idle();
   }, 120_000);
 
   it('real central intake failure is retried automatically by voice with the identical turn', async () => {

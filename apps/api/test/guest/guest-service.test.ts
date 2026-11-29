@@ -272,7 +272,13 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
         },
       });
       const body = { kind: 'other' as const, text: 'Please help with my luggage' };
-      const first = await retrying.createRequest(anna, body, 'retry-handoff-001');
+      // The failed hand-off is surfaced (503 problem), not swallowed as a silent success.
+      await expect(retrying.createRequest(anna, body, 'retry-handoff-001')).rejects.toMatchObject({
+        type: 'service_unavailable',
+        status: 503,
+      });
+      const [stored] = (await retrying.listRequests(anna)).data.filter((r) => r.kind === 'other');
+      const first = stored as NonNullable<typeof stored>;
       expect(first.status).toBe('submitted');
       const second = await retrying.createRequest(anna, body, 'retry-handoff-001');
       expect(second.id).toBe(first.id);
@@ -298,6 +304,8 @@ describe('guest portal service (W1 evidence + case core, PGlite)', () => {
           `unsafe-ack-${key}`,
         );
         expect(request.caseId).toBeNull();
+        // A new request is never attached to an existing case: the turn names none.
+        expect(routed.turns[0]?.turn.about).toBeUndefined();
       }
     });
 
