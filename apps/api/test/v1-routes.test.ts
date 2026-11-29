@@ -16,6 +16,7 @@ import { createGuestTokens } from '../src/auth/guest-token.js';
 import { totp } from '../src/auth/totp.js';
 import { loadEnv } from '../src/env.js';
 import { requiresIdempotencyKey } from '../src/http/idempotency.js';
+import { PASS_THROUGH_SCOPES_FOR } from '../src/v1/authorize.js';
 import {
   createTestApp,
   jsonRequest,
@@ -23,6 +24,7 @@ import {
   ORIGIN,
   provision,
   signInWithTotp,
+  staffSpec,
   type TestApp,
 } from './helpers/app.js';
 import { testEnvVars } from './helpers/env.js';
@@ -121,6 +123,46 @@ const routesOf = (app: Express): string[] => {
 
 const SERVICE_HEADER = 'x-test-service';
 
+/** Operations with a real handler (W-routes-a); every other one still answers 501. */
+const LIVE_OPERATIONS = new Set([
+  // cases
+  'listCases',
+  'getCaseWorkspace',
+  'listCaseTimeline',
+  'streamCaseEvents',
+  'streamStaffEvents',
+  'escalateCase',
+  'cancelCase',
+  'reopenCase',
+  'addCaseNote',
+  'listCaseNotes',
+  'listSavedViews',
+  // correlation
+  'listCaseProblems',
+  'listProblems',
+  'getProblem',
+  // verification
+  'confirmFix',
+  'listCaseResolutions',
+  'getResolution',
+  // policy
+  'listApprovals',
+  'getApproval',
+  'approveApproval',
+  'rejectApproval',
+  'takeOverApproval',
+  'batchApproveApprovals',
+  // agent
+  'startAgentRun',
+  'listAgentRuns',
+  'getAgentRun',
+  'streamAgentRunEvents',
+  'cancelAgentRun',
+  'postCopilotMessage',
+  'listCopilotMessages',
+  'streamCopilotEvents',
+]);
+
 /** Names of the cookies a response sets (cleared ones, Max-Age=0, excluded). */
 const setCookieNames = (res: Response): string[] =>
   res.headers
@@ -141,8 +183,10 @@ describe('/v1 = docs/api/openapi.yaml', () => {
         clock: systemClock,
         checkOutOf: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       }),
-      // Stand-in for the intakeHmac v1 verifier (not written yet).
+      // Stand-in for the intakeHmac v1 verifier (not written yet). The route-set checks below
+      // admit every scope; the real role → scope matrix is tested in its own describe.
       authorization: {
+        scopesFor: PASS_THROUGH_SCOPES_FOR,
         verifyService: async (req) => (req.headers[SERVICE_HEADER] === 'yes' ? 'test' : null),
       },
     });
@@ -167,8 +211,16 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     }
   };
 
-  const send = (o: (typeof specOps)[number], headers: Record<string, string>) => {
-    const init: RequestInit = { method: o.method, headers: { origin: ORIGIN, ...headers } };
+  const send = (
+    o: (typeof specOps)[number],
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+  ) => {
+    const init: RequestInit = {
+      method: o.method,
+      headers: { origin: ORIGIN, ...headers },
+      ...(signal ? { signal } : {}),
+    };
     if (o.method !== 'GET') {
       init.headers = {
         ...init.headers,
@@ -201,21 +253,37 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(extra).toEqual([]);
   });
 
-  it('every operation answers as itself: 501 problem+json { type: not_implemented, operationId }', async () => {
+  it('every operation answers as itself: live ones never 501, the rest 501 problem+json { type: not_implemented, operationId }', async () => {
     const wrong: string[] = [];
     for (const o of skeletonOps) {
-      const res = await send(o, credentialsFor(o));
+      const live = LIVE_OPERATIONS.has(o.operationId);
+      const abort = new AbortController();
+      const res = await send(o, credentialsFor(o), abort.signal);
+      const type = res.headers.get('content-type') ?? '';
+      if (live && type.startsWith('text/event-stream')) {
+        abort.abort();
+        if (res.status !== 200) wrong.push(`${o.method} ${o.path} → stream ${res.status}`);
+        continue;
+      }
       const body = (await res.json()) as Json;
-      const ok =
-        res.status === 501 &&
-        (res.headers.get('content-type') ?? '').startsWith('application/problem+json') &&
-        body.type === 'not_implemented' &&
-        body.status === 501 &&
-        body.operationId === o.operationId &&
-        typeof body.requestId === 'string';
+      const problem = type.startsWith('application/problem+json');
+      const ok = live
+        ? res.status !== 501 &&
+          (!problem || (body.operationId === o.operationId && typeof body.requestId === 'string'))
+        : res.status === 501 &&
+          problem &&
+          body.type === 'not_implemented' &&
+          body.status === 501 &&
+          body.operationId === o.operationId &&
+          typeof body.requestId === 'string';
       if (!ok) wrong.push(`${o.method} ${o.path} → ${res.status} ${JSON.stringify(body)}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('lists only real operations as live', () => {
+    const known = new Set(specOps.map((o) => o.operationId));
+    expect([...LIVE_OPERATIONS].filter((id) => !known.has(id))).toEqual([]);
   });
 
   it('denies every non-public operation without a credential (authorize: default deny)', async () => {
@@ -268,7 +336,7 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     });
     expect(malformed.status).toBe(400);
     // GETs need none.
-    expect((await t.request('/v1/cases', { headers })).status).toBe(501);
+    expect((await t.request('/v1/cases', { headers })).status).toBe(200);
   });
 
   it('takes the Idempotency-Key requirement from the contract allow-list (IDEMPOTENCY_EXEMPTIONS)', async () => {
@@ -371,7 +439,7 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     const cookie = mergeCookies(challenge, verify);
     // The v1 session is the staff session everywhere.
     expect((await jsonRequest(t, 'GET', '/me', undefined, cookie)).status).toBe(200);
-    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie)).status).toBe(501);
+    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie)).status).toBe(200);
     const session = await jsonRequest(t, 'GET', '/v1/auth/get-session', undefined, cookie);
     const body = (await session.json()) as { session: Json };
     expect(body.session.mfaVerified).toBe(true);
@@ -410,6 +478,39 @@ describe('/v1 authorize(operation): scopes', () => {
       // me:read is granted → the skeleton answers.
       expect((await jsonRequest(t, 'GET', '/v1/me', undefined, cookie)).status).toBe(501);
       expect(seen).toEqual(['staff', 'staff']);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("enforces the policy engine's role → scope matrix by default (policy.scopesFor)", async () => {
+    const t = await createTestApp();
+    try {
+      const member = await signInWithTotp(t, await provision(t));
+      const lead = await signInWithTotp(t, await provision(t, staffSpec({ role: 'lead' })));
+      const open = (cookie: string) =>
+        jsonRequest(t, 'POST', '/v1/incidents', {}, cookie, { 'idempotency-key': 'incident-0001' });
+      // incidents:write is a lead scope.
+      const denied = await open(member);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        type: 'insufficient_scope',
+        detail: 'Missing scope: incidents:write',
+        operationId: 'openIncident',
+      });
+      expect((await open(lead)).status).toBe(501);
+      // A member reads cases.
+      expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, member)).status).toBe(200);
+      // learning:manage is a manager scope: even a lead is refused.
+      const learning = await jsonRequest(
+        t,
+        'POST',
+        '/v1/learning/suggestions/sug_01jdq7m3k2a9x8c7v6b5n4m3k2/approve',
+        {},
+        lead,
+        { 'idempotency-key': 'learning-0001' },
+      );
+      expect(learning.status).toBe(403);
     } finally {
       await t.close();
     }
