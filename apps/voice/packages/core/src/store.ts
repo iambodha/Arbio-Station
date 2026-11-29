@@ -7,11 +7,13 @@ import type { EventActor, ParticipantRecord, SessionEvent, SessionRecord, Transc
 export type NewTranscriptItem = Omit<TranscriptItem, 'id' | 'sessionId' | 'revision' | 'timestamp'>;
 
 export interface CreateSessionInput {
+  id?: string;
   language: Language; humanLanguage: Language; transport: 'local' | 'vonage';
   requestedTransport?: 'local' | 'vonage'; vonageSessionId?: string;
   unitId?: string; reservationId?: string;
 }
 
+const SESSION_ID_PATTERN = /^ses_[A-Za-z0-9_-]{1,60}$/;
 const UNIT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
 export interface StoreOptions {
@@ -93,6 +95,9 @@ export class SessionStore {
   activeCount(): number { return this.all().filter(r => r.status === 'active').length; }
 
   create(input: CreateSessionInput): { record: SessionRecord; tokens: SessionAccess } {
+    if (input.id !== undefined && (!SESSION_ID_PATTERN.test(input.id) || this.sessions.has(input.id))) {
+      throw new SessionError('invalid_session', 'Invalid sessionId.');
+    }
     let unitId = this.options.unitId;
     if (input.unitId !== undefined) {
       if (input.unitId.length === 0 || input.unitId.length > 80 || !UNIT_ID_PATTERN.test(input.unitId)) {
@@ -109,7 +114,7 @@ export class SessionStore {
     const tokens: SessionAccess = { guest: createCapabilityToken(), human: createCapabilityToken(), operator: createCapabilityToken() };
     const now = this.iso();
     const record: SessionRecord = {
-      id: randomId('ses'), unitId, createdAt: now, status: 'active', mode: 'ai', modeEpoch: 0, version: 0,
+      id: input.id ?? randomId('ses'), unitId, createdAt: now, status: 'active', mode: 'ai', modeEpoch: 0, version: 0,
       language: input.language, humanLanguage: input.humanLanguage, transport: input.transport,
       requestedTransport: input.requestedTransport ?? input.transport,
       tokenHashes: { guest: hashToken(tokens.guest), human: hashToken(tokens.human), operator: hashToken(tokens.operator) },

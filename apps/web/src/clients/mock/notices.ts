@@ -1,14 +1,13 @@
 // TODO(connect): Myron
 import { now } from '../../domain/clock';
-import { findReservation } from '../../domain/data';
 import type { NoticesClient } from '../types';
 import { latency } from './store';
-import { SEEDS } from './seeds';
+import { MOCK_RESERVATION_UNITS, SEEDS } from './seeds';
 
 export const mockNotices: NoticesClient = {
   async listForReservation(reservationId) {
     await latency();
-    const unitId = findReservation(reservationId)?.unitResourceId;
+    const unitId = MOCK_RESERVATION_UNITS[reservationId];
     const t = now().getTime();
     return SEEDS.notices
       .filter(n => unitId && n.unitIds.includes(unitId))

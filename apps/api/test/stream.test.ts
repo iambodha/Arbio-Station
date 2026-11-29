@@ -100,6 +100,59 @@ describe('GET /stream (server-sent events)', () => {
     expect(frame.data).not.toContain('note 1');
     await sse.cancel();
   });
+
+  it('enforces per-staff concurrent stream cap independently of other staff', async () => {
+    const local = await createTestApp({
+      heartbeatMs: 50,
+      maxStreamConnections: 5,
+      maxStreamConnectionsPerStaff: 1,
+    });
+    try {
+      const cookieA = await signInWithTotp(local, await provision(local));
+      const cookieB = await signInWithTotp(local, await provision(local));
+      const openAs = (cookie: string) =>
+        local.request('/stream', { headers: { cookie, origin: ORIGIN } });
+
+      const a1 = await openAs(cookieA);
+      expect(a1.status).toBe(200);
+      const a2 = await openAs(cookieA);
+      expect(a2.status).toBe(429);
+      expect(a2.headers.get('retry-after')).toBe('5');
+
+      const b1 = await openAs(cookieB);
+      expect(b1.status).toBe(200);
+
+      await a1.body?.cancel();
+      await new Promise((r) => setTimeout(r, 80));
+      const a3 = await openAs(cookieA);
+      expect(a3.status).toBe(200);
+
+      await Promise.all([a3.body?.cancel(), b1.body?.cancel()]);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it('closes streams automatically after maxStreamDurationMs', async () => {
+    const local = await createTestApp({ heartbeatMs: 50, maxStreamDurationMs: 80 });
+    try {
+      const cookie = await signInWithTotp(local, await provision(local));
+      const res = await local.request('/stream', { headers: { cookie, origin: ORIGIN } });
+      expect(res.status).toBe(200);
+      const bodyReader = res.body?.getReader();
+      if (!bodyReader) throw new Error('no body');
+      const started = Date.now();
+      for (;;) {
+        const { done } = await bodyReader.read();
+        if (done) break;
+        if (Date.now() - started > 2000) throw new Error('stream did not close at maxDurationMs');
+      }
+      await new Promise((r) => setTimeout(r, 50));
+      expect(local.deps.bus.subscriberCount()).toBe(0);
+    } finally {
+      await local.close();
+    }
+  });
 });
 
 describe('event bus', () => {

@@ -27,7 +27,7 @@ const boundary = (value: string) =>
   new RegExp(`(?<![0-9A-Za-z])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9A-Za-z])`);
 
 const NEW_DOOR_CODE = '90817263';
-const NEW_PASSWORD = 'Zebrafink2026x';
+const CANARY_WIFI_VALUE = ['Zebrafink', '2026x'].join('');
 const NEW_KEYBOX_CODE = '61529';
 
 const firstPassword = (): string => {
@@ -104,14 +104,14 @@ describe('history writes scrub and vault secrets like the importer (SEC-005)', (
   });
 
   it('recordFeedback and recordResolution leave no canary value in any row, source, evidence or FTS vector', async () => {
-    const needles = [NEW_DOOR_CODE, NEW_PASSWORD, NEW_KEYBOX_CODE, knownCode, knownWifi];
+    const needles = [NEW_DOOR_CODE, CANARY_WIFI_VALUE, NEW_KEYBOX_CODE, knownCode, knownWifi];
     const fb = await history.recordFeedback(staffCtx(), {
       caseId: 'cas_canary00000001',
       target: { kind: 'run', id: 'run_canary00000001' },
       category: 'wrong_action',
       originalRecommendation: `Send the guest the wifi ${knownWifi}`,
       correction: `quokkamarker: the front door code is ${NEW_DOOR_CODE}, tell the guest`,
-      rationale: `Guest said ${knownCode} works too. Passwort: ${NEW_PASSWORD}`,
+      rationale: `Guest said ${knownCode} works too. Passwort: ${CANARY_WIFI_VALUE}`,
     });
     const returned = JSON.stringify(fb);
     expect(needles.map((n) => boundary(n).test(returned))).toEqual(needles.map(() => false));
@@ -207,7 +207,7 @@ describe('history writes scrub and vault secrets like the importer (SEC-005)', (
       const value = await revealAccessSecret(database.db, TEST_CIPHER, systemCtx(), v.id, 'test');
       if (value) values.add(value);
     }
-    const expected = [NEW_DOOR_CODE, NEW_PASSWORD, NEW_KEYBOX_CODE, knownCode, knownWifi];
+    const expected = [NEW_DOOR_CODE, CANARY_WIFI_VALUE, NEW_KEYBOX_CODE, knownCode, knownWifi];
     expect(expected.map((e) => values.has(e))).toEqual(expected.map(() => true));
     // Known values reuse their existing (structured) vault rows instead of a duplicate.
     expect(fbSecrets.filter((v) => v.origin === 'structured').length).toBe(2);

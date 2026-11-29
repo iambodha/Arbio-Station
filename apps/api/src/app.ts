@@ -10,9 +10,15 @@ import helmet from 'helmet';
 import { z } from 'zod';
 import { auditRoutes } from './audit/routes.js';
 import type { Auth } from './auth/better-auth.js';
-import { checkInLookupFrom, type GuestTokens, requireGuest } from './auth/guest-token.js';
+import {
+  authenticateGuest,
+  checkInLookupFrom,
+  type GuestTokens,
+  requireGuest,
+} from './auth/guest-token.js';
 import { authRoutes } from './auth/routes.js';
 import { requireStaff, requireStaffRole, staffIdentityOf } from './auth/staff.js';
+import { PACK_TENANT_ID } from './auth/tenant.js';
 import type { OperationsOptions } from './composition/operations.js';
 import { staffActorOf } from './context.js';
 import type { Db } from './db/client.js';
@@ -72,6 +78,8 @@ export interface AppDeps {
   readonly bodyLimits?: BodyLimits;
   readonly heartbeatMs?: number;
   readonly maxStreamConnections?: number;
+  readonly maxStreamConnectionsPerStaff?: number;
+  readonly maxStreamDurationMs?: number;
   readonly clientIp?: ClientIpResolver;
   /**
    * The /v1 authorize(operation) hook (v1/authorize.ts): the role → scope matrix (default:
@@ -190,6 +198,21 @@ export const createApp = (deps: AppDeps): Express => {
       replayCache: deps.replayCache ?? createMemoryReplayCache(clock),
     }),
   };
+  const legacyTenantId = deps.operations?.systemTenantId ?? PACK_TENANT_ID;
+  const requireLegacyStaffTenant: RequestHandler = (_req, res, next) => {
+    const staff = res.locals.staff;
+    if (staff?.status === 'ok' && staff.tenantId !== legacyTenantId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cross-tenant access denied');
+    }
+    next();
+  };
+  const requireLegacyGuest: RequestHandler = async (req, res, next) => {
+    const { tenantId } = await authenticateGuest(req, res, deps.guestTokens);
+    if (tenantId !== null && tenantId !== legacyTenantId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cross-tenant access denied');
+    }
+    next();
+  };
 
   const app = express();
   // No framework fingerprint, no automatic ETags (ETag means "case version" in /v1, ADR 0005),
@@ -211,10 +234,15 @@ export const createApp = (deps: AppDeps): Express => {
   app.use('/auth', limit('auth'));
   app.use('/guest', limit('guest'));
   app.use('/intake/guest-token', limit('guestToken'));
+  app.use('/intake', limit('intake'));
   app.use('/v1/auth/sign-in', limit('signIn'));
   app.use('/v1/auth/two-factor', limit('twoFactor'));
   app.use('/v1/auth', limit('auth'));
   app.use('/v1/guest', limit('guest'));
+  app.use('/v1/conversations', limit('conversations'));
+  app.use('/v1/intake', limit('intake'));
+  const apiLimit = limit('api');
+  app.use((req, res, next) => (requestPath(req) === '/health' ? next() : apiLimit(req, res, next)));
 
   if (deps.zen) {
     app.use(identifyForZen(deps, deps.zen));
@@ -237,7 +265,7 @@ export const createApp = (deps: AppDeps): Express => {
   // and never logged; it is valid until check-out + 24 h.
   // Only Guest Communication (who talks to guests) or a lead issues links; each is audited on
   // the station stream (GuestLinkIssued: who, for which reservation, link id, expiry).
-  app.post('/guest-links', kit.requireStaff, async (req, res) => {
+  app.post('/guest-links', kit.requireStaff, requireLegacyStaffTenant, async (req, res) => {
     const actor = staffActorOf(res);
     if (actor.team !== GUEST_OWNER_TEAM && !actor.roles.includes('lead')) {
       throw new ApiError(403, 'FORBIDDEN', 'Only Guest Communication or a lead issues guest links');
@@ -256,17 +284,20 @@ export const createApp = (deps: AppDeps): Express => {
     });
     res.status(201).json({ token: issued.token, expiresAt: issued.expiresAt.toISOString() });
   });
-  app.use('/stream', kit.requireStaff);
+  app.use('/stream', kit.requireStaff, requireLegacyStaffTenant);
   app.use(
     '/stream',
     streamRoutes({
       bus,
       clock,
+      requireStaff: kit.requireStaff,
       heartbeatMs: deps.heartbeatMs,
       maxConnections: deps.maxStreamConnections,
+      maxConnectionsPerStaff: deps.maxStreamConnectionsPerStaff,
+      maxDurationMs: deps.maxStreamDurationMs,
     }),
   );
-  app.use('/audit', kit.requireStaff);
+  app.use('/audit', kit.requireStaff, requireLegacyStaffTenant);
   // Events and read tables live in the station's database (the same one outside demo mode).
   app.use(
     '/audit',
@@ -277,6 +308,7 @@ export const createApp = (deps: AppDeps): Express => {
     app.use(
       ['/inbox', '/decisions', '/queue', '/approvals', '/tickets', '/buildings', '/learning'],
       kit.requireStaff,
+      requireLegacyStaffTenant,
     );
     app.use(staffRoutes(station));
   }
@@ -326,12 +358,12 @@ export const createApp = (deps: AppDeps): Express => {
   if (station) app.use('/intake', intakeRoutes(station));
 
   // Guests (token scoped to one reservation).
-  app.use('/guest', kit.requireGuest);
+  app.use('/guest', requireLegacyGuest);
   if (station) app.use('/guest', guestRoutes(station));
 
   // Demo controls: only with DEMO_MODE=true, only for leads (2FA-verified like every staff route).
   if (station && deps.pack && env.demoMode) {
-    app.use('/demo', kit.requireStaff, requireStaffRole('lead'));
+    app.use('/demo', kit.requireStaff, requireLegacyStaffTenant, requireStaffRole('lead'));
     app.use('/demo', demoRoutes(station, deps.pack, bus));
   }
 

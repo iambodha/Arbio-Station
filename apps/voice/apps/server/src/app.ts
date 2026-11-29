@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
@@ -9,7 +10,7 @@ import {
   type DocumentDisclosure,
   type Role
 } from '@arbio-station/voice-contracts';
-import { can, isSafeId, parseBearer, SessionError, type Permission, type SessionController } from '@arbio-station/core';
+import { can, isSafeId, parseBearer, randomId, SessionError, type Permission, type SessionController } from '@arbio-station/core';
 import { clientKey, hostGuard, originAllowed, originGuard, rateLimit, RateLimiter, type OriginPolicy } from './guards';
 import { type PacingClock, SocketHub } from './socket';
 import type { CentralRelay } from './central/relay';
@@ -24,6 +25,8 @@ export interface AppOptions {
   warn?: (message: string) => void;
   /** Central conversations relay. Required when a session is created with a guest token. */
   central?: CentralRelay;
+  /** Optional bearer secret allowing operator session creation when `central` is configured. */
+  operatorToken?: string;
 }
 
 export interface ArbioStationServer {
@@ -73,6 +76,16 @@ function contextFailure(error: unknown, fallback: { status: number; error: strin
 }
 
 const STATUS: Record<string, number> = { not_found: 404, session_ended: 409, capacity: 503, not_joined: 409, superseded: 409, storage_limited: 507, same_language: 409 };
+
+function matchesOperatorToken(header: unknown, expected: string | undefined): boolean {
+  if (!expected || typeof header !== 'string' || header.length > 4096) return false;
+  const match = /^Bearer (\S+)$/.exec(header.trim());
+  const presented = match?.[1];
+  if (!presented) return false;
+  const left = createHash('sha256').update(presented, 'utf8').digest();
+  const right = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(left, right);
+}
 
 interface Authed { sessionId: string; role: Role }
 
@@ -149,26 +162,76 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   app.post('/api/sessions', rateLimit(creation, 'create'), async (req, res) => {
-    // Session creation is the only unauthenticated mutation: require an exact browser origin.
+    // Session creation requires an exact browser origin whenever Origin is present.
     if (req.headers.origin !== undefined && !originAllowed(req, policy, true)) { res.status(403).json({ error: 'origin_not_allowed' }); return; }
     // `guestToken` is taken out before the strict schema; it is never logged or stored by voice.
     const { guestToken: rawGuestToken, ...sessionBody } = (req.body ?? {}) as Record<string, unknown>;
-    const guestToken = typeof rawGuestToken === 'string' && rawGuestToken.length >= 16 && rawGuestToken.length <= 4096 ? rawGuestToken : undefined;
-    if (rawGuestToken !== undefined && !guestToken) { res.status(400).json({ error: 'invalid_request' }); return; }
+    const guestTokenMissingOrEmpty =
+      rawGuestToken === undefined ||
+      rawGuestToken === null ||
+      (typeof rawGuestToken === 'string' && rawGuestToken.trim().length === 0);
+
+    if (guestTokenMissingOrEmpty) {
+      if (central) {
+        const expectedOperatorToken = (options.operatorToken ?? process.env.VOICE_OPERATOR_TOKEN)?.trim() || undefined;
+        if (!matchesOperatorToken(req.headers.authorization, expectedOperatorToken)) {
+          if (!authFailures.take(clientKey(req))) { res.status(429).json({ error: 'rate_limited' }); return; }
+          res.status(401).json({ error: 'unauthorized' });
+          return;
+        }
+      } else if (rawGuestToken !== undefined) {
+        res.status(400).json({ error: 'invalid_request' });
+        return;
+      }
+    }
+
+    const guestToken =
+      !guestTokenMissingOrEmpty &&
+      typeof rawGuestToken === 'string' &&
+      rawGuestToken.length <= 4096 &&
+      !/[\r\n\0]/.test(rawGuestToken.trim())
+        ? rawGuestToken.trim()
+        : undefined;
+
+    if (!guestTokenMissingOrEmpty && !guestToken) {
+      res.status(400).json({ error: 'invalid_request' });
+      return;
+    }
+
     const parsed = createSessionSchema.safeParse(sessionBody);
     if (!parsed.success) { res.status(400).json({ error: 'invalid_request' }); return; }
-    const created = await controller.createSession(parsed.data);
+
     if (guestToken) {
       if (!central) {
-        await controller.end(created.session.id, 'system', 'central_api_not_configured').catch(() => undefined);
         res.status(503).json({ error: 'arbio_api_not_configured' });
         return;
       }
-      const linked = await central.attach(created.session.id, guestToken, { language: parsed.data.language, channel: 'voice' });
-      if (linked !== 'linked') {
-        await controller.end(created.session.id, 'system', linked === 'rejected' ? 'invalid_guest_token' : 'central_unavailable').catch(() => undefined);
-        res.status(linked === 'rejected' ? 401 : 503).json({ error: linked === 'rejected' ? 'invalid_guest_token' : 'central_unavailable' });
+      const sessionId = randomId('ses');
+      const attached = await central.attach(sessionId, guestToken, { language: parsed.data.language, channel: 'voice' });
+      if (attached.status !== 'linked') {
+        if (attached.status === 'rejected' && !authFailures.take(clientKey(req))) {
+          res.status(429).json({ error: 'rate_limited' });
+          return;
+        }
+        res.status(attached.status === 'rejected' ? 401 : 503).json({
+          error: attached.status === 'rejected' ? 'invalid_guest_token' : 'central_unavailable'
+        });
         return;
+      }
+      let created;
+      try {
+        // Scope comes strictly from central's verified conversation scope, never from the request body.
+        created = await controller.createSession({
+          id: sessionId,
+          language: parsed.data.language,
+          humanLanguage: parsed.data.humanLanguage,
+          transport: parsed.data.transport,
+          ...(attached.unitId ? { unitId: attached.unitId } : {}),
+          ...(attached.reservationId ? { reservationId: attached.reservationId } : {}),
+        });
+      } catch (error) {
+        await central.detach(sessionId, 'error').catch(() => undefined);
+        throw error;
       }
       // Guest/operator split: the guest app gets only its own token and link, never human/operator ones.
       res.status(201).json({
@@ -179,6 +242,8 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
       });
       return;
     }
+
+    const created = await controller.createSession(parsed.data);
     res.status(201).json(created);
   });
 

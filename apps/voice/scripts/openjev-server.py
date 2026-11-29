@@ -85,7 +85,10 @@ class SystemOneEngine:
     def _evaluate_transformers(
         self, qid: str, kind: str, question: str, context: str, options: list[str]
     ) -> dict[str, Any]:
-        assert self._tokenizer is not None and self._model is not None
+        if self._tokenizer is None or self._model is None:
+            raise RuntimeError(
+                "Transformers model and tokenizer must be loaded before calling _evaluate_transformers"
+            )
         import torch  # type: ignore[import-not-found]
 
         spec = (

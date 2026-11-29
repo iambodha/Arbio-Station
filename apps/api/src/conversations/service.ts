@@ -106,6 +106,10 @@ const canonical = (value: unknown): string => {
 
 const notFound = () => new ProblemError('not_found', 404, 'Conversation not found');
 
+const isElevatedStaff = (ctx: RequestContext): boolean =>
+  ctx.actor.kind === 'staff' &&
+  ctx.actor.roles.some((r) => r === 'senior' || r === 'manager' || r === 'admin');
+
 const CAPABILITIES = {
   verified: {
     discloseStayDetails: true,
@@ -308,6 +312,8 @@ export class ConversationService {
     if (q.reservationId) where.push(eq(conversationSessions.reservationId, q.reservationId));
     if (q.status) where.push(eq(conversationSessions.status, q.status));
     if (q.caseId) {
+      if ((await this.#visibleCaseIds(ctx, [q.caseId])).size === 0)
+        return { data: [], meta: { nextCursor: null, limit, hasMore: false } };
       const linked = await this.#deps.db
         .select({ id: conversationCases.conversationId })
         .from(conversationCases)
@@ -323,18 +329,45 @@ export class ConversationService {
         ),
       );
     }
+    if (isElevatedStaff(ctx) && !q.channel) {
+      const rows = await this.#deps.db
+        .select({ conversation: conversationSessions.conversation })
+        .from(conversationSessions)
+        .where(and(...where))
+        .orderBy(desc(conversationSessions.createdAt), desc(conversationSessions.conversationId))
+        .limit(limit + 1)
+        .offset(offset);
+      const data = rows.map((r) => r.conversation).slice(0, limit);
+      const hasMore = rows.length > limit;
+      return { data, meta: { nextCursor: hasMore ? `o${offset + limit}` : null, limit, hasMore } };
+    }
     const rows = await this.#deps.db
-      .select({ conversation: conversationSessions.conversation })
+      .select({
+        conversation: conversationSessions.conversation,
+        startedByKey: conversationSessions.startedByKey,
+      })
       .from(conversationSessions)
       .where(and(...where))
-      .orderBy(desc(conversationSessions.createdAt), desc(conversationSessions.conversationId))
-      .limit(limit + 1)
-      .offset(offset);
-    const data = rows
-      .map((r) => r.conversation)
-      .filter((c) => !q.channel || c.channel === q.channel)
-      .slice(0, limit);
-    const hasMore = rows.length > limit;
+      .orderBy(desc(conversationSessions.createdAt), desc(conversationSessions.conversationId));
+    const me = keyOf(ctx);
+    const visible = isElevatedStaff(ctx)
+      ? null
+      : await this.#visibleCaseIds(
+          ctx,
+          rows.flatMap((r) => (r.startedByKey !== me ? r.conversation.caseIds : [])),
+        );
+    const filtered = rows
+      .filter(
+        (r) =>
+          (!q.channel || r.conversation.channel === q.channel) &&
+          (visible === null ||
+            r.startedByKey === me ||
+            r.conversation.caseIds.length === 0 ||
+            r.conversation.caseIds.some((id) => visible.has(id))),
+      )
+      .map((r) => r.conversation);
+    const data = filtered.slice(offset, offset + limit);
+    const hasMore = filtered.length > offset + limit;
     return { data, meta: { nextCursor: hasMore ? `o${offset + limit}` : null, limit, hasMore } };
   }
 
@@ -1106,7 +1139,8 @@ export class ConversationService {
       );
     let reservationId: string | null = null;
     try {
-      reservationId = (await this.#deps.guestTokens?.verify(body.token))?.reservationId ?? null;
+      const claims = await this.#deps.guestTokens?.verify(body.token);
+      reservationId = claims && claims.tenantId === ctx.tenantId ? claims.reservationId : null;
     } catch {
       reservationId = null;
     }
@@ -1333,6 +1367,14 @@ export class ConversationService {
     }
   }
 
+  async #visibleCaseIds(ctx: RequestContext, caseIds: readonly string[]): Promise<Set<string>> {
+    if (caseIds.length === 0) return new Set();
+    const scoped = hasScopes(ctx, ['cases:read'])
+      ? ctx
+      : { ...ctx, scopes: [...ctx.scopes, 'cases:read' as const] };
+    return this.#deps.cases.visibleCaseIds(scoped, caseIds);
+  }
+
   /** The session if ctx may use it; anything else is "not found" (never a scope leak). */
   async #session(ctx: RequestContext, conversationId: string): Promise<SessionRow> {
     const [row] = await this.#deps.db
@@ -1351,6 +1393,15 @@ export class ConversationService {
             ? row.startedByKey === keyOf(ctx)
             : a.kind === 'agent' || a.kind === 'system';
     if (!allowed) throw notFound();
+    if (
+      a.kind === 'staff' &&
+      !isElevatedStaff(ctx) &&
+      row.startedByKey !== keyOf(ctx) &&
+      row.conversation.caseIds.length > 0 &&
+      (await this.#visibleCaseIds(ctx, row.conversation.caseIds)).size === 0
+    ) {
+      throw notFound();
+    }
     return row;
   }
 

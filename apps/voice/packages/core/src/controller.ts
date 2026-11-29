@@ -63,7 +63,7 @@ export class SessionController {
     }
   };
 
-  async createSession(input: { language: Language; humanLanguage: Language; transport: 'local' | 'vonage'; unitId?: string; reservationId?: string }): Promise<SessionCreated> {
+  async createSession(input: { id?: string; language: Language; humanLanguage: Language; transport: 'local' | 'vonage'; unitId?: string; reservationId?: string }): Promise<SessionCreated> {
     let transport: 'local' | 'vonage' = 'local';
     let vonageSessionId: string | undefined;
     let fallback: string | undefined;
@@ -79,6 +79,7 @@ export class SessionController {
       }
     }
     const created = this.store.create({
+      ...(input.id !== undefined ? { id: input.id } : {}),
       language: input.language,
       humanLanguage: input.humanLanguage,
       transport,

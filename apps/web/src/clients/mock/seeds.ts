@@ -5,7 +5,19 @@ export const RSV = {
   anna: 'rsv-3eeb36b503f1', daniel: 'rsv-198d6c3f0eda', carlos: 'rsv-7d4f21c4d58c',
   arjun: 'rsv-42e3c5922f83', laura: 'rsv-0a334b7e3d49', owen: 'rsv-4008fed7aa7f',
 } as const;
-const LOFT31 = 'unt-a80ad179fd0b', STUDIO11 = 'unt-04d1cfc2733a', KANALBLICK = 'unt-01c572fed84c';
+const LOFT31 = 'unt-a80ad179fd0b', STUDIO11 = 'unt-04d1cfc2733a', KANALBLICK = 'unt-01c572fed84c', HOFGARTEN3 = 'unt-a3bd2dc97b50';
+
+export const MOCK_UNITS: Record<string, { unitName: string; city: string; timeZone: 'Europe/Berlin' | 'Europe/Vienna' }> = {
+  [LOFT31]: { unitName: 'Lindenhof Loft 31', city: 'Berlin', timeZone: 'Europe/Berlin' },
+  [STUDIO11]: { unitName: 'Lindenhof Studio 11', city: 'Berlin', timeZone: 'Europe/Berlin' },
+  [KANALBLICK]: { unitName: 'Kanalblick Loft', city: 'Berlin', timeZone: 'Europe/Berlin' },
+  [HOFGARTEN3]: { unitName: 'Hofgarten Classic 3', city: 'Wien', timeZone: 'Europe/Vienna' },
+};
+
+export const MOCK_RESERVATION_UNITS: Record<string, string> = {
+  [RSV.anna]: LOFT31, [RSV.daniel]: STUDIO11, [RSV.carlos]: KANALBLICK,
+  [RSV.arjun]: HOFGARTEN3, [RSV.laura]: HOFGARTEN3, [RSV.owen]: LOFT31,
+};
 
 export const DEMO_PRESETS: { label: string; reservationId: string; now: string }[] = [
   { label: 'Anna, 28 Nov 10:00', reservationId: RSV.anna, now: '2026-11-28T10:00:00+01:00' },

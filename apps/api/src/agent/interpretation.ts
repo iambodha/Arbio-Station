@@ -351,7 +351,7 @@ const SYMPTOMS: readonly (readonly [RegExp, string])[] = [
 const RESOLVED =
   /\b(is back|are back|back (?:on|again)|works again|working again|works now|working now|is working(?: now)?|fixed|repaired|sorted|resolved|all good now|funktioniert (?:wieder|jetzt)|geht wieder|wieder da|ist wieder|l.uft wieder|funziona (?:di nuovo|ora|adesso)|. tornat[oa]|marche . nouveau|refonctionne|fonctionne . nouveau)\b/i;
 const NEGATED_RESOLVED =
-  /\b(not|isn'?t|aren'?t|never|nicht|non|pas|noch nicht|not yet)\b[^,.;!?]{0,15}\b(back|working again|works again|fixed|repaired|wieder|di nuovo|tornat[oa])\b/i;
+  /\b(not|isn'?t|aren'?t|doesn'?t|don'?t|won'?t|never|no longer|nicht|kein|non|pas|plus|noch nicht|not yet)\b[^,.;!?]{0,20}\b(back|working(?: again| now)?|works?(?: again| now)?|fixed|repaired|sorted|resolved|all good|funktioniert|geht|l.uft|wieder|funziona|di nuovo|tornat[oa]|marche|fonctionne|refonctionne)\b/i;
 const STILL =
   /\b(still|again|keeps?|noch|immer noch|wieder nicht|ancora|toujours|encore|continues?)\b/i;
 const ASK_STATUS =
@@ -472,10 +472,10 @@ export const interpretTurnRules = (
     }
     const safety = SAFETY.test(t);
     const symptom = firstMatch(SYMPTOMS, t);
-    const resolved = RESOLVED.test(t) && !NEGATED_RESOLVED.test(t);
-    const still = !resolved && (STILL.test(t) || NEGATED_RESOLVED.test(t));
+    const resolved = !safety && symptom === null && RESOLVED.test(t) && !NEGATED_RESOLVED.test(t);
+    const still = !resolved && (STILL.test(t) || (symptom === null && NEGATED_RESOLVED.test(t)));
     const negative = symptom !== null || safety;
-    const positiveOnly = POSITIVE.test(t) && !negative && !resolved;
+    const positiveOnly = POSITIVE.test(t) && !negative && !resolved && !NEGATED_RESOLVED.test(t);
 
     if (
       objects.length === 0 &&

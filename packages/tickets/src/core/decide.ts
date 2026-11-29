@@ -796,6 +796,11 @@ const guestReportsFixed = (
   });
   if (cmd.actor.source === 'bot')
     return draft.moveTo('fix_reported', 'Bot reported a fix; verification required');
+  if (draft.state.category === 'safety') {
+    return draft.state.status === 'resolved_pending_guest_notice'
+      ? null
+      : draft.moveTo('fix_reported', 'Safety case: staff verification required');
+  }
   draft.emit('FixConfirmed', { by: 'guest', reservationId: cmd.reservationId });
   return draft.moveTo('resolved_pending_guest_notice', 'The guest confirmed the fix');
 };

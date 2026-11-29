@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toGuestView } from '../../domain/toGuestView';
+import { toGuestView } from '../../test/legacy/toGuestView';
 import { selfFixSteps } from './selfFix';
 
 const anna = toGuestView('rsv-3eeb36b503f1')!;

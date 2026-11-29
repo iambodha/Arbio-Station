@@ -1,7 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type { RequestContext } from '@arbio-station/contracts';
+import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CentralRelay } from '../../../voice/apps/server/src/central/relay.js';
 import { randomIds, type TurnInterpretationOutput } from '../../src/agent/index.js';
+import {
+  createGuestTokens,
+  GUEST_TOKEN_AUDIENCE,
+  GUEST_TOKEN_ISSUER,
+} from '../../src/auth/guest-token.js';
 import { type Composition, composeCaseCore } from '../../src/composition.js';
 import { ConversationService, guestLine } from '../../src/conversations/index.js';
 import { conversationEvents } from '../../src/conversations/schema.js';
@@ -18,6 +25,8 @@ import { type ImportedDb, importedDatabase, TENANT, TEST_CIPHER } from '../evide
 
 const S01 = 'rsv-3eeb36b503f1';
 const OBSERVED_AT = '2026-11-29T08:00:00.000Z';
+const TOKEN_SECRET = 'test-guest-token-secret-at-least-32-bytes';
+const FOREIGN_TENANT = 'ten_foreign001' as RequestContext['tenantId'];
 
 const prompts: string[] = [];
 const heating: TurnInterpretationOutput = {
@@ -70,6 +79,18 @@ describe('ConversationService', () => {
   let core: Composition;
   let failIntake = false;
   let svc: ConversationService;
+  const guestTokens = createGuestTokens({
+    secret: TOKEN_SECRET,
+    clock: { now: () => new Date(OBSERVED_AT) },
+    checkOutOf: () => new Date(Date.parse(OBSERVED_AT) + 7 * 86_400_000),
+    tenantId: TENANT as RequestContext['tenantId'],
+  });
+  const foreignGuestTokens = createGuestTokens({
+    secret: TOKEN_SECRET,
+    clock: { now: () => new Date(OBSERVED_AT) },
+    checkOutOf: () => new Date(Date.parse(OBSERVED_AT) + 7 * 86_400_000),
+    tenantId: FOREIGN_TENANT,
+  });
   let n = 0;
   const turn = (text: string, id = `trn_service${String(++n).padStart(6, '0')}`) => ({
     schemaVersion: 1 as const,
@@ -100,6 +121,7 @@ describe('ConversationService', () => {
       },
       ids: randomIds,
       now: () => new Date().toISOString(),
+      guestTokens,
     });
   }, 120_000);
   afterAll(async () => {
@@ -249,5 +271,146 @@ describe('ConversationService', () => {
     await expect(
       svc.submitTurn(guest, conversation.id, late, `${late.turnId}:1`),
     ).rejects.toMatchObject({ type: 'conversation_closed' });
+  }, 120_000);
+
+  it('completeIdentity rejects cross-tenant and tenantless guest tokens and accepts same-tenant tokens', async () => {
+    const serviceActor = {
+      kind: 'service',
+      serviceId: 'voice',
+      keyId: 'voice-key-1',
+    } as const;
+    const voiceService: RequestContext = {
+      tenantId: TENANT as RequestContext['tenantId'],
+      actor: serviceActor,
+      scopes: scopesFor(serviceActor),
+      correlationId: 'cor_identity',
+    };
+    const { conversation } = await svc.create(voiceService, { channel: 'voice', language: 'en' });
+    expect(conversation.scope.verification).toBe('unverified');
+
+    const { token: foreignToken } = await foreignGuestTokens.issue(S01);
+    const crossTenant = await svc.completeIdentity(voiceService, conversation.id, {
+      method: 'guest_link',
+      token: foreignToken,
+    });
+    expect(crossTenant).toMatchObject({ verified: false, failureReason: 'no_match' });
+    expect(crossTenant.capabilities.discloseStayDetails).toBe(false);
+
+    const legacyToken = await new SignJWT({ scope: 'guest' })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(GUEST_TOKEN_ISSUER)
+      .setAudience(GUEST_TOKEN_AUDIENCE)
+      .setSubject(S01)
+      .setJti(randomUUID())
+      .setExpirationTime(Math.floor(Date.parse(OBSERVED_AT) / 1000) + 3600)
+      .sign(new TextEncoder().encode(TOKEN_SECRET));
+    const tenantless = await svc.completeIdentity(voiceService, conversation.id, {
+      method: 'guest_link',
+      token: legacyToken,
+    });
+    expect(tenantless).toMatchObject({ verified: false, failureReason: 'no_match' });
+
+    const { token: validToken } = await guestTokens.issue(S01);
+    const verified = await svc.completeIdentity(voiceService, conversation.id, {
+      method: 'guest_link',
+      token: validToken,
+    });
+    expect(verified).toMatchObject({
+      verified: true,
+      failureReason: null,
+      scope: { verification: 'verified', reservationId: S01 },
+    });
+    expect(verified.capabilities.discloseStayDetails).toBe(true);
+  }, 120_000);
+
+  it('enforces staff team scoping on case-linked conversations while allowing owning team and elevated staff', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'web_chat', language: 'en' });
+    const body = turn('the heating is not working in the bedroom');
+    const ack = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
+    await svc.idle();
+    const [caseId] = ack.caseIds;
+    if (!caseId) throw new Error('expected linked case');
+
+    const staffContext = (
+      staffId: string,
+      team: RequestContext['actor'] extends { kind: 'staff' } ? never : string,
+      roles: readonly ('member' | 'lead' | 'senior' | 'manager' | 'admin')[],
+      tenantId: RequestContext['tenantId'] = TENANT as RequestContext['tenantId'],
+    ): RequestContext => {
+      const actor = {
+        kind: 'staff' as const,
+        staffId,
+        team: team as 'guest_comm_de_at' | 'finops',
+        roles: [...roles],
+        sessionId: `sess_${staffId}`,
+        mfaVerified: true as const,
+      };
+      return {
+        tenantId,
+        actor,
+        scopes: scopesFor(actor),
+        correlationId: `cor_${staffId}`,
+      };
+    };
+
+    const elevatedAdmin = staffContext('admin.one', 'finops', ['admin']);
+    const ownerTeam = (await core.cases.snapshot(elevatedAdmin, caseId)).case.owner.team;
+    const outsiderTeam = ownerTeam === 'finops' ? 'guest_comm_de_at' : 'finops';
+
+    const owningMember = staffContext('owner.member', ownerTeam, ['member']);
+    const outsiderMember = staffContext('outsider.member', outsiderTeam, ['member']);
+    const outsiderLead = staffContext('outsider.lead', outsiderTeam, ['lead']);
+    const elevatedSenior = staffContext('outsider.senior', outsiderTeam, ['lead', 'senior']);
+    const foreignTenantAdmin = staffContext('foreign.admin', ownerTeam, ['admin'], FOREIGN_TENANT);
+
+    expect((await svc.list(owningMember, { caseId })).data.map((c) => c.id)).toContain(
+      conversation.id,
+    );
+    expect((await svc.list(owningMember, {})).data.map((c) => c.id)).toContain(conversation.id);
+    expect((await svc.get(owningMember, conversation.id)).id).toBe(conversation.id);
+
+    for (const outsider of [outsiderMember, outsiderLead]) {
+      expect(await svc.list(outsider, { caseId })).toEqual({
+        data: [],
+        meta: { nextCursor: null, limit: 50, hasMore: false },
+      });
+      expect((await svc.list(outsider, {})).data.map((c) => c.id)).not.toContain(conversation.id);
+      await expect(svc.get(outsider, conversation.id)).rejects.toMatchObject({
+        status: 404,
+        type: 'not_found',
+      });
+      await expect(svc.listTurns(outsider, conversation.id, {})).rejects.toMatchObject({
+        status: 404,
+        type: 'not_found',
+      });
+      await expect(svc.status(outsider, conversation.id)).rejects.toMatchObject({
+        status: 404,
+        type: 'not_found',
+      });
+      await expect(svc.assertReadable(outsider, conversation.id)).rejects.toMatchObject({
+        status: 404,
+        type: 'not_found',
+      });
+      await expect(
+        svc.requestHandoff(outsider, conversation.id, { reason: 'guest_request' }),
+      ).rejects.toMatchObject({ status: 404, type: 'not_found' });
+      await expect(
+        svc.end(outsider, conversation.id, { reason: 'completed' }),
+      ).rejects.toMatchObject({ status: 404, type: 'not_found' });
+    }
+
+    expect((await svc.list(elevatedSenior, { caseId })).data.map((c) => c.id)).toContain(
+      conversation.id,
+    );
+    expect((await svc.get(elevatedSenior, conversation.id)).id).toBe(conversation.id);
+
+    expect(await svc.list(foreignTenantAdmin, { caseId })).toEqual({
+      data: [],
+      meta: { nextCursor: null, limit: 50, hasMore: false },
+    });
+    await expect(svc.get(foreignTenantAdmin, conversation.id)).rejects.toMatchObject({
+      status: 404,
+      type: 'not_found',
+    });
   }, 120_000);
 });

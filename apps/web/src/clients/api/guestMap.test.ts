@@ -1,5 +1,6 @@
 import { type GuestView, TEMPLATES } from '@arbio-station/tickets';
 import { describe, expect, it } from 'vitest';
+import { initAuth } from '../../auth/session';
 import { answerToIntent, newCaseToIntent, newIntentId, reopenToIntent, toGuestCaseView } from './guestMap';
 import { captureGuestToken, getGuestToken, tokenKey } from './guestToken';
 
@@ -65,17 +66,32 @@ describe('answer → intent', () => {
 
 describe('guest token capture', () => {
   const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m }; };
-  it('stores t per reservation and strips it from the URL', () => {
+  it('stores #t= fragment per reservation and strips it from the URL', () => {
     const s = mem();
-    expect(captureGuestToken('http://localhost:5174/s/rsv-198d6c3f0eda/issues?t=abc.def&demo=1#x', s)).toBe('/s/rsv-198d6c3f0eda/issues?demo=1#x');
+    expect(captureGuestToken('http://localhost:5174/s/rsv-198d6c3f0eda/issues?demo=1#t=abc.def&x=1', s)).toBe('/s/rsv-198d6c3f0eda/issues?demo=1#x=1');
     expect(s.m.get(tokenKey('rsv-198d6c3f0eda'))).toBe('abc.def');
     expect(getGuestToken('rsv-198d6c3f0eda', s)).toBe('abc.def');
     expect(getGuestToken('rsv-other', s)).toBeNull();
+    expect(captureGuestToken('http://localhost:5174/s/rsv-198d6c3f0eda/issues?demo=1#t=xyz.123', s)).toBe('/s/rsv-198d6c3f0eda/issues?demo=1');
+    expect(s.m.get(tokenKey('rsv-198d6c3f0eda'))).toBe('xyz.123');
   });
-  it('ignores URLs without a token or outside /s/', () => {
+  it('ignores URLs without a fragment token, query-only ?t=, or outside /s/', () => {
     const s = mem();
     expect(captureGuestToken('http://localhost:5174/s/rsv-1', s)).toBeNull();
-    expect(captureGuestToken('http://localhost:5174/staff?t=x', s)).toBeNull();
+    expect(captureGuestToken('http://localhost:5174/s/rsv-1?t=abc.def', s)).toBeNull();
+    expect(captureGuestToken('http://localhost:5174/staff#t=x', s)).toBeNull();
     expect(s.m.size).toBe(0);
+  });
+  it('falls back to getAuth().token when its reservation matches', () => {
+    const s = mem();
+    const payload = Buffer.from(JSON.stringify({ sub: 'rsv-198d6c3f0eda' })).toString('base64url');
+    const jwt = `eyJhbGciOiJIUzI1NiJ9.${payload}.sig_placeholder_12345`;
+    initAuth(jwt);
+    try {
+      expect(getGuestToken('rsv-198d6c3f0eda', s)).toBe(jwt);
+      expect(getGuestToken('rsv-other', s)).toBeNull();
+    } finally {
+      initAuth(null);
+    }
   });
 });

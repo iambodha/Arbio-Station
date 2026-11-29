@@ -368,4 +368,21 @@ describe('SessionStore', () => {
     expect(scoped.session.reservationId).toBe('rsv-03585cf0370c');
     expect(controller.snapshot(scoped.session.id, 'guest').reservationId).toBe('rsv-03585cf0370c');
   });
+
+  it('redacts PIN and fixture keybox codes before writing session transcripts to disk', () => {
+    const dir = tempDir();
+    const store = new SessionStore({ persistence: new JsonFilePersistence(dir, { debounceMs: 1 }), unitId: UNIT });
+    const { record } = create(store);
+    const guest = store.join(record.id, 'guest');
+    store.appendTranscript(record.id, original(guest.id, 'My door PIN is 9876 and wheels are set to 1938 or 2580'));
+    store.flush();
+    const file = join(dir, 'core', 'sessions', `${record.id}.json`);
+    const persisted = readFileSync(file, 'utf8');
+    expect(persisted).not.toContain('9876');
+    expect(persisted).not.toContain('1938');
+    expect(persisted).not.toContain('2580');
+    expect(persisted).toContain('[code withheld]');
+    const reloaded = new SessionStore({ persistence: new JsonFilePersistence(dir, { debounceMs: 1 }), unitId: UNIT });
+    expect(reloaded.get(record.id)?.transcript[0]?.text).toContain('[code withheld]');
+  });
 });

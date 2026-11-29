@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveUnit } from './resolveUnit';
+import { resolveUnit } from '../test/legacy/resolveUnit';
 
 describe('resolveUnit', () => {
   const r = resolveUnit('unt-a80ad179fd0b');

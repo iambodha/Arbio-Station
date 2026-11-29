@@ -25,13 +25,28 @@ export interface ReplayCache {
   checkAndRecord(key: string, expiresAtMs: number): boolean;
 }
 
-export const createMemoryReplayCache = (clock: Clock): ReplayCache => {
+export const DEFAULT_MAX_REPLAY_ENTRIES = 50_000;
+
+export const createMemoryReplayCache = (
+  clock: Clock,
+  maxEntries = DEFAULT_MAX_REPLAY_ENTRIES,
+): ReplayCache => {
   const seen = new Map<string, number>();
+  const prune = (now: number): void => {
+    for (const [k, exp] of seen) if (exp <= now) seen.delete(k);
+  };
   return {
     checkAndRecord: (key, expiresAtMs) => {
       const now = clock.now().getTime();
-      for (const [k, exp] of seen) if (exp <= now) seen.delete(k);
-      if (seen.has(key)) return true;
+      const existing = seen.get(key);
+      if (existing !== undefined) {
+        if (existing > now) return true;
+        seen.delete(key);
+      }
+      if (seen.size >= maxEntries) {
+        prune(now);
+        if (seen.size >= maxEntries) return true;
+      }
       seen.set(key, expiresAtMs);
       return false;
     },

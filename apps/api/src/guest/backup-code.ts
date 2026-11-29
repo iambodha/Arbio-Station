@@ -33,6 +33,7 @@ import { checkInStepsOf, insideBookingWindow, type StayFacts } from './stay.js';
 
 export const RELEASE_TOOL_ID = 'locks.release_backup_code';
 const RELEASED_STATES = new Set(['authorized', 'executing', 'confirmed']);
+const TERMINAL_CASE_STATES: ReadonlySet<string> = new Set(['cancelled', 'resolved', 'failed']);
 const UNUSABLE = new Set(['expired', 'revoked', 'cancelled', 'deleted']);
 
 export interface ApprovedRelease {
@@ -46,6 +47,7 @@ export const approvedReleaseIn = (
   snapshots: readonly OperationsSnapshot[],
 ): ApprovedRelease | null => {
   for (const s of snapshots) {
+    if (TERMINAL_CASE_STATES.has(s.case.state)) continue;
     if (!s.case.scope.reservationIds.includes(reservationId)) continue;
     for (const a of s.actions) {
       if (a.toolId !== RELEASE_TOOL_ID || !RELEASED_STATES.has(a.state) || !a.approvalId) continue;

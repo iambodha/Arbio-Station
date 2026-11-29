@@ -21,7 +21,7 @@ export interface StaffWorkspaceClient {
   subscribe(on: (e: WorkspaceEvent) => void, onLive?: (s: LiveState) => void, onProblem?: (p: Problem) => void): () => void;
 }
 
-export const MOCK_MODE: boolean = import.meta.env?.VITE_STAFF_MOCK === '1';
+export const MOCK_MODE: boolean = Boolean(import.meta.env?.DEV) && import.meta.env?.VITE_STAFF_MOCK === '1';
 
 let mock: StaffWorkspaceClient | undefined;
 let api: StaffWorkspaceClient | undefined;

@@ -10,6 +10,7 @@ import {
   type TurnInterpretation,
   type TurnInterpretationOutput,
   TurnInterpretationOutputSchema,
+  type Urgency,
 } from './interpretation.js';
 import { buildInterpretMessages, PROMPT_TEMPLATES } from './prompts.js';
 import { sanitizeText } from './sanitize.js';
@@ -100,17 +101,40 @@ const finish = (
   ...meta,
 });
 
+const URGENCY_RANK: Readonly<Record<Urgency, number>> = {
+  low: 0,
+  normal: 1,
+  high: 2,
+  emergency: 3,
+};
+
+const maxUrgency = (a: Urgency, b: Urgency): Urgency =>
+  URGENCY_RANK[a] >= URGENCY_RANK[b] ? a : b;
+
 /**
- * Safety floor: a deterministic safety finding is never lost because a model missed it. Safety
- * mentions of the rules pass are appended (renumbered) and urgency becomes emergency.
+ * Safety floor: a deterministic safety finding is never lost because a model missed it, and
+ * deterministic emergency/high-urgency signals cannot be downgraded to low. Safety mentions of
+ * the rules pass are appended (renumbered) and urgency becomes emergency.
  */
 export const mergeSafetyFloor = (
   model: TurnInterpretationOutput,
   rules: TurnInterpretationOutput,
 ): { out: TurnInterpretationOutput; added: boolean } => {
   const ruleSafety = rules.problems.filter((p) => p.safetyRisk);
-  if (ruleSafety.length === 0 || model.problems.some((p) => p.safetyRisk)) {
-    return { out: model, added: false };
+  const hasModelSafety = model.problems.some((p) => p.safetyRisk);
+  const floor: Urgency =
+    ruleSafety.length > 0 || hasModelSafety
+      ? 'emergency'
+      : rules.urgency === 'high'
+        ? 'high'
+        : 'low';
+  const urgency = maxUrgency(model.urgency, floor);
+  if (ruleSafety.length === 0 || hasModelSafety) {
+    if (urgency === model.urgency) return { out: model, added: false };
+    return {
+      out: TurnInterpretationOutputSchema.parse({ ...model, urgency }),
+      added: false,
+    };
   }
   let n = model.problems.length;
   const extra = ruleSafety.map((p) => ({ ...p, ref: `p${++n}` }));

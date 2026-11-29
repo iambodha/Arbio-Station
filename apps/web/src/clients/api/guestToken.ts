@@ -1,4 +1,7 @@
-/** Guest token from the guest link (D5): `/s/<reservationId>?t=<token>` → sessionStorage, stripped from the URL. */
+/** Guest token from the guest link (D5): `/s/<reservationId>#t=<token>` → sessionStorage, stripped from the URL. */
+
+import { getAuth } from '../../auth/session';
+import { reservationOf } from '../../auth/token';
 
 type KV = Pick<Storage, 'getItem' | 'setItem'>;
 export const tokenKey = (reservationId: string) => `arbio.guestToken.${reservationId}`;
@@ -8,22 +11,30 @@ const session = (): KV | null => {
 };
 
 /**
- * Reads `t` from a `/s/:reservationId` URL, stores it and returns the URL without it
+ * Reads `t` from the `#` fragment of a `/s/:reservationId` URL, stores it and returns the URL without it
  * (null when there was nothing to capture).
  */
 export function captureGuestToken(href: string, storage: KV | null = session()): string | null {
   const url = new URL(href);
   const m = /^\/s\/([^/]+)/.exec(url.pathname);
-  const token = url.searchParams.get('t');
+  const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
+  const token = hashParams.get('t')?.trim() ?? '';
   if (!m || !token) return null;
   const rid = decodeURIComponent(m[1]!);
   try { storage?.setItem(tokenKey(rid), token); } catch { /* storage blocked: the token is lost on reload */ }
-  url.searchParams.delete('t');
+  hashParams.delete('t');
+  const rest = hashParams.toString();
+  url.hash = rest ? `#${rest}` : '';
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
 export function getGuestToken(reservationId: string, storage: KV | null = session()): string | null {
-  try { return storage?.getItem(tokenKey(reservationId)) ?? null; } catch { return null; }
+  try {
+    const stored = storage?.getItem(tokenKey(reservationId));
+    if (stored) return stored;
+  } catch { /* storage blocked */ }
+  const authToken = getAuth().token;
+  return authToken && reservationOf(authToken) === reservationId ? authToken : null;
 }
 
 /** Run once at start-up, before the router reads the URL. */

@@ -74,6 +74,9 @@ export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions
         mfaVerified: { type: 'boolean', required: false, defaultValue: false, input: false },
       },
     },
+    account: {
+      encryptOAuthTokens: true,
+    },
     // Defence in depth only: Better Auth's limiter keeps a process-global memory store, so it
     // runs in production; the API's own limiter (security/rate-limit.ts) always runs.
     rateLimit: { enabled: env.isProduction, window: 60, max: 100 },

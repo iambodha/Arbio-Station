@@ -57,7 +57,10 @@ describe('CentralRelay', () => {
     api.failures = [new CentralError(503, 'unavailable', true), new CentralError(null, 'network', true)];
     const spoken: string[] = [];
     const relay = relayFor(api, spoken);
-    expect(await relay.attach('sess', 'guest-token', { language: 'en' })).toBe('linked');
+    expect(await relay.attach('sess', 'guest-token', { language: 'en' })).toMatchObject({
+      status: 'linked',
+      conversationId: 'cnv-test',
+    });
     await relay.guestTurn('sess', { text: 'the heating is not working', language: 'en' });
     await relay.idle();
     expect(api.submissions).toHaveLength(3);

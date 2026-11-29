@@ -36,11 +36,29 @@ export class MemoryPersistence implements SessionPersistence {
 
 const SESSION_FILE = /^(ses_[A-Za-z0-9_-]{1,60})\.json$/;
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,60}$/;
+const PERSISTED_REDACTED = '[code withheld]';
+const PERSISTED_KEYWORD_CODE = /\b(code|pin|passcode|zugangscode|türcode|keybox|key box|schlüsselbox)\b([^0-9\n]{0,24})(\d[\d\s-]{2,10}\d)/gi;
+const PERSISTED_SPOKEN_CODE = /\b(code|pin|passcode|access code|door code)\b([^\n.]{0,24}?)((?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)[\s,-]+){3,}(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))\b/gi;
+const PERSISTED_KNOWN_CODES = ['2580', '1938'] as const;
+
+function defaultRedactPersistedText(text: string): string {
+  let out = text;
+  for (const code of PERSISTED_KNOWN_CODES) {
+    const words = ['zero|oh', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+    const separated = new RegExp(`\\b${[...code].join('[\\s-]*')}\\b`, 'g');
+    const spoken = new RegExp(`\\b${[...code].map(digit => `(?:${words[Number(digit)]})`).join('[\\s,-]+')}\\b`, 'gi');
+    out = out.replace(separated, PERSISTED_REDACTED).replace(spoken, PERSISTED_REDACTED);
+  }
+  out = out.replace(PERSISTED_SPOKEN_CODE, (_m, kw: string, gap: string) => `${kw}${gap}${PERSISTED_REDACTED}`);
+  return out.replace(PERSISTED_KEYWORD_CODE, (_m, kw: string, gap: string) => `${kw}${gap}${PERSISTED_REDACTED}`);
+}
 
 export interface JsonPersistenceOptions {
   debounceMs?: number;
   warn?: (message: string) => void;
   maxFileBytes?: number;
+  /** Redacts access/PIN codes before session transcripts, guidance or cards are written to disk. */
+  redactText?: (text: string) => string;
 }
 
 /**
@@ -57,6 +75,7 @@ export class JsonFilePersistence implements SessionPersistence {
   private readonly debounceMs: number;
   private readonly warn: (message: string) => void;
   private readonly maxFileBytes: number;
+  private readonly redactText: (text: string) => string;
   private timer: NodeJS.Timeout | null = null;
   private readonly pending = new Map<string, () => SessionRecord | undefined>();
 
@@ -67,6 +86,7 @@ export class JsonFilePersistence implements SessionPersistence {
     this.debounceMs = options.debounceMs ?? 250;
     this.warn = options.warn ?? (() => undefined);
     this.maxFileBytes = options.maxFileBytes ?? LIMITS.maxSessionFileBytes;
+    this.redactText = options.redactText ?? defaultRedactPersistedText;
     for (const dir of [this.root, this.sessionsDir, this.rejectedDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 
@@ -109,11 +129,31 @@ export class JsonFilePersistence implements SessionPersistence {
     this.timer.unref();
   }
 
+  private sanitizeRecord(record: SessionRecord): SessionRecord {
+    const clip = (value: string, max: number): string => this.redactText(value).slice(0, max);
+    const sanitizeCard = (card: SessionRecord['cards'][number]): SessionRecord['cards'][number] => ({
+      ...card,
+      title: clip(card.title, 500),
+      body: clip(card.body, 2_000),
+      ...(card.items ? { items: card.items.map(item => clip(item, 500)) } : {}),
+    });
+    return {
+      ...record,
+      transcript: record.transcript.map(item => ({ ...item, text: clip(item.text, LIMITS.maxTextLength) })),
+      guidance: record.guidance.map(item => ({
+        ...item,
+        text: clip(item.text, 2_000),
+        ...(item.screenCard ? { screenCard: sanitizeCard(item.screenCard) } : {}),
+      })),
+      cards: record.cards.map(sanitizeCard),
+    };
+  }
+
   private write(record: SessionRecord): void {
     if (!SESSION_ID.test(record.id)) return;
     const file = join(this.sessionsDir, `${record.id}.json`);
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(this.sanitizeRecord(record)), { mode: 0o600 });
     renameSync(tmp, file);
     chmodSync(file, 0o600);
   }

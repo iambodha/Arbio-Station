@@ -58,6 +58,14 @@ export class CentralError extends Error {
   }
 }
 
+export interface OpenedConversation {
+  readonly conversationId: string;
+  readonly cursor: string;
+  readonly unitId?: string | null;
+  readonly reservationId?: string | null;
+  readonly verification?: 'verified' | 'unverified' | 'staff';
+}
+
 export interface CentralApi {
   openConversation(
     guestToken: string,
@@ -67,7 +75,7 @@ export interface CentralApi {
       readonly provider?: { name: string; sessionRef: string };
       readonly clientRef?: string;
     },
-  ): Promise<{ conversationId: string; cursor: string }>;
+  ): Promise<OpenedConversation>;
   submitTurn(guestToken: string, conversationId: string, body: SubmitTurnBody): Promise<TurnAck>;
   endConversation(guestToken: string, conversationId: string, reason: string): Promise<void>;
   /**
@@ -139,7 +147,17 @@ export function createCentralApi(options: CentralApiOptions): CentralApi {
 
   return {
     async openConversation(guestToken, body) {
-      const created = await call<{ conversation: { id: string }; eventsCursor: string }>(
+      const created = await call<{
+        conversation: {
+          id: string;
+          scope?: {
+            verification?: 'verified' | 'unverified' | 'staff';
+            unitId?: string | null;
+            reservationId?: string | null;
+          } | null;
+        };
+        eventsCursor: string;
+      }>(
         guestToken,
         'POST',
         '/v1/conversations',
@@ -147,7 +165,14 @@ export function createCentralApi(options: CentralApiOptions): CentralApi {
         `open:${body.provider?.sessionRef ?? body.clientRef ?? Date.now()}`,
         201,
       );
-      return { conversationId: created.conversation.id, cursor: created.eventsCursor };
+      const scope = created.conversation.scope ?? undefined;
+      return {
+        conversationId: created.conversation.id,
+        cursor: created.eventsCursor,
+        ...(typeof scope?.unitId === 'string' && scope.unitId ? { unitId: scope.unitId } : {}),
+        ...(typeof scope?.reservationId === 'string' && scope.reservationId ? { reservationId: scope.reservationId } : {}),
+        ...(scope?.verification ? { verification: scope.verification } : {}),
+      };
     },
     submitTurn(guestToken, conversationId, body) {
       return call<TurnAck>(

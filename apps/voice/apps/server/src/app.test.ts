@@ -5,6 +5,8 @@ import type { ServerEvent, SessionCreated, SessionSnapshot } from '@arbio-statio
 import { MemoryPersistence, SessionController } from '@arbio-station/core';
 import { createFakeContext, createFakeProviders, DEMO_UNIT, pcmBase64, wifiSource, type FakeProviders } from '../../../packages/core/src/testing/fakes';
 import { createArbioStationServer, type ArbioStationServer } from './app';
+import { CentralError, type CentralApi } from './central/client';
+import { CentralRelay } from './central/relay';
 import type { PacingClock } from './socket';
 import { capabilitiesFrom, GRADIUM_S2S_MODEL, loadServerConfig, providerConfigFrom } from './config';
 
@@ -49,7 +51,10 @@ class ManualPacingClock implements PacingClock {
   }
 }
 
-async function start(caps: Parameters<typeof createFakeProviders>[0] = {}, options: { pacingClock?: PacingClock } = {}) {
+async function start(
+  caps: Parameters<typeof createFakeProviders>[0] = {},
+  options: { pacingClock?: PacingClock; central?: CentralRelay; operatorToken?: string } = {}
+) {
   const providers = createFakeProviders(caps);
   const context = createFakeContext();
   const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: ORIGIN });
@@ -402,6 +407,108 @@ describe('HTTP API', () => {
       http.get({ host: '127.0.0.1', port, path: '/api/health', headers: { host: 'evil.example' } }, res => { res.resume(); resolve(res.statusCode ?? 0); });
     });
     expect(status).toBe(421);
+  });
+
+  it('requires guestToken or operatorToken on POST /api/sessions when central is configured', async () => {
+    const fakeCentralApi: CentralApi = {
+      openConversation: async () => ({ conversationId: 'cnv-1', cursor: '0', unitId: 'unt-A', reservationId: 'rsv-A', verification: 'verified' }),
+      submitTurn: async () => { throw new Error('unused'); },
+      endConversation: async () => undefined,
+      streamEvents: async (_t, _c, cursor, _onFrame, signal) => new Promise(resolve => signal.addEventListener('abort', () => resolve(cursor), { once: true }))
+    };
+    const central = new CentralRelay({ api: fakeCentralApi, speaker: { say: () => undefined } });
+    const { api, controller } = await start({}, { central, operatorToken: 'secret-operator-bearer-token' });
+
+    const noTokenRes = await api('/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({})
+    });
+    expect(noTokenRes.status).toBe(401);
+
+    const emptyTokenRes = await api('/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ guestToken: '   ' })
+    });
+    expect(emptyTokenRes.status).toBe(401);
+
+    const wrongOperatorRes = await api('/api/sessions', {
+      method: 'POST',
+      token: 'wrong-operator-token',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({})
+    });
+    expect(wrongOperatorRes.status).toBe(401);
+    expect(controller.store.all()).toHaveLength(0);
+
+    const operatorRes = await api('/api/sessions', {
+      method: 'POST',
+      token: 'secret-operator-bearer-token',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ unitId: 'unt-operator' })
+    });
+    expect(operatorRes.status).toBe(201);
+    const operatorCreated = await operatorRes.json() as SessionCreated;
+    expect(operatorCreated.session.unitId).toBe('unt-operator');
+    expect(operatorCreated.tokens.operator).toBeTruthy();
+  });
+
+  it('binds guestToken sessions to central verified unitId/reservationId and prevents cross-unit IDOR', async () => {
+    const fakeCentralApi: CentralApi = {
+      openConversation: async (token) => {
+        if (token === 'guest-token-for-unt-A') {
+          return {
+            conversationId: 'cnv-unt-A',
+            cursor: '0',
+            unitId: 'unt-A',
+            reservationId: 'rsv-A',
+            verification: 'verified'
+          };
+        }
+        throw new CentralError(401, 'unauthenticated', false);
+      },
+      submitTurn: async () => { throw new Error('unused'); },
+      endConversation: async () => undefined,
+      streamEvents: async (_t, _c, cursor, _onFrame, signal) => new Promise(resolve => signal.addEventListener('abort', () => resolve(cursor), { once: true }))
+    };
+    const central = new CentralRelay({ api: fakeCentralApi, speaker: { say: () => undefined } });
+    const { api, controller } = await start({}, { central });
+
+    // Rejected guestToken returns 401 and creates no session in store.
+    const rejectedRes = await api('/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ guestToken: 'invalid-guest-token', unitId: 'unt-B' })
+    });
+    expect(rejectedRes.status).toBe(401);
+    expect(controller.store.all()).toHaveLength(0);
+
+    // Valid guestToken for unt-A attempting to claim unt-B / rsv-B is bound strictly to unt-A / rsv-A.
+    const createdRes = await api('/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({
+        guestToken: 'guest-token-for-unt-A',
+        unitId: 'unt-B',
+        reservationId: 'rsv-B'
+      })
+    });
+    expect(createdRes.status).toBe(201);
+    const body = await createdRes.json() as {
+      session: SessionSnapshot;
+      tokens: Record<string, string>;
+      links: Record<string, string>;
+      verification: string;
+    };
+    expect(body.verification).toBe('verified');
+    expect(body.session.unitId).toBe('unt-A');
+    expect(body.session.unitId).not.toBe('unt-B');
+    expect(body.session.reservationId).toBe('rsv-A');
+    expect(Object.keys(body.tokens)).toEqual(['guest']);
+    expect(Object.keys(body.links)).toEqual(['guest']);
+    expect(controller.store.get(body.session.id)?.unitId).toBe('unt-A');
+    expect(controller.store.get(body.session.id)?.reservationId).toBe('rsv-A');
   });
 });
 

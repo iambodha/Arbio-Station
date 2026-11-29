@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { packSecretsOf, redactCommand, redactForEvent, redactText } from '../src/core/redact.js';
 import { CommandSchema } from '../src/domain/commands.js';
-import { lena, makeWorld, openAnna, run } from './fixtures.js';
+import { bot, lena, makeWorld, must, openAnna, run, system } from './fixtures.js';
 
 const ANNA = 'rsv-3eeb36b503f1';
+const ANNA_UNIT = 'unt-a80ad179fd0b';
+const ALT_UNIT = 'unt-6afae923ccc8';
 
 describe('free text is cleaned before it becomes an event (SECURITY.md, finding: no personal data or codes in events)', () => {
   it('guest case title/summary/symptoms, notes and external reports keep no names, contacts or codes', async () => {
@@ -121,5 +123,247 @@ describe('free text is cleaned before it becomes an event (SECURITY.md, finding:
       expect(stored).toContain('[phone]');
       expect(stored).toContain('[code]');
     }
+  });
+
+  it('scrubs PII and codes in RecordDecision, OpenSubticket, OpenProactiveCase, ProposeAction.params, proposals, assessments and visit options while keeping structured IDs intact', async () => {
+    const world = await makeWorld();
+    const data = world.service.data;
+    const guest = data.reservation(ANNA)?.guest;
+    if (!guest) throw new Error('no guest');
+    const sensitive = `${guest.fullName} (anna.leak@example.org, +49 151 2345 6789, code 4242, pin 987654#)`;
+    const expectScrubbed = (serialized: string) => {
+      for (const forbidden of [
+        guest.fullName,
+        guest.firstName,
+        guest.lastName,
+        'anna.leak@example.org',
+        '2345 6789',
+        '4242',
+        '987654',
+      ]) {
+        expect(serialized).not.toContain(forbidden);
+      }
+      expect(serialized).toContain('the guest');
+      expect(serialized).toContain('[email]');
+      expect(serialized).toContain('[phone]');
+      expect(serialized).toContain('[code]');
+    };
+
+    const proactive = must(
+      await world.service.openProactive({
+        detector: 'test_detector',
+        dedupeKey: 'dedupe-proactive-redact',
+        title: `Lock alert for ${sensitive}`,
+        category: 'access',
+        priority: 'high',
+        scope: 'unit',
+        unitIds: [ANNA_UNIT],
+        buildingId: 'bld-650cdd7b0c00',
+        propertyId: 'prp-0efd576848a5',
+        affectedReservations: [
+          {
+            reservationId: ANNA,
+            unitId: ANNA_UNIT,
+            relation: 'in_stay',
+            language: 'en',
+          },
+        ],
+        owningTeam: 'guest_comm_de_at',
+        guestVisibility: 'after_notice',
+        isBuildingEmergency: false,
+        subtickets: [
+          {
+            kind: 'replace_lock_battery',
+            owningTeam: 'property_management_de',
+            description: `Subticket for ${sensitive}`,
+          },
+        ],
+        warnings: [
+          {
+            code: 'battery_low',
+            message: `Warning for ${sensitive}`,
+            dueAt: null,
+            ref: ANNA_UNIT,
+          },
+        ],
+        notes: [`Detector note: ${sensitive}`],
+        waitingReason: null,
+        expectedResolutionAt: null,
+      }),
+    ).case;
+    const proactiveHistory = JSON.stringify(await world.service.history(proactive.id));
+    expectScrubbed(proactiveHistory);
+    expect(proactiveHistory).toContain(ANNA);
+    expect(proactiveHistory).toContain(ANNA_UNIT);
+
+    const c = await openAnna(world);
+    await run(world, {
+      type: 'OpenSubticket',
+      caseId: c.id,
+      actor: lena,
+      subticket: {
+        kind: 'organise_technician',
+        owningTeam: 'property_management_de',
+        description: `Call technician for ${sensitive}`,
+      },
+    });
+    const proposedAction = await run(world, {
+      type: 'ProposeAction',
+      caseId: c.id,
+      actor: lena,
+      actionType: 'relocate_guest',
+      params: {
+        reservationId: ANNA,
+        toUnitId: ALT_UNIT,
+        unitRef: ANNA_UNIT,
+        templateKey: 'moveOffer',
+        language: 'en',
+        note: `Relocate ${sensitive}`,
+      },
+      reason: `Move reason: ${sensitive}`,
+    });
+    const actionId = proposedAction.case.actions[0]?.id ?? '';
+    expect(proposedAction.case.actions[0]?.params).toMatchObject({
+      reservationId: ANNA,
+      toUnitId: ALT_UNIT,
+      unitRef: ANNA_UNIT,
+      templateKey: 'moveOffer',
+      language: 'en',
+    });
+
+    await run(world, {
+      type: 'RecordProposal',
+      caseId: c.id,
+      actor: bot,
+      proposal: {
+        id: 'pro-redact-1',
+        createdAt: '2026-11-28T09:00:00.000Z',
+        plannerId: 'rules@1',
+        trigger: { kind: 'guest_case', ref: 'ext-1' },
+        ticketId: c.id,
+        title: `Proposal for ${sensitive}`,
+        summary: `Summary for ${sensitive}`,
+        steps: [
+          {
+            kind: 'propose_action',
+            ticketId: c.id,
+            actionType: 'relocate_guest',
+            amountEur: null,
+            params: { reservationId: ANNA, toUnitId: ALT_UNIT, instructions: sensitive },
+            reason: `Step reason: ${sensitive}`,
+          },
+          {
+            kind: 'open_subticket',
+            ticketId: c.id,
+            subticket: {
+              kind: 'contact_guest',
+              owningTeam: 'guest_comm_de_at',
+              description: `Step subticket: ${sensitive}`,
+            },
+          },
+        ],
+        alternatives: [
+          {
+            id: 'alt-1',
+            label: `Alternative for ${sensitive}`,
+            steps: [
+              {
+                kind: 'set_owner',
+                ticketId: c.id,
+                team: 'property_management_de',
+                assignee: null,
+                reason: `Alt owner reason: ${sensitive}`,
+              },
+            ],
+          },
+        ],
+        reasons: [{ code: 'guest_request', text: `Reason: ${sensitive}`, sources: [] }],
+        sources: [],
+        confidence: 0.9,
+      },
+    });
+
+    await run(world, {
+      type: 'RecordDecision',
+      caseId: c.id,
+      actor: lena,
+      decision: {
+        id: 'dec-redact-1',
+        cardId: `card:${actionId}`,
+        ticketId: c.id,
+        subject: { kind: 'action', actionId },
+        outcome: 'edit',
+        optionId: null,
+        edits: [
+          { path: 'params.toUnitId', from: ANNA_UNIT, to: ALT_UNIT },
+          { path: 'steps.0.priority', from: 'high', to: 'urgent' },
+          { path: 'steps.0.team', from: 'guest_comm_de_at', to: 'property_management_de' },
+          { path: 'params.note', from: `Old: ${sensitive}`, to: `New: ${sensitive}` },
+        ],
+        reason: `Decision reason: ${sensitive}`,
+        actionType: 'relocate_guest',
+        correction: 'toUnitId',
+        decidedBy: 'lena.hartmann',
+        decidedAt: '2026-11-28T09:05:00.000Z',
+      },
+    });
+
+    await run(world, {
+      type: 'RecordExternalReport',
+      caseId: c.id,
+      actor: system,
+      party: { kind: 'technician', name: 'Haustechnik Kowalczyk' },
+      outcome: {
+        kind: 'visit_options',
+        options: [
+          {
+            at: '2026-11-28T15:00:00.000Z',
+            label: `Visit option for ${sensitive}`,
+            estimatedCostEur: 180,
+          },
+        ],
+      },
+      text: `Report text: ${sensitive}`,
+    });
+
+    await run(world, {
+      type: 'ApplyPriorityAssessment',
+      caseId: c.id,
+      actor: system,
+      assessment: {
+        ticketId: c.id,
+        priority: 'high',
+        previousPriority: 'urgent',
+        reasons: [{ code: 'test_reason', text: `Assessment: ${sensitive}`, sources: [] }],
+        relocation: {
+          unitId: ALT_UNIT,
+          name: 'Lindenhof Flat 21',
+          tier: 'same_building_same_type',
+          from: '2026-11-28T14:00:00.000Z',
+          to: '2026-11-30T10:00:00.000Z',
+          downgrade: true,
+          downgradeNote: `Downgrade note: ${sensitive}`,
+        },
+        assessedAt: '2026-11-28T09:10:00.000Z',
+      },
+    });
+
+    const history = await world.service.history(c.id);
+    const serialized = JSON.stringify(history);
+    expectScrubbed(serialized);
+    expect(serialized).toContain(ANNA);
+    expect(serialized).toContain(ANNA_UNIT);
+    expect(serialized).toContain(ALT_UNIT);
+
+    const decisionEvent = history.find((e) => e.type === 'DecisionRecorded');
+    expect(
+      decisionEvent?.type === 'DecisionRecorded' && decisionEvent.payload.decision.edits,
+    ).toEqual(
+      expect.arrayContaining([
+        { path: 'params.toUnitId', from: ANNA_UNIT, to: ALT_UNIT },
+        { path: 'steps.0.priority', from: 'high', to: 'urgent' },
+        { path: 'steps.0.team', from: 'guest_comm_de_at', to: 'property_management_de' },
+      ]),
+    );
   });
 });

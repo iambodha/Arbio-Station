@@ -2,12 +2,10 @@
 import { ticketSchema } from '@arbio-station/voice-contracts';
 import type { CaseCategory, Team, Ticket } from '@arbio-station/voice-contracts';
 import { now } from '../../domain/clock';
-import { findReservation } from '../../domain/data';
-import { resolveUnit } from '../../domain/resolveUnit';
 import { mapTicketToGuestStage } from '../../domain/stage';
 import type { GuestAction, GuestCaseView, GuestQuestion, GuestWindow, NewCaseInput, TicketServiceClient, UploadRef } from '../types';
 import { latency, createStore } from './store';
-import { SEEDS } from './seeds';
+import { MOCK_RESERVATION_UNITS, MOCK_UNITS, SEEDS } from './seeds';
 import { updateBy } from './deadline';
 import { addHistory } from './history';
 import { addNotification } from './notifications';
@@ -61,7 +59,7 @@ function commit(s: State, t: Ticket, note: { title: string; body: string; type: 
 }
 
 const SLOTS: Record<string, string> = { 'today-1600': 'today 16:00', 'monday-0800': 'Monday 08:00' };
-const zoneOf = (unitId: string) => { try { return resolveUnit(unitId).timeZone; } catch { return 'Europe/Berlin'; } };
+const zoneOf = (unitId: string) => MOCK_UNITS[unitId]?.timeZone ?? 'Europe/Berlin';
 const dayLabel = (day: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
 
 /** Wall-clock day + HH:mm in `tz` → the instant. */
@@ -171,11 +169,11 @@ export const mockTickets: TicketServiceClient = {
     const at = now().toISOString();
     const id = `tkt-new-${s.tickets.length + 1}-${now().getTime()}`;
     const level = LEVEL[input.urgency];
-    const unitId = findReservation(input.reservationId)?.unitResourceId;
+    const unitId = MOCK_RESERVATION_UNITS[input.reservationId];
     if (!unitId) throw new Error(`reservation not found: ${input.reservationId}`);
     const t = ticketSchema.parse({
       id, title: input.description.trim().slice(0, 80) || 'New report', caseIds: [`case-${id}`], unitId, reservationId: input.reservationId,
-      city: resolveUnit(unitId).city.city || 'Berlin', scope: 'unit', team: TEAM[input.category] ?? 'maintenance', status: 'new',
+      city: MOCK_UNITS[unitId]?.city || 'Berlin', scope: 'unit', team: TEAM[input.category] ?? 'maintenance', status: 'new',
       urgency: { level, baseLevel: level, modifiers: [], reason: 'Reported by guest' },
       guestStatus: `We received your report. We'll update you by ${updateBy(unitId)}.`, proposedActions: [], linkedTicketIds: [],
       timeline: [{ at, actor: 'guest', kind: 'created', text: `We received your report. We'll update you by ${updateBy(unitId)}.`, guestVisible: true }],

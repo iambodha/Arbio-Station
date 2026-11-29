@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { upcomingCodeChanges } from './codes';
-import { toGuestView } from './toGuestView';
+import { toGuestView } from '../test/legacy/toGuestView';
 
 const CARLOS_CODES = toGuestView('rsv-7d4f21c4d58c')!.accessCodes;
 

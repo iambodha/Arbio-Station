@@ -165,7 +165,7 @@ export function GuestLinkTool({ reservationId: fixed }: { reservationId?: string
   const issue = (e?: FormEvent) => {
     e?.preventDefault(); setError(null); setLink(null);
     const r = rid.trim();
-    staff.guestLink(r).then(({ token }) => setLink(`${location.origin}/s/${encodeURIComponent(r)}?t=${encodeURIComponent(token)}`), (err: unknown) => setError(errorText(err)));
+    staff.guestLink(r).then(({ token }) => setLink(`${location.origin}/s/${encodeURIComponent(r)}#t=${encodeURIComponent(token)}`), (err: unknown) => setError(errorText(err)));
   };
   if (!open) return <p className="ark-t-display-14 mb-6"><TextLink muted onClick={() => (fixed ? (setOpen(true), issue()) : setOpen(true))}>Guest link{fixed ? ` for ${fixed}` : ''}</TextLink></p>;
   return (

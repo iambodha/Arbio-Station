@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { raw } from './data';
-import { toGuestView } from './toGuestView';
+import { raw } from '../test/legacy/data';
+import { toGuestView } from '../test/legacy/toGuestView';
 import people from '../../../../arbio_data/data/people.json';
 
 const DEMO = ['rsv-3eeb36b503f1', 'rsv-4008fed7aa7f', 'rsv-198d6c3f0eda', 'rsv-7d4f21c4d58c', 'rsv-42e3c5922f83', 'rsv-0a334b7e3d49'];

@@ -88,12 +88,18 @@ export const agentRoutes = (deps: AppDeps): Router => {
   };
 
   /** Runs `fn`, then waits until the run wrote a terminal frame (at most `ms`). */
-  const untilSettled = async (runId: string, ms: number, fn: () => Promise<unknown>) => {
+  const untilSettled = async (
+    ctx: RequestContext,
+    runId: string,
+    ms: number,
+    fn: () => Promise<unknown>,
+  ) => {
     let release = () => {};
     const stopped = new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, ms);
       const unsubscribe = runs.subscribe((e) => {
         if (
+          e.run.tenantId === ctx.tenantId &&
           e.run.id === runId &&
           (e.frame.type === 'run.completed' || e.frame.type === 'run.failed')
         )
@@ -185,7 +191,7 @@ export const agentRoutes = (deps: AppDeps): Router => {
           replay: (cursor) => runs.replay({ tenantId: ctx.tenantId, runId }, cursor),
           subscribe: (listener) =>
             runs.subscribe((e) => {
-              if (e.run.id === runId) listener(e.frame);
+              if (e.run.tenantId === ctx.tenantId && e.run.id === runId) listener(e.frame);
             }),
         },
         keepAlive,
@@ -201,7 +207,7 @@ export const agentRoutes = (deps: AppDeps): Router => {
       const runId = runIdOf(req);
       parseBody(req, OptionalReasonRequestSchema);
       await visibleRun(ctx, runId);
-      await untilSettled(runId, CANCEL_SETTLE_MS, () => intelligence.cancelRun(ctx, runId));
+      await untilSettled(ctx, runId, CANCEL_SETTLE_MS, () => intelligence.cancelRun(ctx, runId));
       const { run } = await intelligence.getRun(ctx, runId);
       return contractOf(AgentRunSummarySchema, runSummaryOf(run));
     }),

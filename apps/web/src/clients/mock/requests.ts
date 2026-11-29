@@ -2,11 +2,10 @@
 import { now } from '../../domain/clock';
 import type { RequestsClient, StayRequest, StayRequestKind } from '../types';
 import { latency, createStore } from './store';
-import { SEEDS } from './seeds';
+import { MOCK_RESERVATION_UNITS, MOCK_UNITS, SEEDS } from './seeds';
 import { addHistory } from './history';
 import { updateByReservation } from './deadline';
 import { addNotification } from './notifications';
-import { toGuestView } from '../../domain/toGuestView';
 
 const store = createStore<StayRequest[]>('arbio.requests', () => structuredClone(SEEDS.requests));
 const TITLES: Record<StayRequestKind, string> = {
@@ -26,7 +25,10 @@ function answer(reservationId: string, kind: StayRequestKind, payload: Record<st
     case 'parking': return { status: 'awaiting_payment', payload: { ...payload, holdUntil: new Date(now().getTime() + HOLD_HOURS * 3_600_000).toISOString() } };
     case 'extend': return reservationId === 'rsv-42e3c5922f83' && payload.to === '2026-12-07'
       ? { status: 'unavailable', payload: { ...payload, alternative: ALTERNATIVE } } : { status: 'available', payload };
-    case 'pet': return { status: toGuestView(reservationId)?.unitName.startsWith('Lindenhof') ? 'declined' : 'available', payload };
+    case 'pet': {
+      const unitId = MOCK_RESERVATION_UNITS[reservationId];
+      return { status: unitId && MOCK_UNITS[unitId]?.unitName.startsWith('Lindenhof') ? 'declined' : 'available', payload };
+    }
     default: return { status: 'requested', payload };
   }
 }

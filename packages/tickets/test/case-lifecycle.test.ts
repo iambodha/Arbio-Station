@@ -254,6 +254,57 @@ describe('state machine', () => {
     );
     expect(error.code).toBe('FORBIDDEN');
   });
+
+  it('a safety case reported fixed by the guest stays in fix_reported until staff confirms', async () => {
+    const world = await makeWorld();
+    const safety = await openAnna(world, {
+      category: 'safety',
+      title: 'Smoke detector beeping in bedroom',
+    });
+    const guestReported = await run(world, {
+      type: 'GuestReportsFixed',
+      caseId: safety.id,
+      actor: guestOf('rsv-3eeb36b503f1'),
+      reservationId: 'rsv-3eeb36b503f1',
+      text: 'Stopped beeping after wrapping it',
+    });
+    expect(guestReported.case.status).toBe('fix_reported');
+    expect(guestReported.case.fix.reportedAt).not.toBeNull();
+    expect(guestReported.case.fix.confirmedAt).toBeNull();
+    expect(guestReported.case.fix.confirmedBy).toBeNull();
+    expect(guestReported.events.map((e) => e.type)).toContain('FixReported');
+    expect(guestReported.events.map((e) => e.type)).not.toContain('FixConfirmed');
+
+    // Guest resolution notice alone cannot close an unconfirmed safety case.
+    const prematureNotice = await run(world, {
+      type: 'RecordGuestNotified',
+      caseId: safety.id,
+      actor: bot,
+      reservationId: 'rsv-3eeb36b503f1',
+      kind: 'resolution',
+      channel: 'chat',
+    });
+    expect(prematureNotice.case.status).toBe('fix_reported');
+
+    const staffConfirmed = await run(world, {
+      type: 'ConfirmFix',
+      caseId: safety.id,
+      actor: sophie,
+      note: 'Detector replaced and tested on site',
+    });
+    expect(staffConfirmed.case.status).toBe('resolved_pending_guest_notice');
+    expect(staffConfirmed.case.fix.confirmedBy).toBe('staff');
+
+    const closed = await run(world, {
+      type: 'RecordGuestNotified',
+      caseId: safety.id,
+      actor: bot,
+      reservationId: 'rsv-3eeb36b503f1',
+      kind: 'resolution',
+      channel: 'chat',
+    });
+    expect(closed.case.status).toBe('closed');
+  });
 });
 
 describe('cancel and guarded targets', () => {

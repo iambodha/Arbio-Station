@@ -152,9 +152,17 @@ const problemOf = (e: unknown): unknown => {
 
 type Handler = (req: Request, res: Response, ctx: RequestContext) => Promise<unknown>;
 
+const MAX_GUEST_EVENT_STREAMS = 100;
+const MAX_GUEST_STREAMS_PER_RESERVATION = 5;
+const MAX_GUEST_STREAM_QUEUED_BYTES = 64 * 1024;
+const MAX_GUEST_STREAM_QUEUED_FRAMES = 100;
+const MAX_GUEST_SEEN_NOTIFICATIONS = 500;
+
 export const guestRoutes = (deps: AppDeps): Router => {
   const r = v1Router();
   const svc = () => guestServiceOf(deps);
+  let activeGuestStreams = 0;
+  const streamsByReservation = new Map<string, number>();
   const ctxOf = async (res: Response): Promise<RequestContext> => {
     const principal = res.locals.principal;
     if (principal?.kind !== 'guest') {
@@ -270,33 +278,78 @@ export const guestRoutes = (deps: AppDeps): Router => {
     }),
   );
   r.get('/guest/events', op('streamGuestEvents'), async (_req, res) => {
-    const ctx = await ctxOf(res);
-    const sse = openSse(res);
+    let ctx: RequestContext;
+    try {
+      ctx = await ctxOf(res);
+    } catch (e) {
+      throw problemOf(e);
+    }
+    const reservationId = ctx.actor.kind === 'guest' ? ctx.actor.reservationId : 'unknown';
+    const reservationStreams = streamsByReservation.get(reservationId) ?? 0;
+    if (
+      activeGuestStreams >= MAX_GUEST_EVENT_STREAMS ||
+      reservationStreams >= MAX_GUEST_STREAMS_PER_RESERVATION
+    ) {
+      throw new ProblemError('rate_limited', 429, 'Too many open event streams', {
+        headers: { 'Retry-After': '5' },
+      });
+    }
+    activeGuestStreams += 1;
+    streamsByReservation.set(reservationId, reservationStreams + 1);
+    const sse = openSse(res, {
+      maxQueuedBytes: MAX_GUEST_STREAM_QUEUED_BYTES,
+      maxQueuedFrames: MAX_GUEST_STREAM_QUEUED_FRAMES,
+    });
     const seen = new Set<string>();
     let closed = false;
+    let polling = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cleaned = false;
     sse.onClose(() => {
+      if (cleaned) return;
+      cleaned = true;
       closed = true;
+      if (timer !== undefined) clearInterval(timer);
+      activeGuestStreams -= 1;
+      const remaining = (streamsByReservation.get(reservationId) ?? 1) - 1;
+      if (remaining <= 0) streamsByReservation.delete(reservationId);
+      else streamsByReservation.set(reservationId, remaining);
     });
     const publish = async () => {
-      const page = await svc().listNotifications(ctx, { limit: 50 });
-      for (const notification of [...page.data].reverse()) {
-        if (seen.has(notification.id)) continue;
-        seen.add(notification.id);
-        if (
-          !sse.send({
-            id: notification.id,
-            event: 'guest.notification',
-            data: JSON.stringify(notification),
-          })
-        )
-          return;
+      if (polling || closed) return;
+      polling = true;
+      try {
+        const page = await svc().listNotifications(ctx, { limit: 50 });
+        if (closed) return;
+        for (const notification of [...page.data].reverse()) {
+          if (seen.has(notification.id)) continue;
+          if (seen.size >= MAX_GUEST_SEEN_NOTIFICATIONS) {
+            const oldest = seen.values().next().value;
+            if (oldest !== undefined) seen.delete(oldest);
+          }
+          seen.add(notification.id);
+          if (
+            !sse.send({
+              id: notification.id,
+              event: 'guest.notification',
+              data: JSON.stringify(notification),
+            })
+          )
+            return;
+        }
+      } finally {
+        polling = false;
       }
     };
     await publish();
-    const timer = setInterval(() => {
+    if (closed) return;
+    timer = setInterval(() => {
+      if (closed) {
+        clearInterval(timer);
+        return;
+      }
       void publish().catch(() => undefined);
       sse.comment('ping');
-      if (closed) clearInterval(timer);
     }, 2000);
     timer.unref();
   });

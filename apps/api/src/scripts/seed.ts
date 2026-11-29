@@ -13,6 +13,9 @@ import { createLogger } from '../logging/logger.js';
  */
 const main = async (): Promise<void> => {
   const env = loadEnv();
+  if (env.isProduction) {
+    throw new Error('seed CLI is disabled in production');
+  }
   if (!env.databaseUrl && !env.pgliteDir) {
     throw new Error('seed needs a persistent database: set DATABASE_URL or PGLITE_DIR');
   }

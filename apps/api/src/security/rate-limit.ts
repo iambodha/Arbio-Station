@@ -1,6 +1,7 @@
 import type { Clock } from '@arbio-station/tickets';
 import type { RequestHandler } from 'express';
-import { ApiError } from '../errors.js';
+import { ApiError, isV1Path, ProblemError } from '../errors.js';
+import { requestPath } from '../http/request.js';
 import type { ClientIpResolver } from './client-ip.js';
 
 /**
@@ -32,6 +33,9 @@ export const RATE_LIMITS = {
   guest: { windowMs: 60_000, max: 60 },
   /** POST /intake/guest-token (voice server): one per verified call is the normal rate. */
   guestToken: { windowMs: 60_000, max: 20 },
+  conversations: { windowMs: 60_000, max: 60 },
+  intake: { windowMs: 60_000, max: 120 },
+  api: { windowMs: 60_000, max: 600 },
 } as const satisfies Record<string, RateLimitRule>;
 
 const MAX_KEYS = 50_000;
@@ -97,9 +101,13 @@ export const rateLimit =
     if (req.method === 'OPTIONS') return next();
     const decision = limiter.consume(`${bucket}:${keyOf(req)}`, rule);
     if (!decision.allowed) {
-      throw new ApiError(429, 'RATE_LIMITED', 'Too many requests, try again later', {
-        'Retry-After': String(decision.retryAfterSeconds),
-      });
+      const headers = { 'Retry-After': String(decision.retryAfterSeconds) };
+      if (isV1Path(requestPath(req))) {
+        throw new ProblemError('rate_limited', 429, 'Too many requests, try again later', {
+          headers,
+        });
+      }
+      throw new ApiError(429, 'RATE_LIMITED', 'Too many requests, try again later', headers);
     }
     next();
   };

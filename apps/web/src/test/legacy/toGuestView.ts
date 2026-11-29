@@ -1,16 +1,16 @@
 import { findReservation, raw } from './data';
 import { resolveUnit } from './resolveUnit';
 import { lifecycleOf, nightOf } from './legacyStay';
-import { now } from './clock';
-import { GuestStayViewSchema, LocaleSchema } from './types';
-import type { GuestStayView } from './types';
+import { now } from '../../domain/clock';
+import { GuestStayViewSchema, LocaleSchema } from '../../domain/types';
+import type { GuestStayView } from '../../domain/types';
 
 const STATUSES = ['operational', 'out_of_order', 'maintenance', 'not_available', 'to_be_replaced'] as const;
 const CHANNELS: Record<string, string> = { bookingcom: 'Booking.com', airbnbOfficial: 'Airbnb', homeaway: 'Vrbo', expedia: 'Expedia', direct: 'Arbio (direct)' };
 const LAYER_ORDER = { property: 0, building: 1, unit: 2 } as const;
 
 /**
- * Security boundary: every field is picked explicitly (no spreads of raw objects),
+ * Security boundary (legacy test helper): every field is picked explicitly (no spreads of raw objects),
  * and the result is parsed through the zod schema, which strips anything unknown.
  */
 export function toGuestView(reservationId: string, opts: { unlockBackupKey?: boolean } = {}): GuestStayView | null {

@@ -89,6 +89,37 @@ describe('interpretTurn rules@1: multi-intent and negation (V-009)', () => {
   it('positive statements are not problems', () => {
     expect(rules('Wifi is super fast, thanks!').problems).toEqual([]);
   });
+
+  it('negated resolved phrases ("not working now", "isn\'t working now", "not sorted") never classify as resolved', () => {
+    const baby = rules('The heating is not working now, we have a baby');
+    expect(brief(baby)).toEqual(['heating|heating_hot_water|reported|not working']);
+    expect(baby.problems[0]?.vulnerableGuests).toBe(true);
+    expect(baby.intents.map((i) => [i.kind, i.problemRef])).toEqual([['report_problem', 'p1']]);
+    expect(baby.urgency).toBe('high');
+
+    const lock = rules("The lock isn't working now");
+    expect(brief(lock)).toEqual(['door lock|access|reported|not working']);
+    expect(lock.intents.map((i) => [i.kind, i.problemRef])).toEqual([['report_problem', 'p1']]);
+    expect(lock.urgency).toBe('normal');
+
+    const lockout = rules("The lock isn't working now and we are locked out");
+    expect(lockout.intents.map((i) => i.kind)).toContain('report_problem');
+    expect(lockout.intents.map((i) => i.kind)).not.toContain('report_fixed');
+    expect(lockout.urgency).toBe('high');
+
+    expect(brief(rules('The boiler is not sorted'))).toEqual([
+      'heating|heating_hot_water|still_broken|heating issue',
+    ]);
+    expect(brief(rules('The wifi is not resolved'))).toEqual([
+      'wifi|internet|still_broken|wifi issue',
+    ]);
+    expect(brief(rules('The heating is not all good now'))).toEqual([
+      'heating|heating_hot_water|still_broken|heating issue',
+    ]);
+    expect(brief(rules("The dishwasher doesn't work now"))).toEqual([
+      'dishwasher|equipment|reported|not working',
+    ]);
+  });
 });
 
 describe('interpretTurn service (LLM primary, rules fallback, safety floor)', () => {
@@ -156,5 +187,38 @@ describe('interpretTurn service (LLM primary, rules fallback, safety floor)', ()
     const r = await createTurnInterpreter({ gateway }).interpretTurn(await snapshot(), turn);
     expect(r.degradedReason).toBe('provider_outage: rate_limited');
     expect(r.problems).toHaveLength(2);
+  });
+
+  it('prevents an LLM from downgrading deterministic high-urgency faults to low', async () => {
+    const { gateway } = fakeGateway(() => ({
+      problems: [
+        {
+          ref: 'p1',
+          category: 'heating_hot_water',
+          object: { kind: 'building_system', label: 'heating' },
+          room: null,
+          symptom: 'not working',
+          status: 'reported',
+          since: null,
+          safetyRisk: false,
+          vulnerableGuests: false,
+          quote: 'The heating is not working now',
+        },
+      ],
+      intents: [
+        { kind: 'report_problem', problemRef: 'p1', text: 'The heating is not working now' },
+      ],
+      language: 'en',
+      urgency: 'low',
+    }));
+    const r = await createTurnInterpreter({ gateway }).interpretTurn(await snapshot(), {
+      turnId: 'trn_t0000002',
+      text: 'The heating is not working now, we have a baby',
+      language: 'en',
+      observedAt: NOW,
+    });
+    expect(r.degraded).toBe(false);
+    expect(r.urgency).toBe('high');
+    expect(r.intents.map((i) => i.kind)).toEqual(['report_problem']);
   });
 });

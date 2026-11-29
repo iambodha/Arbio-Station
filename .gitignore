@@ -23,3 +23,8 @@ test-results/
 # Generated staff case files
 docs/cases/
 .claude/worktrees/
+
+# Local debug / live-demo scratch files
+.debug/
+.guest-url.txt
+.*.mts

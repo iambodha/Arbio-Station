@@ -1,14 +1,30 @@
+import { type OperationsSnapshot, SimulatedClock, systemClock } from '@arbio-station/tickets';
 import type { Express } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { AppDeps } from '../src/app.js';
+import { createGuestTokens } from '../src/auth/guest-token.js';
 import { guestActorOf, staffActorOf } from '../src/context.js';
 import { ApiErrorBodySchema } from '../src/errors.js';
+import { approvedReleaseIn, RELEASE_TOOL_ID } from '../src/guest/backup-code.js';
 import { jsonBodyOf, rawBodyOf } from '../src/http/body.js';
 import { requestPath } from '../src/http/request.js';
 import { SECURITY_HEADERS } from '../src/security/headers.js';
-import { SIGNATURE_HEADER, signWebhook, TIMESTAMP_HEADER } from '../src/security/hmac.js';
-import { createTestApp, ORIGIN, provision, signInWithTotp, type TestApp } from './helpers/app.js';
+import {
+  createMemoryReplayCache,
+  SIGNATURE_HEADER,
+  signWebhook,
+  TIMESTAMP_HEADER,
+} from '../src/security/hmac.js';
+import {
+  createTestApp,
+  jsonRequest,
+  ORIGIN,
+  provision,
+  signInWithTotp,
+  staffSpec,
+  type TestApp,
+} from './helpers/app.js';
 import { streamedBody } from './helpers/http.js';
 
 const DISALLOWED = 'https://evil.example';
@@ -239,6 +255,33 @@ describe('local rate limiter', () => {
     expect((await from('198.51.100.1'))?.status).toBe(429);
     expect((await from('198.51.100.2'))?.status).toBe(401);
   });
+
+  it('limits /v1/conversations, /intake, /v1/intake and global /v1/* as problem+json while exempting /health', async () => {
+    const { request } = await make({
+      rateLimits: {
+        conversations: { windowMs: 60_000, max: 1 },
+        intake: { windowMs: 60_000, max: 1 },
+        api: { windowMs: 60_000, max: 4 },
+      },
+    });
+    expect((await request('/v1/conversations/cnv_01jdq7m3k2a9x8c7v6b5n4m3k2')).status).toBe(401);
+    const conv429 = await request('/v1/conversations/cnv_01jdq7m3k2a9x8c7v6b5n4m3k2');
+    expect(conv429.status).toBe(429);
+    expect(conv429.headers.get('content-type')).toContain('application/problem+json');
+    expect(conv429.headers.get('retry-after')).toMatch(/^\d+$/);
+    expect(await conv429.json()).toMatchObject({ type: 'rate_limited', status: 429 });
+
+    expect((await request('/intake/unknown')).status).toBe(401);
+    expect((await request('/intake/unknown')).status).toBe(429);
+
+    // Exhaust the global api bucket (4 max total across non-/health routes) and verify /v1 429 + /health exemption.
+    expect((await request('/v1/cases')).status).toBe(401);
+    expect((await request('/v1/cases')).status).toBe(401);
+    const api429 = await request('/v1/cases');
+    expect(api429.status).toBe(429);
+    expect(api429.headers.get('content-type')).toContain('application/problem+json');
+    expect((await request('/health')).status).toBe(200);
+  });
 });
 
 describe('Aikido Zen wiring', () => {
@@ -314,5 +357,102 @@ describe('access log', () => {
     const line = test.logs.map((l) => JSON.parse(l)).find((l) => l.msg === 'request');
     expect(line).toMatchObject({ method: 'GET', path: '/health', status: 200 });
     expect(JSON.stringify(test.logs)).not.toContain('super-secret-token');
+  });
+});
+
+describe('legacy route tenant isolation', () => {
+  it('denies foreign-tenant staff and guest credentials on legacy routes while keeping /me accessible', async () => {
+    const checkOut = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const test = await make({
+      guestTokens: createGuestTokens({
+        secret: 'test-guest-secret-0123456789abcdef0123456789',
+        clock: systemClock,
+        checkOutOf: () => checkOut,
+      }),
+      extend: (app) => {
+        app.get('/guest/status', (_req, res) => {
+          res.json(guestActorOf(res));
+        });
+      },
+    });
+    const foreignStaff = await signInWithTotp(
+      test,
+      await provision(
+        test,
+        staffSpec({ team: 'guest_comm_de_at', role: 'lead', tenantId: 'ten_00000002' }),
+      ),
+    );
+    expect((await jsonRequest(test, 'GET', '/me', undefined, foreignStaff)).status).toBe(200);
+    for (const [method, path, body] of [
+      ['GET', '/stream', undefined],
+      ['GET', '/audit/chain', undefined],
+      ['POST', '/guest-links', { reservationId: 'rsv-000000000001' }],
+    ] as const) {
+      const res = await jsonRequest(test, method, path, body, foreignStaff);
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect((await errorOf(res)).code).toBe('FORBIDDEN');
+    }
+
+    const foreignGuestTokens = createGuestTokens({
+      secret: 'test-guest-secret-0123456789abcdef0123456789',
+      clock: systemClock,
+      checkOutOf: () => checkOut,
+      tenantId: 'ten_00000002',
+    });
+    const foreignGuest = await foreignGuestTokens.issue('rsv-000000000001');
+    const deniedGuest = await test.request('/guest/status', {
+      headers: { authorization: `Bearer ${foreignGuest.token}` },
+    });
+    expect(deniedGuest.status).toBe(403);
+    expect((await errorOf(deniedGuest)).code).toBe('FORBIDDEN');
+
+    const ownGuest = await test.deps.guestTokens.issue('rsv-000000000001');
+    const allowedGuest = await test.request('/guest/status', {
+      headers: { authorization: `Bearer ${ownGuest.token}` },
+    });
+    expect(allowedGuest.status).toBe(200);
+  });
+});
+
+describe('replay cache bounds and terminal backup-code guard', () => {
+  it('caps createMemoryReplayCache entries, pruning expired entries first', () => {
+    const clock = new SimulatedClock('2026-11-28T10:00:00.000Z');
+    const cache = createMemoryReplayCache(clock, 2);
+    const t0 = clock.now().getTime();
+    expect(cache.checkAndRecord('sig-1', t0 + 1_000)).toBe(false);
+    expect(cache.checkAndRecord('sig-2', t0 + 60_000)).toBe(false);
+    // Full of unexpired signatures -> rejected.
+    expect(cache.checkAndRecord('sig-3', t0 + 60_000)).toBe(true);
+    // Once sig-1 expires, pruning frees space for sig-3.
+    clock.set(new Date(t0 + 2_000));
+    expect(cache.checkAndRecord('sig-3', t0 + 60_000)).toBe(false);
+  });
+
+  it('approvedReleaseIn ignores cancelled, resolved and failed cases', () => {
+    const makeSnap = (state: string): OperationsSnapshot =>
+      ({
+        case: {
+          id: 'cas_00000001',
+          state,
+          scope: { reservationIds: ['rsv-000000000001'] },
+        },
+        actions: [
+          {
+            id: 'act_00000001',
+            toolId: RELEASE_TOOL_ID,
+            state: 'authorized',
+            approvalId: 'apr_00000001',
+            input: { reservationId: 'rsv-000000000001' },
+          },
+        ],
+      }) as unknown as OperationsSnapshot;
+
+    expect(approvedReleaseIn('rsv-000000000001', [makeSnap('investigating')])).toEqual({
+      caseId: 'cas_00000001',
+      actionId: 'act_00000001',
+    });
+    for (const terminal of ['cancelled', 'resolved', 'failed']) {
+      expect(approvedReleaseIn('rsv-000000000001', [makeSnap(terminal)])).toBeNull();
+    }
   });
 });

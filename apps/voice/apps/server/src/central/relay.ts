@@ -48,12 +48,22 @@ export interface GuestSignalInput {
   readonly language: string;
 }
 
-type AttachResult = 'linked' | 'rejected' | 'unavailable';
+export type AttachResult =
+  | {
+      readonly status: 'linked';
+      readonly conversationId: string;
+      readonly unitId: string | null;
+      readonly reservationId: string | null;
+    }
+  | { readonly status: 'rejected' }
+  | { readonly status: 'unavailable' };
 
 interface Link {
   readonly sessionId: string;
   readonly guestToken: string;
   readonly conversationId: string;
+  readonly unitId: string | null;
+  readonly reservationId: string | null;
   language: string;
   cursor: string;
   readonly stream: AbortController;
@@ -129,17 +139,33 @@ export class CentralRelay {
     guestToken: string,
     options: { readonly language: string; readonly channel?: 'voice' | 'web_chat' },
   ): Promise<AttachResult> {
-    if (this.#links.has(sessionId)) return 'linked';
+    const existing = this.#links.get(sessionId);
+    if (existing) {
+      return {
+        status: 'linked',
+        conversationId: existing.conversationId,
+        unitId: existing.unitId,
+        reservationId: existing.reservationId,
+      };
+    }
     try {
       const opened = await this.#api.openConversation(guestToken, {
         channel: options.channel ?? 'voice',
         language: options.language,
         provider: { name: 'arbio_voice', sessionRef: sessionId },
       });
+      if (opened.verification === 'unverified') {
+        await this.#api.endConversation(guestToken, opened.conversationId, 'unverified_caller').catch(() => undefined);
+        return { status: 'rejected' };
+      }
+      const unitId = typeof opened.unitId === 'string' && opened.unitId ? opened.unitId : null;
+      const reservationId = typeof opened.reservationId === 'string' && opened.reservationId ? opened.reservationId : null;
       const link: Link = {
         sessionId,
         guestToken,
         conversationId: opened.conversationId,
+        unitId,
+        reservationId,
         language: options.language,
         cursor: opened.cursor,
         stream: new AbortController(),
@@ -150,11 +176,16 @@ export class CentralRelay {
       };
       this.#links.set(sessionId, link);
       void this.#follow(link);
-      return 'linked';
+      return {
+        status: 'linked',
+        conversationId: opened.conversationId,
+        unitId,
+        reservationId,
+      };
     } catch (error) {
-      if (error instanceof CentralError && (error.status === 401 || error.status === 403)) return 'rejected';
+      if (error instanceof CentralError && (error.status === 401 || error.status === 403)) return { status: 'rejected' };
       this.#warn(`central conversation not opened (${error instanceof CentralError ? error.type : 'error'})`);
-      return 'unavailable';
+      return { status: 'unavailable' };
     }
   }
 

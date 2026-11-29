@@ -3,7 +3,7 @@ import * as contextModule from '@arbio-station/context';
 import * as providersModule from '@arbio-station/providers';
 import { JsonFilePersistence, SessionController, type ContextPort } from '@arbio-station/core';
 import { createArbioStationServer } from './app';
-import { redactCodes } from './arbio/codeGuard';
+import { DEFAULT_FIXTURE_CODES, redactCodes, registerKnownCodes } from './arbio/codeGuard';
 import { createCentralApi } from './central/client';
 import { CentralRelay } from './central/relay';
 import { ConfigError, HUMAN_INTERPRETATION, loadServerConfig, providerConfigFrom, readVonagePrivateKey } from './config';
@@ -39,13 +39,14 @@ async function main(): Promise<void> {
   if (providerConfig.qontextApiKey) contextOptions.qontextApiKey = providerConfig.qontextApiKey;
   if (providerConfig.qontextApiUrl) contextOptions.qontextApiUrl = providerConfig.qontextApiUrl;
   const baseContext = await bindContext(contextModule, contextOptions);
+  registerKnownCodes(DEFAULT_FIXTURE_CODES);
   // The code guard sits on every model input and output path (Gemini Live, supervisor, transcript).
   const context: ContextPort = { ...baseContext, centralAuthority: true, guardModelText: (_sessionId, text) => redactCodes(text) };
 
   const recorder = recordingEnabled(process.env) ? new SessionRecorder({ dataDir: config.dataDir, log, warn: log }) : null;
   const controller = new SessionController({
     providers, context, unitId: config.unitId, webOrigin: config.webOrigin,
-    persistence: new JsonFilePersistence(config.dataDir, { debounceMs: 250, warn: log }), warn: log,
+    persistence: new JsonFilePersistence(config.dataDir, { debounceMs: 250, warn: log, redactText: redactCodes }), warn: log,
     ...(recorder ? { sessionProviders: (id: string) => recorder.providersFor(id, providers) } : {})
   });
   recorder?.attach(controller);

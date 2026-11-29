@@ -1,6 +1,6 @@
 import type { RawReservation } from './data';
 import { resolveUnit } from './resolveUnit';
-import type { Lifecycle } from './types';
+import type { Lifecycle } from '../../domain/types';
 
 /** Isolated compatibility for fixture-based demo tests; never used by the guest portal. */
 function local(at: Date, timeZone: string): { date: string; time: string } {
