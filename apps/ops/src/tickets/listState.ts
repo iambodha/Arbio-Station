@@ -18,6 +18,8 @@ export function stillMatches(row: TicketRow, q: ListQuery, me: { staffId: string
   switch (q.view) {
     case 'mine':
       return row.assignee?.staffId === me.staffId;
+    case 'needs_me':
+      return needsMe(row, me.staffId);
     case 'my_team':
       return row.owningTeam === me.team;
     case 'urgent':
@@ -30,6 +32,10 @@ export function stillMatches(row: TicketRow, q: ListQuery, me: { staffId: string
       return true;
   }
 }
+
+/** "Needs me": a decision waits on the ticket, or it is assigned to me. */
+export const needsMe = (row: TicketRow, staffId: string, decisionTickets: ReadonlySet<string> = new Set()): boolean =>
+  row.pendingDecisions > 0 || decisionTickets.has(row.ticketId) || row.assignee?.staffId === staffId;
 
 /** Replace one row in place (keeps the order the operator is looking at). */
 export function replaceRow(rows: readonly TicketRow[], next: TicketRow): TicketRow[] {

@@ -1,6 +1,6 @@
 import type { CaseStatus, NextActor, Priority, SubticketStatus } from '@arbio-station/tickets';
-import { label, nextActorText, sla, stamp } from '../i18n/format';
-import { useLocale, useT } from '../i18n/i18n';
+import { label, nextActorText } from '../i18n/format';
+import { useT } from '../i18n/i18n';
 
 const PRI: Record<Priority, string> = {
   urgent: 'bg-[var(--ark-red)] text-white',
@@ -56,25 +56,6 @@ export function NextActorChip({ actor, names, withReason = false }: { actor: Nex
   );
 }
 
-const SLA_COLOR = { none: '', amber: 'text-[var(--ark-amber)]', red: 'text-[var(--ark-red)]' } as const;
-
-/** Due time as a clock time ("23:00", or "Mon 09:00" on another day) plus the time left or overdue. */
-export function SlaCell({ dueAt, now }: { dueAt: string | null; now: Date }) {
-  const t = useT();
-  const loc = useLocale();
-  const s = sla(dueAt, now);
-  if (!dueAt || s.text === '—') return <span className="font-mono tabular-nums">—</span>;
-  const left = Math.abs(Date.parse(dueAt) - now.getTime());
-  const mins = Math.round(left / 60_000);
-  const rel = mins < 60 ? t('time.minutes', { n: mins }) : mins < 1440 ? t('time.hours', { n: Math.round(mins / 60) }) : t('time.days', { n: Math.round(mins / 1440) });
-  return (
-    <span className={`whitespace-nowrap tabular-nums ${SLA_COLOR[s.tone]}`} title={new Date(dueAt).toLocaleString()}>
-      <span className="font-mono">{stamp(dueAt, loc, now)}</span>
-      <span className="text-[var(--ark-text-subtle)]"> · {s.overdue ? `${t('sla.overdue')} ${rel}` : `${t('sla.in')} ${rel}`}</span>
-    </span>
-  );
-}
-
 export function Spinner() {
   return <i aria-hidden className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-[var(--ark-divider-strong)] border-t-[var(--ark-text-default)] motion-reduce:animate-none" />;
 }
@@ -89,4 +70,3 @@ export const textarea =
   'ark-focusable w-full rounded-md border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-2 py-1.5 text-[13px] text-[var(--ark-text-default)]';
 export const fieldLabel = 'flex flex-col gap-1 text-xs text-[var(--ark-text-subtle)]';
 export const h2 = 'mb-2 font-mono text-[11px] font-normal uppercase tracking-[0.02em] text-[var(--ark-text-subtle)]';
-export const section = 'border-b border-[var(--ark-divider-medium)] px-[18px] py-3.5';

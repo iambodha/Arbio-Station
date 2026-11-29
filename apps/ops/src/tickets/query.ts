@@ -2,8 +2,11 @@ import type { TicketQuery, TicketView } from '@arbio-station/api-client';
 import type { CaseStatus, Priority, TeamId } from '@arbio-station/tickets';
 
 /** The operations sheet's query, as it lives in the URL. The server does the filtering. */
+/** Saved views. `needs_me` is computed here from the rows (decision waiting, or assigned to me). */
+export type SheetView = TicketView | 'needs_me';
+
 export interface ListQuery {
-  readonly view: TicketView;
+  readonly view: SheetView;
   readonly q: string;
   readonly status: readonly CaseStatus[];
   readonly priority: readonly Priority[];
@@ -19,7 +22,8 @@ export interface ListQuery {
 
 export type SortKey = NonNullable<TicketQuery['sort']>;
 
-export const VIEWS: readonly TicketView[] = ['all', 'mine', 'my_team', 'urgent', 'waiting_on_guest', 'overdue'];
+export const VIEWS: readonly SheetView[] = ['all', 'needs_me', 'mine', 'urgent', 'waiting_on_guest', 'overdue'];
+const ALL_VIEWS: readonly SheetView[] = [...VIEWS, 'my_team'];
 export const SORTS: readonly SortKey[] = ['priority', 'dueAt', 'updatedAt', 'createdAt'];
 export const PRIORITIES: readonly Priority[] = ['urgent', 'high', 'medium', 'low'];
 export const STATUSES: readonly CaseStatus[] = [
@@ -76,7 +80,7 @@ export function parseQuery(p: URLSearchParams): ListQuery {
   const sort = sortRaw && (SORTS as readonly string[]).includes(sortRaw) ? (sortRaw as SortKey) : null;
   const building = p.get('building');
   return {
-    view: pick(p.get('view'), VIEWS, DEFAULT_QUERY.view),
+    view: pick(p.get('view'), ALL_VIEWS, DEFAULT_QUERY.view),
     q: (p.get('q') ?? '').slice(0, 200),
     status: pickAll(p.get('status'), STATUSES),
     priority: pickAll(p.get('pri'), PRIORITIES),
@@ -114,7 +118,7 @@ export function serializeQuery(q: ListQuery): URLSearchParams {
 export function toTicketQuery(q: ListQuery, cursor?: string, limit = 50): TicketQuery {
   const statusAsksForClosed = q.status.some((s) => s === 'closed' || s === 'cancelled' || s === 'merged');
   return {
-    view: q.view,
+    view: q.view === 'needs_me' ? 'all' : q.view,
     ...(q.q.trim() ? { q: q.q.trim() } : {}),
     ...(q.status.length ? { status: q.status } : {}),
     ...(q.priority.length ? { priority: q.priority } : {}),

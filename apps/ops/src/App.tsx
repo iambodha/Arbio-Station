@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Outlet, ScrollRestoration, createBrowserRouter, useRouteError, type RouteObject } from 'react-router';
+import { Navigate, Outlet, ScrollRestoration, createBrowserRouter, useRouteError, type RouteObject } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { EmptyState, ErrorState } from '@arbio-station/ui';
 import { BuildingDetail, BuildingList } from './buildings/Buildings';
@@ -10,7 +10,7 @@ import { I18nProvider, useT } from './i18n/i18n';
 import { SessionGate } from './session/SessionGate';
 import Frame from './shell/Frame';
 import TicketSheet from './tickets/TicketSheet';
-import CaseWorkspace from './workspace/CaseWorkspace';
+import TicketPage from './workspace/TicketPage';
 
 function RouteError() {
   const t = useT();
@@ -49,9 +49,11 @@ export const routes: RouteObject[] = [
           {
             errorElement: <RouteError />,
             children: [
-              { index: true, element: <TicketSheet /> },
-              { path: 'tickets/:ticketId', element: <CaseWorkspace /> },
-              { path: 'decisions', element: <Inbox /> },
+              { index: true, element: <Inbox /> },
+              { path: 'tickets', element: <TicketSheet /> },
+              { path: 'tickets/:ticketId', element: <TicketPage /> },
+              { path: 'decisions', element: <Navigate to="/" replace /> },
+              { path: 'learning', lazy: async () => ({ Component: (await import('./learning/Learning')).default }) },
               { path: 'live', element: <LiveList /> },
               { path: 'live/:conversationId', lazy: async () => ({ Component: (await import('./conversations/LiveSession')).default }) },
               { path: 'buildings', element: <BuildingList /> },

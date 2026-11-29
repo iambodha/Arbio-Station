@@ -82,3 +82,35 @@ export function nextActorText(t: T, a: NextActor | null, names: ReadonlyMap<stri
 
 export const bytes = (n: number): string =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+
+/** "Anna Zielińska" → "Anna Z." (lists stay short and less personal). */
+export const shortName = (name: string): string => {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length < 2) return name.trim();
+  const last = parts[parts.length - 1] ?? '';
+  return `${parts[0]} ${last.charAt(0)}.`;
+};
+
+export const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?? name;
+
+/** A stay as "26–29 Nov" (same month), "30 Nov – 2 Dec" otherwise. */
+export const stayRange = (checkIn: string, checkOut: string, loc: OpsLocale): string => {
+  if (!valid(checkIn) || !valid(checkOut)) return '—';
+  const a = new Date(checkIn);
+  const b = new Date(checkOut);
+  if (a.getUTCMonth() === b.getUTCMonth() && a.getUTCFullYear() === b.getUTCFullYear()) {
+    const d = fmt(loc, { day: 'numeric', timeZone: 'UTC' });
+    const m = fmt(loc, { month: 'short', timeZone: 'UTC' });
+    return `${d.format(a).replace(/\.$/, '')}–${d.format(b)} ${m.format(b)}`;
+  }
+  const dm = fmt(loc, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `${dm.format(a)} – ${dm.format(b)}`;
+};
+
+/** "in 21h" / "overdue 3h" for a due time. */
+export const relDue = (t: T, dueAt: string, now: Date): { text: string; overdue: boolean } => {
+  const ms = Date.parse(dueAt) - now.getTime();
+  const mins = Math.round(Math.abs(ms) / 60_000);
+  const rel = mins < 60 ? t('time.minutes', { n: mins }) : mins < 1440 ? t('time.hours', { n: Math.round(mins / 60) }) : t('time.days', { n: Math.round(mins / 1440) });
+  return { text: ms < 0 ? `${t('sla.overdue')} ${rel}` : `${t('sla.in')} ${rel}`, overdue: ms < 0 };
+};
