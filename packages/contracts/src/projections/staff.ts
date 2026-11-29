@@ -25,9 +25,14 @@ import {
   SlaRiskSchema,
   SubticketSchema,
 } from '../entities/case.js';
-import { ConversationSchema, ConversationTurnSchema } from '../entities/conversation.js';
+import {
+  ConversationChannelSchema,
+  ConversationSchema,
+  ConversationTurnSchema,
+} from '../entities/conversation.js';
 import { SourceSchema, SourceTypeSchema, VisibilitySchema } from '../entities/evidence.js';
 import { GuestSchema, PropertySchema, ReservationSchema, UnitSchema } from '../entities/stay.js';
+import { EscalationReasonSchema } from '../escalation.js';
 import {
   ActionIdSchema,
   ApprovalIdSchema,
@@ -72,6 +77,12 @@ export const OperationsRowSchema = component(
   z.object({
     caseId: CaseIdSchema,
     title: z.string().max(200),
+    escalationReason: EscalationReasonSchema.nullable().optional(),
+    channel: ConversationChannelSchema.nullable()
+      .optional()
+      .describe(
+        'Channel of the case primary conversation (the first id in case.conversationIds); null when none is linked. Not the latest linked conversation.',
+      ),
     primaryProblemId: ProblemIdSchema,
     problemCount: z.number().int().min(1),
     category: ProblemCategorySchema,
@@ -125,7 +136,7 @@ export const OperationsViewSchema = component(
 
 export const OperationsSortSchema = component(
   'OperationsSort',
-  z.enum(['priority', 'sla', 'updated', 'created']),
+  z.enum(['priority', 'sla', 'updated', 'created', 'confidence', 'property', 'title']),
   'Sort key of the operations table.',
 );
 
@@ -202,6 +213,24 @@ export type TimelineItem = z.infer<typeof TimelineItemSchema>;
 export const ApprovalCardSchema = component(
   'ApprovalCard',
   z.object({
+    canTakeOver: z
+      .boolean()
+      .optional()
+      .describe(
+        'Explicit permission for the approval take-over operation. Absent means not granted.',
+      ),
+    allowedDecisions: z.array(z.enum(['approve', 'modify', 'reject'])).optional(),
+    editableFields: z
+      .array(
+        z.object({
+          key: z.string().min(1),
+          label: z.string(),
+          kind: z.enum(['text', 'datetime', 'money', 'select']),
+          value: z.string(),
+          options: z.array(z.string()).optional(),
+        }),
+      )
+      .optional(),
     approvalId: ApprovalIdSchema,
     status: ApprovalStatusSchema,
     caseId: CaseIdSchema,
@@ -290,6 +319,10 @@ export type AgentRunView = z.infer<typeof AgentRunViewSchema>;
 export const CaseWorkspaceSchema = component(
   'CaseWorkspace',
   z.object({
+    operationsRow: OperationsRowSchema.optional(),
+    allowedCommands: z
+      .array(z.enum(['claim', 'release', 'escalate', 'takeOver', 'handBack']))
+      .optional(),
     case: CaseSchema,
     brief: z
       .object({
@@ -315,6 +348,9 @@ export const CaseWorkspaceSchema = component(
       .array(ConversationTurnSchema)
       .describe('Latest turns across linked conversations.'),
     timeline: pageOf(TimelineItemSchema),
+    planRunId: RunIdSchema.optional().describe(
+      'Run that produced the current plan. Use this run id for feedback on plan steps; omit when unknown.',
+    ),
     plan: PlanSchema.nullable(),
     actions: z.array(ActionViewSchema),
     approvals: z.array(ApprovalCardSchema),

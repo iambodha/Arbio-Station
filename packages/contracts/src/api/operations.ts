@@ -56,6 +56,7 @@ import {
 import {
   AgentRunSummarySchema,
   AgentRunViewSchema,
+  AiStateSchema,
   ApprovalCardSchema,
   CaseWorkspaceSchema,
   EvidenceSourceSchema,
@@ -729,6 +730,9 @@ const cases: readonly OperationDef[] = [
       'Filter keys equal OperationsQuery and are URL-shareable. Arrays repeat the key (?state=waiting&state=needs_human).',
     paged: true,
     query: q({
+      propertyIds: list(PropertyIdSchema),
+      assigneeIds: list(z.string().max(100)),
+      aiState: list(AiStateSchema),
       view: OperationsViewSchema.optional(),
       state: list(CaseStateSchema),
       priority: list(PrioritySchema),
@@ -740,7 +744,13 @@ const cases: readonly OperationDef[] = [
       q: z.string().min(1).max(200).optional(),
       sort: OperationsSortSchema.optional(),
       order: z.enum(['asc', 'desc']).optional(),
-    }),
+    })
+      .refine((query) => !(query.propertyId && query.propertyIds), {
+        message: 'Do not mix propertyId and propertyIds',
+      })
+      .refine((query) => !(query.assignee && query.assigneeIds), {
+        message: 'Do not mix assignee and assigneeIds',
+      }),
     success: json(P.OperationsRowPageSchema),
     errors: ['cursor_invalid'],
   },
