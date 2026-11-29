@@ -11,7 +11,7 @@ import type {
 
 /**
  * Strips DFA state-exploding constraints (`pattern`, `minLength`/`maxLength`, `minItems`/`maxItems`,
- * `format`, numeric bounds, `propertyNames`, `additionalProperties`) before sending a JSON Schema
+ * `format`, numeric bounds, `propertyNames`, `additionalProperties: false`) before sending a JSON Schema
  * to constrained provider decoders (e.g. Gemini `responseJsonSchema`), while keeping full structural
  * typing (`type`, `properties`, `required`, `enum`, `items`, `anyOf`/`nullable`). Returned JSON is
  * still strictly validated with `schema.safeParse()` below.
@@ -25,6 +25,12 @@ export const sanitizeProviderSchema = (node: unknown): Record<string, unknown> =
   if (typeof raw.description === 'string') out.description = raw.description;
   if (Array.isArray(raw.enum)) out.enum = raw.enum;
   else if ('const' in raw && raw.const !== undefined) out.enum = [raw.const];
+  // Open dictionaries carry tool arguments. Dropping this keyword constrains Gemini to {},
+  // so every otherwise valid action is rejected by the registered tool schema afterwards.
+  if (raw.additionalProperties === true) out.additionalProperties = {};
+  else if (typeof raw.additionalProperties === 'object' && raw.additionalProperties !== null) {
+    out.additionalProperties = sanitizeProviderSchema(raw.additionalProperties);
+  }
   if (
     typeof raw.properties === 'object' &&
     raw.properties !== null &&

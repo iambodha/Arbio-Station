@@ -65,6 +65,25 @@ const houseRulesEvidence = EvidenceItemSchema.parse({
 });
 
 describe('answerGuest: cited guest Q&A, safe redirects, secret guards & rules fallback', () => {
+  it('answers a linen location question from guest-visible evidence without a model', async () => {
+    const evidence = EvidenceItemSchema.parse({
+      ...houseRulesEvidence,
+      title: 'Spare blankets',
+      excerpt: 'Extra blankets are on the wardrobe shelf.',
+    });
+    const service = createIntelligenceService({
+      ...worldOf([s01], { evidence: { '*': [evidence] } }),
+      gateway: noLlm(),
+    });
+    const answer = await service.answerGuest(guestCtx(), {
+      reservationId: s01.reservation.id,
+      question: 'where can I find the extra blankets',
+      language: 'en',
+    });
+    expect(answer.needsHandoff).toBe(false);
+    expect(answer.text).toContain('wardrobe shelf');
+    expect(answer.sourceIds).toContain(evidence.sourceId);
+  });
   const world = () =>
     worldOf([s01], {
       evidence: {

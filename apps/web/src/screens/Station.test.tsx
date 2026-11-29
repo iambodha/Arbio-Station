@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initAuth } from '../auth/session';
 import type { ConnectLiveStationOptions } from '../clients/voice';
@@ -147,6 +148,17 @@ const submitChat = (text = 'The heater is broken') => {
 };
 
 describe('Station screen', () => {
+  it('restores saved chat after StrictMode aborts the initial mount request', async () => {
+    sessionStorage.setItem(stationConversationKey('stay-test'), 'cnv_restore123');
+    mocks.guestRequest.mockImplementation(async (_op, _schema, options) => {
+      await Promise.resolve();
+      if (options.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      return { data: [{ id: 'trn_restore123', speaker: 'guest', text: { original: 'Please restore my heating report.' }, final: true }], meta: { nextCursor: null, hasMore: false } };
+    });
+    render(<StrictMode><MemoryRouter><Station /></MemoryRouter></StrictMode>);
+    expect(await screen.findByText('Please restore my heating report.')).toBeTruthy();
+    expect(screen.getAllByText('Please restore my heating report.')).toHaveLength(1);
+  });
   it('BUG-33: deduplicates TurnAck.acknowledgement and SSE response.final/approval/clarification for the same sourceTurnId', async () => {
     mocks.sendTurn.mockImplementation(async (_ref: unknown, draft: TurnDraft) => ({
       kind: 'accepted',

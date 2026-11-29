@@ -3,6 +3,23 @@ import { SessionController } from './controller';
 import { MemoryPersistence } from './persistence';
 import { createFakeContext, createFakeProviders, DEMO_UNIT } from './testing/fakes';
 
+it('a typed turn in central mode never starts a competing Live generation', async () => {
+  const providers = createFakeProviders({ transcription: false });
+  const context = createFakeContext();
+  context.centralAuthority = true;
+  const controller = new SessionController({ providers, context, persistence: new MemoryPersistence(), unitId: DEMO_UNIT, webOrigin: 'http://localhost:5173' });
+  const { session } = await controller.createSession({ language: 'en', humanLanguage: 'en', transport: 'local' });
+  try {
+    controller.store.join(session.id, 'guest');
+    const runtime = controller.runtime(session.id);
+    await runtime.participantJoined();
+    expect(runtime.handleText('guest', 'The heating is broken.', 'en')).toBeNull();
+    await runtime.settled();
+    expect(providers.open('voice')[0]?.texts).toEqual([]);
+    expect(controller.store.get(session.id)!.transcript.filter(item => item.kind === 'original')).toHaveLength(1);
+  } finally { await controller.shutdown(); }
+});
+
 it('production voice sends final speech to its sink without invoking a local supervisor or fallback', async () => {
   const providers = createFakeProviders({ voice: false, transcription: false, supervisor: true });
   const context = createFakeContext();

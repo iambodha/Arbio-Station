@@ -43,6 +43,36 @@ import {
 } from '../index.js';
 
 const DUMMY_GOOGLE_KEY = 'AIzaSyDummyTestKey0123456789abcdef';
+
+it('central voice drops the independent Live reply and speaks only the announced answer once', async () => {
+  const rec = createCallbackRecorder();
+  let live!: Parameters<NonNullable<NonNullable<Parameters<typeof connectVoice>[4]>['connectLiveSession']>>[0]['callbacks'];
+  const sent: unknown[] = [];
+  const conn = await connectVoice(makeConfig({ centralAuthority: true, liveModel: 'gemini-3.8-live' }), 'en', 0, rec.callbacks, {
+    connectLiveSession: async params => {
+      live = params.callbacks;
+      live.onopen?.();
+      return { sendRealtimeInput() {}, sendClientContent: p => sent.push(p), close() {} };
+    },
+  });
+  const reply = (text: string) => live.onmessage({ serverContent: {
+    outputTranscription: { text, finished: true },
+    modelTurn: { parts: [{ inlineData: { data: pcmToBase64(makePcm16(160)), mimeType: 'audio/pcm;rate=24000' } }] },
+    turnComplete: true,
+  } } as never);
+  try {
+    reply('Unconfirmed native answer.');
+    expect(rec.audios).toHaveLength(0);
+    expect(rec.transcripts).toHaveLength(0);
+    conn.announce?.('The team has received your report.', 0);
+    expect(sent).toHaveLength(1);
+    reply('The team has received your report.');
+    expect(rec.audios).toHaveLength(1);
+    expect(rec.transcripts.filter(item => item.final && item.kind === 'assistant')).toHaveLength(1);
+    reply('A late independent answer.');
+    expect(rec.audios).toHaveLength(1);
+  } finally { await conn.close(); }
+});
 const DUMMY_GRADIUM_KEY = 'gd_test_secret_key_998877665544';
 const DUMMY_PEM_PRIVATE_KEY = [
   '-----BEGIN PRIVATE KEY-----',

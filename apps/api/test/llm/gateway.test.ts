@@ -208,6 +208,17 @@ describe('provider adapters (injected SDK clients, no network)', () => {
     expect(p.config.responseMimeType).toBe('application/json');
     expect(p.config.responseJsonSchema).toMatchObject({ type: 'object' });
     expect(p.contents).toEqual([{ role: 'user', parts: [{ text: 'Question?' }] }]);
+    expect(p.config.thinkingConfig).toBeUndefined();
+    await provider.generateStructured(Answer, messages, {
+      model: 'gemini-3.8-flash',
+      schemaName: 'Answer',
+      timeoutMs: 1000,
+      temperature: 0,
+      maxOutputTokens: 100,
+    });
+    expect((seen[1] as { config: Record<string, unknown> }).config.thinkingConfig).toEqual({
+      thinkingLevel: 'LOW',
+    });
   });
 
   it('OpenAI: json_schema response format, no SDK retries, usage mapping', async () => {

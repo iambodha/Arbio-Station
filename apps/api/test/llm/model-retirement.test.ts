@@ -151,7 +151,6 @@ describe('Gemini model retirement & schema state-limit regressions', () => {
       'maxItems',
       'format',
       'propertyNames',
-      'additionalProperties',
       'minimum',
       'maximum',
       '$schema',
@@ -171,6 +170,18 @@ describe('Gemini model retirement & schema state-limit regressions', () => {
         expect(keys.has(key), `unexpected ${key} in provider schema`).toBe(false);
       }
     }
+
+    expect(jsonSchemaOf(PlannerOutputSchema)).toMatchObject({
+      properties: {
+        proposedActions: {
+          items: {
+            properties: {
+              input: { type: 'object', additionalProperties: {} },
+            },
+          },
+        },
+      },
+    });
 
     // Strict Zod validation still enforces regexes, bounds, and non-empty strings on output!
     expect(PlannerOutputSchema.safeParse({ ...planJson(), confidence: 2 }).success).toBe(false);

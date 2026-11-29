@@ -197,6 +197,7 @@ export class CentralRelay {
       if (!opened) {
         opened = await this.#api.openConversation(guestToken, {
           channel: options.channel ?? 'voice',
+          confirmBeforeCase: true,
           language: options.language,
           provider: { name: 'arbio_voice', sessionRef: sessionId },
         });

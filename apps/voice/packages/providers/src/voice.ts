@@ -661,16 +661,28 @@ export async function connectVoice(
   config: VoiceProviderConfig,
   language: Language,
   modeEpoch: number,
-  callbacks: ProviderCallbacks,
+  output: ProviderCallbacks,
   deps?: VoiceAdapterDeps
 ): Promise<VoiceConnection> {
   // Feature flag switch: default ('gemini_live' / unset) executes Gemini Live untouched.
   // Setting VOICE_PIPELINE_MODE=gradium (or GRADIUM_VOICE_PIPELINE_ENABLED=true) routes into
   // the cascaded Gradium STT -> Gemini Flash Streaming LLM -> Gradium Streaming TTS pipeline.
   if (config.voicePipeline === 'gradium') {
-    return connectGradiumVoicePipeline(config, language, modeEpoch, callbacks);
+    return connectGradiumVoicePipeline(config, language, modeEpoch, output);
   }
 
+  // Live also generates a response to raw microphone input. In central mode that response
+  // must never compete with the authoritative reply subsequently delivered by announce().
+  let centralResponseActive = false;
+  const callbacks: ProviderCallbacks = {
+    ...output,
+    onTranscript: item => {
+      if (!config.centralAuthority || item.kind === 'original' || centralResponseActive) output.onTranscript(item);
+    },
+    onAudio: audio => {
+      if (!config.centralAuthority || centralResponseActive) output.onAudio(audio);
+    },
+  };
   const emitHealth = (
     state: ProviderHealth['state'],
     configured: boolean,
@@ -929,6 +941,7 @@ export async function connectVoice(
   };
 
   const emitStationLine = (text: string): void => {
+    centralResponseActive = true;
     const directive = formatStationLineDirective(text);
     const item: OutboundItem = {
       kind: 'client',
@@ -948,8 +961,12 @@ export async function connectVoice(
 
   const flushDeferredGuidance = (): void => {
     if (!closed && deferredStationLines.length > 0) {
-      const lines = deferredStationLines.splice(0, deferredStationLines.length);
-      for (const line of lines) if (line.epoch === modeEpoch) emitStationLine(line.text);
+      // One generation per completed interaction; sending several turnComplete prompts here
+      // makes Live restart/repeat speech and loses the boundary for the queued replies.
+      while (deferredStationLines.length > 0) {
+        const line = deferredStationLines.shift()!;
+        if (line.epoch === modeEpoch) { emitStationLine(line.text); break; }
+      }
     }
     if (closed || deferredGuidanceQueue.length === 0) return;
     const pendingItems = deferredGuidanceQueue.splice(0, deferredGuidanceQueue.length);
@@ -977,6 +994,7 @@ export async function connectVoice(
       completedAssistantTurnsSinceGuestInput += 1;
     }
 
+    centralResponseActive = false;
     modelTurnActive = false;
     extendedInteractionInProgress = false;
     explicitInProgressObserved = false;
@@ -1969,6 +1987,7 @@ export async function connectVoice(
 
   const systemInstructionText = [
     VOICE_SYSTEM_PROMPT,
+    ...(config.centralAuthority ? ['The central Arbio system owns every answer. Transcribe guest speech but do not answer it independently. Speak only a STATION UPDATE confirmed by that system, exactly once.'] : []),
     `Initial guest language preference: ${LANGUAGE_LABELS[language]} (${language}).`,
     hasExtendedToolCallback
       ? [

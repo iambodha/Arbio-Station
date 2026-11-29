@@ -151,6 +151,20 @@ const answerSingleRule = (
     }
   }
 
+  // Locations of existing linen are information, not a request for another delivery.
+  const linen = [
+    /\b(blankets?|decken?|coperte|couvertures)\b/i,
+    /\b(pillows?|kissen|cuscini|oreillers)\b/i,
+    /\b(towels?|handtücher|asciugamani|serviettes)\b/i,
+    /\b(sheets|bettwäsche|lenzuola|draps)\b/i,
+  ].find((pattern) => pattern.test(q));
+  if (linen && /\b(where|find|wo|dove|o[uù])\b/i.test(q)) {
+    const source = guestEvidence.find(
+      (e) => linen.test(`${e.title} ${e.excerpt}`) && !hasSecretLeak(e.excerpt),
+    );
+    if (source) return { text: source.excerpt.trim().slice(0, 1000), sourceId: source.sourceId };
+  }
+
   // Parking information from guest-visible guide.
   if (/\b(park(?:ing|en|platz)?|garage|parcheggio|stationnement)\b/i.test(q)) {
     const parking = guestEvidence.find(

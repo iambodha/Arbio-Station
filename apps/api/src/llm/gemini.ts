@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { LlmError } from './errors.js';
 import { createStructuredProvider } from './structured.js';
 import type { Complete, LlmProvider } from './types.js';
@@ -67,6 +67,11 @@ export const createGeminiProvider = (opts: {
         ...(system ? { systemInstruction: system } : {}),
         temperature: req.temperature,
         maxOutputTokens: req.maxOutputTokens,
+        // Gemini 3 defaults can spend the entire request budget thinking before emitting JSON.
+        // LOW is supported by the configured 3.x models; MINIMAL is rejected by 3.8 Flash.
+        ...(/^gemini-3[.-]/.test(req.model)
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {}),
         responseMimeType: 'application/json',
         responseJsonSchema: req.jsonSchema,
         abortSignal: req.signal,

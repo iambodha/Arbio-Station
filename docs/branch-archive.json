@@ -1,0 +1,56 @@
+[
+  {
+    "branch": "UI_for_users",
+    "commit": "acd83a968e6c9e237b051b0c459cdf77a2e77e9c",
+    "tag": "archive/2026-11-29/UI_for_users",
+    "retainedForOpenPullRequest": false
+  },
+  {
+    "branch": "UI_for_workers",
+    "commit": "422dae9e4ae5233ed290b5f6f0a437c0091325cb",
+    "tag": "archive/2026-11-29/UI_for_workers",
+    "retainedForOpenPullRequest": true
+  },
+  {
+    "branch": "Yash_Version",
+    "commit": "8c5c8d3c9eb56622ef067dadc2e7cc68a11c0f00",
+    "tag": "archive/2026-11-29/Yash_Version",
+    "retainedForOpenPullRequest": false
+  },
+  {
+    "branch": "feat/voice-to-ticket",
+    "commit": "f1466196d23932dd6c7cd8359589689bd89131f0",
+    "tag": "archive/2026-11-29/feat/voice-to-ticket",
+    "retainedForOpenPullRequest": false
+  },
+  {
+    "branch": "integration",
+    "commit": "6aa6d6516eae2b3479cb6b1812a53d298d59b989",
+    "tag": "archive/2026-11-29/integration",
+    "retainedForOpenPullRequest": false
+  },
+  {
+    "branch": "myron_version",
+    "commit": "7b506fa56b8a7fdd63ff373ed5a1aa564413e334",
+    "tag": "archive/2026-11-29/myron_version",
+    "retainedForOpenPullRequest": false
+  },
+  {
+    "branch": "ops-design-v2",
+    "commit": "fb643716becdabfc268db5c279b28adaf7ef2220",
+    "tag": "archive/2026-11-29/ops-design-v2",
+    "retainedForOpenPullRequest": false
+  },
+  {
+    "branch": "rebuild",
+    "commit": "700049fd1dea4acf8b90b6ae3f580fff72af9d43",
+    "tag": "archive/2026-11-29/rebuild",
+    "retainedForOpenPullRequest": true
+  },
+  {
+    "branch": "ticket-system",
+    "commit": "a42e680235aac2a0108bfbd49bb7316df0cacb7d",
+    "tag": "archive/2026-11-29/ticket-system",
+    "retainedForOpenPullRequest": false
+  }
+]

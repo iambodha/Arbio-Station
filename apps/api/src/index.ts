@@ -83,6 +83,7 @@ const main = async (): Promise<void> => {
 
   const runtimeDeps: AppDeps = {
     ...deps,
+    zen: { addExpressMiddleware, setUser },
     operations: {
       ...deps.operations,
       gateway,
@@ -106,7 +107,9 @@ const main = async (): Promise<void> => {
     }
   }
 
-  const app = createApp({ ...runtimeDeps, zen: { addExpressMiddleware, setUser } });
+  // All routes, planner and worker must share one dependency identity: services and their
+  // event hubs are memoised by AppDeps. Spreading here used to strand worker SSE notices.
+  const app = createApp(runtimeDeps);
   const server = app.listen(env.port, (error?: Error) => {
     if (error) {
       process.stderr.write(`api failed to listen: ${error.name}\n`);

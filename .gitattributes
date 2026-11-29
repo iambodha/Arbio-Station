@@ -1,0 +1,5 @@
+packages/** text=auto eol=lf
+apps/api/src/** text=auto eol=lf
+apps/api/test/** text=auto eol=lf
+apps/api/*.json text eol=lf
+apps/api/*.ts text eol=lf

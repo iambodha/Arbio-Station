@@ -30,22 +30,38 @@ export function useWorkspace(caseId: string) {
     generation.current++; controller.current.abort(); controller.current = new AbortController();
     let alive = true;
     let loaded = false;
+    let refreshing: Promise<void> | null = null;
+    let refreshAgain = false;
     reqSeq.current++; setWs(null); setError(null); setStreaming(null); setDoneId(null); setActionError({});
     pendingRef.current.clear(); setPending(new Set()); idemKeys.current.clear(); asking.current = false;
-    refetch.current = async () => {
-      const mine = ++reqSeq.current;
-      try {
-        const w = await client.getWorkspace(caseId);
-        if (!alive || mine !== reqSeq.current) return; // stale response
-        loaded = true; setWs(w); setError(null);
-      } catch (e) {
-        if (alive && mine === reqSeq.current) setLive('stale');
-        // A failed refresh keeps showing what we have; a missing case never shows anything else.
-        if (alive && mine === reqSeq.current && (!loaded || (isProblem(e) && e.status === 404))) { setWs(null); setError(toProblem(e)); }
-      }
+    refetch.current = () => {
+      refreshAgain = true;
+      if (refreshing) return refreshing;
+      refreshing = (async () => {
+        while (alive && refreshAgain) {
+          refreshAgain = false;
+          const mine = ++reqSeq.current;
+          try {
+            const w = await client.getWorkspace(caseId);
+            if (!alive || mine !== reqSeq.current) return;
+            loaded = true; setWs(w); setError(null);
+          } catch (e) {
+            if (alive && mine === reqSeq.current) setLive('stale');
+            if (alive && mine === reqSeq.current && (!loaded || (isProblem(e) && e.status === 404))) { setWs(null); setError(toProblem(e)); }
+          }
+        }
+      })().finally(() => { refreshing = null; });
+      return refreshing;
     };
     void refetch.current();
-    const off = client.subscribe(e => { if (alive && e.type === 'case.updated' && e.caseId === caseId) void refetch.current(); }, s => alive && setLive(s), p => { if (alive) setActionError(a => ({ ...a, live: p.title })); });
+    const onChange = (e: { type: string; caseId?: string }) => { if (alive && e.type === 'case.updated' && e.caseId === caseId) void refetch.current(); };
+    const onLive = (s: LiveState) => { if (alive) setLive(s); };
+    const onProblem = (p: Problem) => { if (alive) setActionError(a => ({ ...a, live: p.title })); };
+    // The case stream replays durable history. The global feed is an invalidation hint and
+    // can miss updates while navigating from the sheet or reconnecting during planning.
+    const off = client.subscribeCase
+      ? client.subscribeCase(caseId, onChange, onLive, onProblem)
+      : client.subscribe(onChange, onLive, onProblem);
     return () => { alive = false; generation.current++; controller.current.abort(); off(); };
   }, [caseId]);
 

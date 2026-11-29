@@ -18,10 +18,24 @@ beforeEach(() => {
   client.decide.mockRejectedValue(failed);
   client.askCopilot.mockImplementation(async function* () { throw failed; });
 });
-afterEach(cleanup);
+afterEach(() => { Reflect.deleteProperty(client, 'subscribeCase'); cleanup(); });
 const ready = async (result: { current: ReturnType<typeof useWorkspace> }, id = 'A') => waitFor(() => expect(result.current.ws?.row.caseId).toBe(id));
 
 describe('mounted workspace lifecycle', () => {
+  it('uses the durable case subscription and refreshes when planning changes the case', async () => {
+    let notify!: (event: WorkspaceEvent) => void;
+    const off = vi.fn();
+    const subscribeCase = vi.fn((_id, on) => { notify = on; return off; });
+    Object.defineProperty(client, 'subscribeCase', { value: subscribeCase, configurable: true });
+    const hook = renderHook(() => useWorkspace('A'));
+    await ready(hook.result);
+    expect(subscribeCase).toHaveBeenCalledWith('A', expect.any(Function), expect.any(Function), expect.any(Function));
+    expect(client.subscribe).not.toHaveBeenCalled();
+    await act(async () => notify({ type: 'case.updated', caseId: 'A' }));
+    await waitFor(() => expect(client.getWorkspace).toHaveBeenCalledTimes(2));
+    hook.unmount();
+    expect(off).toHaveBeenCalledOnce();
+  });
   it('fences late A fetch, subscription callbacks, decision and copilot results after switching to B', async () => {
     const fetchA = deferred<ReturnType<typeof workspace>>();
     const decisionA = deferred<void>();

@@ -101,7 +101,7 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: '127.0.0.1',
-      port: 5174,
+      port: Number(env.VITE_DEV_PORT || 5174),
       strictPort: true,
       proxy: buildDevProxy(env),
     },

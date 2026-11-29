@@ -575,7 +575,8 @@ export const interpretTurnRules = (
         t,
       );
     const hasOperationalRequest = objects.some((o) =>
-      o.category === 'parking'
+      o.category === 'parking' ||
+      (o.category === 'item_request' && /^\s*(?:where|wo|dove|o[uù])\b/i.test(withoutGreeting))
         ? !isParkingInfoQuestion
         : Boolean(o.request) || CHANGE_REQUESTS.has(o.category),
     );

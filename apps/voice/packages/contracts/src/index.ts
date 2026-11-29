@@ -131,6 +131,8 @@ export interface TranscriptionConnection { sendAudio(frame: AudioInput): void; c
 export interface TranslationConnection { sendAudio(frame: AudioInput): void; interrupt(): void; close(): Promise<void>; }
 export type VoicePipelineMode = 'gemini_live' | 'gradium';
 export interface ProviderConfig {
+  /** Central owns replies; Live only speaks explicitly announced central responses. */
+  centralAuthority?: boolean;
   googleApiKey?: string; liveModel: string; supervisorModel: string; translationModel: string;
   decisionModel?: string;
   /** Feature flag: 'gemini_live' (default) vs 'gradium' (Gradium STT -> Gemini Flash LLM -> Gradium TTS). */

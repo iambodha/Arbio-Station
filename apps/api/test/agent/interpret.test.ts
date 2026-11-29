@@ -21,6 +21,14 @@ const brief = (r: ReturnType<typeof rules>) =>
   );
 
 describe('interpretTurn rules@1: multi-intent and negation (V-009)', () => {
+  it('treats a spoken linen location question without punctuation as Q&A, preserving delivery requests', () => {
+    const question = rules('where can I find the extra blankets in my apartment');
+    expect(question.problems).toEqual([]);
+    expect(question.intents.map((i) => i.kind)).toContain('ask_question');
+    expect(rules('Please bring extra blankets').intents.map((i) => i.kind)).toContain(
+      'request_change',
+    );
+  });
   it('"the wifi is back but the oven still smells of gas" keeps both meanings', () => {
     const r = rules('The wifi is back but the oven still smells of gas!');
     expect(brief(r)).toEqual([

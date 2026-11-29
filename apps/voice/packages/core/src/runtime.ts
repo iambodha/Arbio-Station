@@ -1097,7 +1097,7 @@ export class SessionRuntime {
     this.emitSpeechTrace(item);
     this.clearMissedVadTimer();
     let reply = false;
-    if (record.mode === 'ai') {
+    if (record.mode === 'ai' && !this.context.centralAuthority) {
       const voice = this.voice;
       if (voice?.conn && this.isLive(voice)) {
         // A typed guest turn starts a fresh provider generation, which invalidates calls of the
@@ -1243,6 +1243,7 @@ export class SessionRuntime {
    */
   private scheduleMissedVadRescue(rawText: string, epoch: number): void {
     this.clearMissedVadTimer();
+    if (this.context.centralAuthority) return;
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
     if (cleaned.split(/\s+/).length < 2) return;
     if (/^(?:ok|okay|thanks|thank\s+you|danke|vielen\s+dank|merci|cool|got\s+it|alright|alles\s+klar|bye|goodbye|tschüss)[.!?]*$/i.test(cleaned)) {

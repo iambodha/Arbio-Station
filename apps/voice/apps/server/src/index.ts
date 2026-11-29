@@ -35,7 +35,7 @@ const centralUrlOf = (raw: string | undefined): string | null => {
 async function main(): Promise<void> {
   const config = loadServerConfig(process.env);
   const providerConfig = providerConfigFrom(process.env, config, readVonagePrivateKey(config.vonagePrivateKeyPath));
-  const providers = bindProviders(providersModule, providerConfig);
+  const providers = bindProviders(providersModule, { ...providerConfig, centralAuthority: Boolean(centralUrlOf(process.env.ARBIO_API_URL)) });
   let central: CentralRelay | undefined;
   const contextOptions: Parameters<typeof bindContext>[1] = {
     dataDir: join(config.dataDir, 'context'),

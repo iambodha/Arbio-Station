@@ -335,7 +335,6 @@ export default function Station() {
   useEffect(() => {
     const stored = readStoredConversationId(stayId);
     if (!stored || restoredForRef.current === `${stayId}:${stored}`) return;
-    restoredForRef.current = `${stayId}:${stored}`;
     conversation.current.id = stored;
     setConversationId(stored);
 
@@ -359,6 +358,9 @@ export default function Station() {
           cursor = page.meta.nextCursor;
         }
         if (ctl.signal.aborted || !mounted.current) return;
+        // StrictMode aborts the first mount effect and starts it again. Only completed loads
+        // count as restored; marking the aborted attempt here used to erase chat on reload.
+        restoredForRef.current = `${stayId}:${stored}`;
 
         const restoredMsgs: Msg[] = [];
         for (const item of loaded) {

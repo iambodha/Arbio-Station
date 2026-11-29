@@ -18,6 +18,8 @@
     "dev:web": "pnpm --filter @arbio-station/web dev",
     "e2e": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/e2e.ts",
     "e2e:local": "pnpm --dir apps/api exec tsx ../../scripts/e2e-local.ts",
+    "test:pitch": "node --experimental-strip-types scripts/pitch-browser.mjs",
+    "test:pitch:voice": "node --experimental-strip-types scripts/pitch-voice.mjs",
     "start": "pnpm --filter @arbio-station/api start",
     "demo:login": "pnpm --dir apps/api exec tsx --conditions=source ../../scripts/demo-login.ts",
     "verify": "pnpm verify:scripts && pnpm build && pnpm typecheck && pnpm lint && pnpm test",

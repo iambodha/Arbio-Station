@@ -85,6 +85,7 @@ export interface CentralApi {
       readonly language?: string;
       readonly provider?: { name: string; sessionRef: string };
       readonly clientRef?: string;
+      readonly confirmBeforeCase?: boolean;
     },
   ): Promise<OpenedConversation>;
   getConversation?(guestToken: string, conversationId: string): Promise<OpenedConversation>;
