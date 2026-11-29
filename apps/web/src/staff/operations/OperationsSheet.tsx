@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
-import { getClient } from '../client';
+import { isProblem, getClient } from '../client';
 import type { CaseQuery, OperationsRow, Page, SortKey } from '../types';
 import { AiStateChip, ConfidenceBar, PriorityChip, SimBadge, SlaCell } from '../ui/chips';
 import { SheetToolbar, ViewTabs } from './SheetToolbar';
@@ -76,7 +76,7 @@ export function SheetTable({ rows, selectedId, sort, dir, now, onOpen, onSort }:
               <td className={td}><SlaCell dueAt={r.dueAt} now={now} /></td>
               <td className={td}>{r.assignee?.initials ?? '—'}</td>
               <td className={td}><ConfidenceBar value={r.confidence} /></td>
-              <td className={`${td} ${muted}`}>{cap(r.channel)}</td>
+              <td className={`${td} ${muted}`}>{cap(r.channel ?? 'unknown')}</td>
               <td className={`${td} font-mono text-[11px] ${muted}`}>{ago(r.updatedAt, now)}</td>
             </tr>
           );
@@ -91,7 +91,10 @@ export async function loadAllPages(list: (q: CaseQuery) => Promise<Page<Operatio
   const first = await list(q);
   const data = [...first.data];
   let cursor = first.meta.nextCursor;
+  const seen = new Set<string>();
   while (cursor) {
+    if (seen.has(cursor) || seen.size >= 100) throw new Error('Invalid or excessive pagination');
+    seen.add(cursor);
     const next = await list({ ...q, cursor });
     data.push(...next.data);
     cursor = next.meta.nextCursor;
@@ -104,7 +107,7 @@ export default function OperationsSheet() {
   const navigate = useNavigate();
   const location = useLocation();
   const [page, setPage] = useState<Page<OperationsRow> | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>((location.state as { selected?: string } | null)?.selected ?? null);
   const centre = useRef(selectedId !== null);
@@ -115,8 +118,8 @@ export default function OperationsSheet() {
     let stale = false;
     const client = getClient();
     loadAllPages(q => client.listCases(q), query).then(
-      p => { if (!stale) { setPage(p); setError(false); } },
-      () => { if (!stale) setError(true); },
+      p => { if (!stale) { setPage(p); setError(null); } },
+      (e: unknown) => { if (!stale) setError(isProblem(e) ? e.title : 'Could not load cases'); },
     );
     return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the serialised query
@@ -161,7 +164,7 @@ export default function OperationsSheet() {
       <ViewTabs view={query.view} counts={page?.meta.viewCounts} onChange={view => setQuery({ view })} />
       <SheetToolbar query={query} rows={rows} onChange={setQuery} searchRef={searchRef} />
       <div className="min-h-0 flex-1 overflow-auto">
-        {error ? <ErrorState onRetry={() => setReload(n => n + 1)} />
+        {error ? <ErrorState message={error} onRetry={() => setReload(n => n + 1)} />
           : !page ? <Loading />
           : rows.length === 0 ? (
             query.view === 'needs_me'

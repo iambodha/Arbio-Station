@@ -8,9 +8,9 @@ export const DEFAULT_QUERY: CaseQuery = {
 
 const VIEWS: readonly ViewId[] = ['needs_me', 'ai_managing', 'waiting', 'sla_risk', 'all'];
 const SORTS: readonly SortKey[] = ['priority', 'dueAt', 'updatedAt', 'confidence', 'property', 'title'];
-const PRIORITIES: readonly Priority[] = ['P1', 'P2', 'P3'];
-const AI_STATES: readonly AiState[] = ['investigating', 'acting', 'waiting_external', 'needs_human', 'verifying', 'paused', 'done'];
-const PRI_RANK: Record<Priority, number> = { P1: 0, P2: 1, P3: 2 };
+const PRIORITIES: readonly Priority[] = ['P1', 'P2', 'P3', 'urgent', 'high', 'medium', 'low'];
+const AI_STATES: readonly AiState[] = ['investigating', 'acting', 'waiting_external', 'needs_human', 'verifying', 'paused', 'done', 'working', 'waiting_on_tool', 'awaiting_approval', 'idle', 'paused_by_human', 'degraded'];
+const PRI_RANK: Record<Priority, number> = { P1: 0, P2: 1, P3: 2, urgent: 0, high: 1, medium: 2, low: 3 };
 const SLA_RISK_MS = 30 * 60_000;
 
 const isTerminal = (r: OperationsRow) => TERMINAL_STATES.includes(r.caseState);
@@ -32,7 +32,7 @@ export function matchesView(row: OperationsRow, view: ViewId, me: string, now: D
 }
 
 /** Everything except the view predicate: terminal hiding, filters, search. */
-function base(rows: readonly OperationsRow[], q: CaseQuery): OperationsRow[] {
+function base<T extends OperationsRow>(rows: readonly T[], q: CaseQuery): T[] {
   const f = q.filters;
   const needle = q.search.trim().toLowerCase();
   const showTerminal = f.aiState.includes('done');
@@ -53,13 +53,13 @@ function primary(key: SortKey, a: OperationsRow, b: OperationsRow): number {
     case 'priority': return PRI_RANK[a.priority] - PRI_RANK[b.priority];
     case 'dueAt': return byDueAsc(a, b);
     case 'updatedAt': return time(a.updatedAt) - time(b.updatedAt);
-    case 'confidence': return a.confidence - b.confidence;
+    case 'confidence': return (a.confidence ?? -1) - (b.confidence ?? -1);
     case 'property': return a.property.localeCompare(b.property);
     case 'title': return a.title.localeCompare(b.title);
   }
 }
 
-export function applyQuery(rows: readonly OperationsRow[], q: CaseQuery, me: string, now: Date): OperationsRow[] {
+export function applyQuery<T extends OperationsRow>(rows: readonly T[], q: CaseQuery, me: string, now: Date): T[] {
   const sign = q.dir === 'asc' ? 1 : -1;
   return base(rows, q)
     .filter(r => matchesView(r, q.view, me, now))

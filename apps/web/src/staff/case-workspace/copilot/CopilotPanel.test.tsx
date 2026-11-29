@@ -13,9 +13,10 @@ describe('CopilotPanel', () => {
     for (const l of Object.values(COMMAND_LABELS)) expect(h).toContain(l);
     expect(Object.keys(COMMAND_LABELS)).toHaveLength(6);
   });
-  it('shows Hand back only when paused', () => {
-    expect(html()).not.toContain('Hand back to Station');
-    expect(html({ paused: true })).toContain('Hand back to Station');
+  it('offers assist resume only when paused and permitted', () => {
+    expect(html()).not.toContain('Resume in assist mode');
+    expect(html({ paused: true })).not.toContain('Resume in assist mode');
+    expect(html({ paused: true, onHandBack: () => undefined })).toContain('Resume in assist mode');
   });
   it('renders tool step labels', () => {
     expect(html({ messages: [msg({ steps: [{ label: 'Searched history', status: 'done' }] })] })).toContain('Searched history');

@@ -1,6 +1,7 @@
 import type { AiState, NeedsHumanReason, Priority, RuntimeMode } from '../types';
 
 const PRI: Record<Priority, string> = {
+  urgent: 'bg-[var(--ark-red)] text-white', high: 'bg-[var(--ark-amber)]', medium: 'bg-[var(--ark-background-tint)]', low: 'bg-[var(--ark-background-tint)]',
   P1: 'bg-[var(--ark-red)] text-white',
   P2: 'bg-[var(--ark-amber)] text-[var(--ark-dark-100)]',
   P3: 'bg-[var(--ark-background-tint)] text-[var(--ark-text-default)]',
@@ -11,6 +12,8 @@ export function PriorityChip({ p }: { p: Priority }) {
 
 // Shape + colour per state so it never relies on colour alone.
 const AI_DOT: Record<AiState, string> = {
+  unknown: 'bg-[var(--ark-text-muted)]',
+  working: 'bg-[#4a7fd6]', waiting_on_tool: 'bg-[var(--ark-amber)]', awaiting_approval: 'bg-[var(--ark-amber)]', idle: 'bg-[var(--ark-divider-strong)]', paused_by_human: 'bg-[var(--ark-text-muted)]', degraded: 'bg-[var(--ark-red)]',
   needs_human: 'bg-[var(--ark-red)]',
   investigating: 'bg-[#4a7fd6]',
   acting: 'bg-[#4a7fd6] rounded-full',
@@ -53,7 +56,8 @@ export function SlaCell({ dueAt, now }: { dueAt: string | null; now: Date }) {
   return <span className={`font-mono tabular-nums ${SLA_COLOR[tone]}`}>{text}</span>;
 }
 
-export function ConfidenceBar({ value }: { value: number }) {
+export function ConfidenceBar({ value }: { value: number | null }) {
+  if (value === null) return <span>Unknown</span>;
   return (
     <span className="inline-flex items-center gap-1.5">
       <span aria-hidden className="h-1 w-9 overflow-hidden rounded-sm bg-[var(--ark-background-tint)]">

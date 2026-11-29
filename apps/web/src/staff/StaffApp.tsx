@@ -2,18 +2,19 @@ import { createContext, useCallback, useContext, useEffect, useState, type FormE
 import { Link, NavLink, Outlet } from 'react-router';
 import { Button } from '../ui/Button';
 import { Divider } from '../ui/Divider';
+import { ErrorState } from '../ui/ErrorState';
 import { Loading } from '../ui/Loading';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
 import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLead, staff } from './api';
-import { MOCK_MODE, getClient } from './client';
+import { MOCK_MODE, getClient, resetClient, isProblem } from './client';
 import type { LiveState } from './types';
 
-type Session = { name: string; initials: string; lead: boolean; demoMode: boolean };
+type Session = { context?: import('./types').Actor['session']; name: string; initials: string; lead: boolean; demoMode: boolean };
 const SessionCtx = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionCtx)!;
 
-type Gate = { step: 'loading' } | { step: 'login' } | { step: 'totp' } | { step: 'mfa_setup' } | { step: 'in'; session: Session };
+type Gate = { step: 'loading' } | { step: 'unavailable'; message: string } | { step: 'login' } | { step: 'totp' } | { step: 'mfa_setup' } | { step: 'in'; session: Session };
 
 /** /staff/*: session guard (me() → 401/403 → Login), then the staff frame. */
 export default function StaffApp() {
@@ -25,20 +26,23 @@ export default function StaffApp() {
       return;
     }
     try {
-      const [{ actor }, health] = await Promise.all([staff.me(), staff.health().catch(() => ({ status: 'ok' as const, demoMode: false }))]);
-      setGate({ step: 'in', session: { name: actor.staffId, initials: actor.staffId.slice(0, 2).toUpperCase(), lead: isLead(actor.roles), demoMode: health.demoMode === true } });
+      const a = await getClient().me();
+      const actor = a.session?.actor;
+      setGate({ step: 'in', session: { context: a.session, name: a.name, initials: a.initials, lead: actor?.kind === 'staff' && isLead(actor.roles), demoMode: a.session?.runtime.demo === true } });
     } catch (e) {
-      setGate(errorCode(e) === 'MFA_SETUP_REQUIRED' ? { step: 'mfa_setup' } : { step: 'login' });
+      if (isProblem(e) && e.status !== 401 && e.status !== 403) { setGate({ step: 'unavailable', message: e.title }); return; }
+      setGate((isProblem(e) && e.type === 'mfa_setup_required') || errorCode(e) === 'MFA_SETUP_REQUIRED' ? { step: 'mfa_setup' } : { step: 'login' });
     }
   }, []);
-  useEffect(() => { void check(); }, [check]);
+  useEffect(() => { void check(); const invalid = () => setGate({ step: 'login' }); window.addEventListener('staff-session-invalidated', invalid); return () => { window.removeEventListener('staff-session-invalidated', invalid); resetClient(); }; }, [check]);
   useEffect(() => { document.title = 'Staff · Arbio'; }, []);
 
+  if (gate.step === 'unavailable') return <Centre><ErrorState message={gate.message} onRetry={() => void check()} /></Centre>;
   if (gate.step === 'loading') return <Centre><Loading /></Centre>;
   if (gate.step === 'login') return <Login onDone={r => (r ? setGate({ step: 'totp' }) : void check())} />;
   if (gate.step === 'totp') return <Totp onDone={() => void check()} onBack={() => setGate({ step: 'login' })} />;
-  if (gate.step === 'mfa_setup') return <Centre><h1 className="ark-t-display-32">Two-factor setup needed</h1><p className="ark-t-display-16 text-[var(--ark-text-subtle)]">Your account has no authenticator yet. Ask a lead to set it up, then sign in again.</p><TextLink onClick={() => void staff.auth.signOut().finally(() => setGate({ step: 'login' }))}>Sign out</TextLink></Centre>;
-  return <SessionCtx.Provider value={gate.session}><Frame onSignOut={() => void staff.auth.signOut().finally(() => setGate({ step: 'login' }))} /></SessionCtx.Provider>;
+  if (gate.step === 'mfa_setup') return <Centre><h1 className="ark-t-display-32">Two-factor setup needed</h1><p className="ark-t-display-16 text-[var(--ark-text-subtle)]">Your account has no authenticator yet. Ask a lead to set it up, then sign in again.</p><TextLink onClick={() => void staff.auth.signOut().finally(() => { resetClient(); setGate({ step: 'login' }); })}>Sign out</TextLink></Centre>;
+  return <SessionCtx.Provider value={gate.session}><Frame onSignOut={() => void staff.auth.signOut().finally(() => { resetClient(); setGate({ step: 'login' }); })} /></SessionCtx.Provider>;
 }
 
 function Centre({ children }: { children: ReactNode }) {
@@ -94,11 +98,12 @@ const LIVE_TEXT: Record<LiveState, string> = { live: 'Live', reconnecting: 'Reco
 const LIVE_DOT: Record<LiveState, string> = { live: 'bg-[#3fa66b]', reconnecting: 'bg-[var(--ark-amber)]', stale: 'bg-[var(--ark-red)]' };
 function LiveIndicator() {
   const [live, setLive] = useState<LiveState | null>(null);
-  useEffect(() => getClient().subscribe(() => {}, setLive), []);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  useEffect(() => getClient().subscribe(() => {}, s => { setLive(s); if (s === 'live') setUnavailable(null); }, p => setUnavailable(p.title)), []);
   if (!live) return null;
   return (
     <span role="status" className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ark-text-subtle)]">
-      <i aria-hidden className={`inline-block h-[7px] w-[7px] rounded-full ${LIVE_DOT[live]} ${live === 'live' ? 'motion-safe:animate-pulse' : ''}`} />{LIVE_TEXT[live]}
+      <i aria-hidden className={`inline-block h-[7px] w-[7px] rounded-full ${LIVE_DOT[live]} ${live === 'live' ? 'motion-safe:animate-pulse' : ''}`} />{unavailable ?? LIVE_TEXT[live]}
     </span>
   );
 }
@@ -112,7 +117,7 @@ function Frame({ onSignOut }: { onSignOut(): void }) {
         <nav aria-label="Staff"><NavLink end to="/staff" className={NAV_CLS}>Operations</NavLink></nav>
         {MOCK_MODE && <span className="ark-t-mono-11uc rounded border border-transparent bg-[var(--ark-amber)] px-1.5 py-0.5 text-[var(--ark-dark-100)]">Mock data</span>}
         <span className="flex-1" />
-        {MOCK_MODE && <LiveIndicator />}
+        <LiveIndicator />
         {!MOCK_MODE && (
           <details className="relative">
             <summary className="ark-focusable cursor-pointer list-none rounded-sm px-2 text-[var(--ark-text-subtle)]" aria-label="More tools">⋯</summary>

@@ -1,9 +1,9 @@
-import type { StaffWorkspaceClient } from '../client';
+import type { MockStaffWorkspaceClient as StaffWorkspaceClient } from './types';
 import { applyQuery, viewCounts } from '../operations/query';
 import type {
   ApprovalCard, CaseCommand, CaseWorkspace, CopilotCommand, CopilotMessage, CopilotStreamEvent, Decision, OperationsRow,
   Problem, TimelineEvent, WorkspaceEvent,
-} from '../types';
+} from './types';
 import { CANNED_REPLIES, FIXTURE_NOW, ME, ROWS, SOURCES, WORKSPACES, commandsFor, minimalWorkspace } from './fixtures';
 import type { CannedReply } from './fixtures';
 

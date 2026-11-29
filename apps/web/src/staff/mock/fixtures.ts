@@ -1,7 +1,7 @@
 import type {
   Actor, AiState, ApprovalCard, CaseCommand, CaseWorkspace, Channel, ConversationTurn, CopilotCommand, CopilotMessage,
   EvidenceSource, NeedsHumanReason, OperationsRow, PlanStep, Priority, SourceRecord, TimelineEvent, TimelineKind, WaitingOn,
-} from '../types';
+} from './types';
 
 export const ME: Actor = { id: 'stf-ys', name: 'You', initials: 'YS' };
 export const FIXTURE_NOW = new Date('2026-11-28T09:30:00+01:00');

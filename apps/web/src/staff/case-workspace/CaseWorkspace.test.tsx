@@ -1,6 +1,8 @@
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { mapWorkspace } from '../api/map';
+import * as F from '../api/fixtures.test-support';
 import { WORKSPACES } from '../mock/fixtures';
 import type { CaseWorkspace as WS } from '../types';
 import { NotFoundCase, WorkspaceView } from './CaseWorkspace';
@@ -16,6 +18,11 @@ const render = (over: Partial<Parameters<typeof WorkspaceView>[0]> = {}, ws: WS 
   );
 
 describe('WorkspaceView', () => {
+  it.each([undefined, false, true])('shows approval take-over only with explicit permission %s', permission => {
+    const ws = mapWorkspace({ ...F.workspace, approvals: [{ ...F.approval, canTakeOver: permission }] }, 'sandbox');
+    const html = render({ onTakeOverApproval: () => {} }, ws);
+    expect(html.includes('>Take over<')).toBe(permission === true);
+  });
   it('renders the three labelled panels', () => {
     const html = render();
     for (const l of ['Evidence', 'Case', 'Copilot']) expect(html).toContain(`aria-label="${l}"`);

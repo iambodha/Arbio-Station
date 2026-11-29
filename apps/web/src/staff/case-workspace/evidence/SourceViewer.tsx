@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../../ui/ErrorState';
 import { Loading } from '../../../ui/Loading';
-import { getClient } from '../../client';
+import { getClient, isProblem } from '../../client';
 import type { SourceRecord } from '../../types';
 
 const fmt = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? iso : new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin' }).format(d); };
@@ -10,7 +10,7 @@ const fmt = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) 
 export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: string; onClose: () => void; relevance?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [rec, setRec] = useState<SourceRecord | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -22,8 +22,8 @@ export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: strin
   useEffect(() => {
     let live = true;
     setRec(null);
-    setFailed(false);
-    getClient().getSource(sourceId).then((r) => live && setRec(r), () => live && setFailed(true));
+    setFailed(null);
+    getClient().getSource(sourceId).then((r) => live && setRec(r), (e: unknown) => live && setFailed(isProblem(e) ? e.title : 'Could not load source'));
     return () => { live = false; };
   }, [sourceId, attempt]);
 
@@ -38,15 +38,18 @@ export function SourceViewer({ sourceId, onClose, relevance }: { sourceId: strin
         <button type="button" aria-label="Close source" onClick={() => ref.current?.close()}
           className="cursor-pointer rounded px-2 py-1 focus-visible:outline-2 focus-visible:outline-[var(--ark-text-default)]">✕</button>
       </div>
-      {failed ? <ErrorState message="Couldn't load this source." onRetry={() => setAttempt((n) => n + 1)} />
+      {failed ? <ErrorState message={failed} onRetry={() => setAttempt((n) => n + 1)} />
         : !rec ? <Loading label="Loading source…" />
         : (
           <>
             <dl className="m-0 grid grid-cols-[120px_1fr] gap-x-2.5 gap-y-1 bg-[var(--ark-background-tint)] px-[18px] py-3 text-[12px]">
               <dt className="text-[var(--ark-text-subtle)]">Source</dt><dd className="m-0">{rec.origin}</dd>
-              <dt className="text-[var(--ark-text-subtle)]">Recorded</dt><dd className="m-0">{fmt(rec.recordedAt)}</dd>
+              <dt className="text-[var(--ark-text-subtle)]">Recorded</dt><dd className="m-0">{rec.recordedAt ? fmt(rec.recordedAt) : 'Unknown'}</dd>
               {relevance && <><dt className="text-[var(--ark-text-subtle)]">Relevance</dt><dd className="m-0">{relevance}</dd></>}
-              <dt className="text-[var(--ark-text-subtle)]">Visibility</dt><dd className="m-0">{rec.visibility === 'staff' ? 'staff only' : 'internal'}</dd>
+              <dt className="text-[var(--ark-text-subtle)]">Visibility</dt><dd className="m-0">{rec.visibility}</dd>
+            {rec.provenance && <><dt>Version</dt><dd>{rec.provenance.version}</dd><dt>Imported</dt><dd>{fmt(rec.provenance.importedAt)}</dd><dt>Content hash</dt><dd className="break-all">{rec.provenance.contentHash}</dd><dt>Superseded by</dt><dd>{rec.supersededBy ?? '?'}</dd></>}
+              {rec.freshness && <><dt>Effective from</dt><dd>{rec.freshness.effectiveFrom ?? 'Unknown'}</dd><dt>Effective until</dt><dd>{rec.freshness.effectiveUntil ?? 'Unknown'}</dd><dt>Captured</dt><dd>{fmt(rec.freshness.capturedAt)}</dd></>}
+              {!!rec.redactions?.length && <><dt>Redactions</dt><dd>{rec.redactions.map(r => r.reason).join(', ')}</dd></>}
             </dl>
             <div className="whitespace-pre-wrap px-[18px] py-4 text-[13px] leading-[1.5]">{rec.body}</div>
           </>
