@@ -5,6 +5,9 @@ import {
   HourMinuteSchema,
   IntentKindSchema,
   LocalDateSchema,
+  RequestItemSchema,
+  type RequestLanguage,
+  requestLanguageFor,
   TEMPLATES,
 } from '@arbio-station/tickets';
 import { Hono } from 'hono';
@@ -21,7 +24,14 @@ import {
 import { ApiError } from '../errors.js';
 import { unwrap } from '../station/routes.js';
 import { namesFrom, type ProductDeps } from './context.js';
-import { guestRequestsOf, guestTicketOf, guestTicketsOf, guestTimelineOf } from './guest-view.js';
+import {
+  guestRequestsOf,
+  guestTicketOf,
+  guestTicketsOf,
+  guestTimelineOf,
+  isRequestKind,
+  requestNotificationsOf,
+} from './guest-view.js';
 import { assertOwnUploads } from './staff-routes.js';
 import { guestAccessOf, guestGuideOf, guestStayOf } from './stay.js';
 import { attachmentOf } from './tickets.js';
@@ -46,10 +56,14 @@ const GuestIntentBodySchema = z.strictObject({
       requestedTime: HourMinuteSchema.optional(),
       requestedDate: LocalDateSchema.optional(),
       nights: z.number().int().positive().max(30).optional(),
+      untilDate: LocalDateSchema.optional(),
+      item: RequestItemSchema.optional(),
       text: z.string().max(1000).optional(),
     })
     .optional(),
 });
+
+const LangSchema = z.enum(['en', 'de', 'it', 'fr']).optional().catch(undefined);
 
 const ReportBodySchema = z.strictObject({
   intentId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
@@ -69,6 +83,16 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
   const routes = new Hono<AppEnv>();
   const station = () => deps.holder.current();
 
+  /** Request texts: the app's language (?lang=), else the guest's booking language. */
+  const langOf = (c: AppContext, reservationId: string): RequestLanguage =>
+    LangSchema.parse(c.req.query('lang')) ??
+    requestLanguageFor(station().data.reservation(reservationId)?.guest.preferredLanguage);
+
+  const requestsOf = async (reservationId: string, lang: RequestLanguage) => {
+    const s = station();
+    return guestRequestsOf(await s.stationEvents(), await s.tickets(), reservationId, lang);
+  };
+
   const ticketsOf = async (reservationId: string): Promise<GuestTickets> => {
     const s = station();
     const status = await s.guestStatus(reservationId);
@@ -84,9 +108,14 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
     return c.json(await station().guestStatus(guest.reservationId));
   });
 
-  routes.get('/stay', (c) => {
+  routes.get('/stay', async (c) => {
     const guest = guestActorOf(c);
-    const stay = guestStayOf(station().data, guest.reservationId, deps.clock.now());
+    const s = station();
+    // Approved stay changes show right away (oldest first, so the latest wins).
+    const changes = (await s.tickets())
+      .flatMap((t) => t.reservationChanges)
+      .filter((x) => x.reservationId === guest.reservationId);
+    const stay = guestStayOf(s.data, guest.reservationId, deps.clock.now(), changes);
     if (!stay) throw new ApiError(404, 'NOT_FOUND', 'Stay not found');
     return c.json(stay);
   });
@@ -192,6 +221,12 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
     const guest = guestActorOf(c);
     const body = GuestIntentBodySchema.parse(await readJson(c));
     const s = station();
+    // Free text only travels with an "other" item (as a redacted staff note); never otherwise.
+    const { text, ...rest } = body.details ?? {};
+    const keepText =
+      !isRequestKind(body.kind) ||
+      (body.kind === 'guest_requests_item' && body.details?.item === 'other');
+    const details = keepText && text !== undefined ? { ...rest, text } : rest;
     const result = unwrap(
       await s.guestIntent(guest, {
         schemaVersion: 1,
@@ -202,21 +237,26 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
         reservationId: guest.reservationId,
         ...(body.ticketId ? { ticketId: body.ticketId } : {}),
         occurredAt: s.clock.now().toISOString(),
-        details: body.details ?? {},
+        details,
         confidence: 1,
       }),
     );
+    const requestId = `guest-app:${guest.reservationId}:${body.intentId}`;
+    const request = isRequestKind(body.kind)
+      ? ((await requestsOf(guest.reservationId, langOf(c, guest.reservationId))).find(
+          (r) => r.requestId === requestId,
+        ) ?? null)
+      : null;
     return c.json(
-      { accepted: true, duplicate: result.duplicate, ticketId: result.ticketId },
+      { accepted: true, duplicate: result.duplicate, ticketId: result.ticketId, request },
       result.duplicate ? 200 : 202,
     );
   });
 
   routes.get('/requests', async (c) => {
     const guest = guestActorOf(c);
-    const s = station();
     return c.json({
-      requests: guestRequestsOf(await s.stationEvents(), await s.tickets(), guest.reservationId),
+      requests: await requestsOf(guest.reservationId, langOf(c, guest.reservationId)),
     });
   });
 
@@ -237,6 +277,10 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
         incident,
       );
       for (const n of notices) notifications.push({ ...n, read: read.has(n.id) });
+    }
+    const requests = await requestsOf(guest.reservationId, langOf(c, guest.reservationId));
+    for (const n of requestNotificationsOf(requests)) {
+      notifications.push({ ...n, read: read.has(n.id) });
     }
     notifications.sort((a, b) => b.at.localeCompare(a.at));
     return c.json({ notifications });

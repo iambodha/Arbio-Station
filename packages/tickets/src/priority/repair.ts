@@ -32,6 +32,8 @@ export const NON_REPAIR_DETECTORS: readonly string[] = [
   'lock_battery_low',
   'double_booking',
   'building_incident',
+  /** Guest requests from the app catalog (agent/intents.ts GUEST_REQUEST_DETECTOR). */
+  'guest_request',
 ];
 
 export type Severity = 'minor' | 'major' | 'severe';

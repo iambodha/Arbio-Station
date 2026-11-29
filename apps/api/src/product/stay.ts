@@ -9,6 +9,7 @@ import {
   isActiveReservation,
   type PmsAdapter,
   packSecretsOf,
+  type ReservationChange,
   redactText,
 } from '@arbio-station/tickets';
 
@@ -86,9 +87,12 @@ export const guestStayOf = (
   data: PmsAdapter,
   reservationId: string,
   now: Date,
+  /** Approved changes (late check-out, early check-in, extension) recorded on tickets. */
+  changes: readonly ReservationChange[] = [],
 ): GuestStay | null => {
-  const r = data.reservation(reservationId);
-  if (!r) return null;
+  const base = data.reservation(reservationId);
+  if (!base) return null;
+  const r = withChanges(base, changes);
   const unit = data.resolveUnit(r.unitResourceId);
   if (!unit) return null;
   const status = stayStatus(data, r, now);
@@ -148,6 +152,23 @@ export const guestStayOf = (
     // Only the public emergency number: the pack has no published Arbio guest line.
     contacts: [{ label: 'Emergency (police, fire, ambulance)', phone: '112' }],
   };
+};
+
+/**
+ * The reservation as the guest now has it: approved late check-outs, early check-ins and
+ * extensions applied in order (the API's PMS copy may not know about them yet).
+ */
+const withChanges = (r: Reservation, changes: readonly ReservationChange[]): Reservation => {
+  let out = r;
+  for (const c of changes) {
+    if (c.reservationId !== r.resourceId) continue;
+    if (c.kind === 'late_checkout') out = { ...out, checkOutTime: c.newCheckOutTime };
+    if (c.kind === 'early_checkin') out = { ...out, checkInTime: c.newCheckInTime };
+    if (c.kind === 'extension' && c.newDepartureDate > out.departureDate) {
+      out = { ...out, departureDate: c.newDepartureDate };
+    }
+  }
+  return out;
 };
 
 /** GET /guest/access: the guest's own active smart-lock codes, only inside their window. */

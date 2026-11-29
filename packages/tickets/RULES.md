@@ -84,6 +84,19 @@ taken from the caller.
 - Cancelling a reservation is human_only for Central Ops (platform penalties).
 - Every policy decision, allowed or denied, is a `PolicyEvaluated` event.
 
+- Extension (`extend_stay`): one tap for Guest Communication, but **human_only** when another booking overlaps the new nights (also after a lead promoted it to safe_auto). Source: [HWW §3](../../arbio_data/HOW_WE_WORK.md#3-a-guest-wants-to-stay-longer).
+
+## Guest requests (app catalog)
+
+| Rule | Where | Source |
+|---|---|---|
+| One request, one ticket (`detector: guest_request`, never a repair); asking for the same kind again while it is open lands on that ticket. | `agent/intents.ts` `openRequestTicketFor`, `priority/repair.ts` | [HWW §5](../../arbio_data/HOW_WE_WORK.md#5-a-guest-asks-for-a-baby-cot-or-another-item) "requests get lost" |
+| The guest's instant answer (`RequestCheck`) comes from the same feasibility check as the proposal (`checkGuestRequest`). Guest text is templates only (`guest-view/requests.ts`). | `agent/intents.ts`, `guest-view/requests.ts` | AGENTIC_UX, guest view rule |
+| Items: if the flat's equipment list has it (operational), tell the guest where; else a cleaning-partner task (Guest Communication owns it) plus a `deliver_item` job, by 18:00 today (2 h lead) or tomorrow, before check-in for arrivals. "Other" items: a person reads the guest's words (redacted internal note). | `config/requests.ts` `REQUEST_RULES` | [HWW §5](../../arbio_data/HOW_WE_WORK.md#5-a-guest-asks-for-a-baby-cot-or-another-item) |
+| Parking: Station has no parking calendar, so a Guest Communication task to check, hold with the reservation number, payment link first, access only after payment. 0 spaces on site and no space with the flat → tell the guest and recommend the nearest garage. | `agent/intents.ts` `parkingRequest` | [HWW §4](../../arbio_data/HOW_WE_WORK.md#4-a-guest-asks-for-a-parking-space) |
+| Extra cleaning: only on a day strictly between arrival and departure; nothing else planned in the flat that day → an `extra_cleaning` job (one tap); otherwise tell the guest. | `agent/intents.ts` `cleaningRequest` | cleaning plan |
+| Station approves a feasible late check-out / early check-in / extension on its own only after a lead promoted that action type (learning: 3 unchanged confirmations at ≥ 90 %); anything that does not fit stays a card. | `requestRunsOnItsOwn`, `AUTONOMOUS_REQUEST_ACTIONS`, API `#applyOnItsOwn` | Arbio feedback spec (learning loop) |
+
 ## Owner consent
 
 | Rule | Where | Source |

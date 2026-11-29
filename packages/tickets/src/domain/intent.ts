@@ -23,6 +23,12 @@ export const IntentKindSchema = z.enum([
   'guest_requests_late_checkout',
   'guest_requests_early_checkin',
   'guest_requests_extension',
+  /** Something for the flat: baby cot, high chair, towels, bedding, other (HOW_WE_WORK §5). */
+  'guest_requests_item',
+  /** A parking space for some days (HOW_WE_WORK §4). */
+  'guest_requests_parking',
+  /** An extra cleaning on one day of the stay. */
+  'guest_requests_cleaning',
   'guest_reports_fixed',
   'guest_reports_still_broken',
   'guest_confirms_move',
@@ -31,6 +37,10 @@ export const IntentKindSchema = z.enum([
   'guest_asks_question',
 ]);
 export type IntentKind = z.infer<typeof IntentKindSchema>;
+
+/** Items a guest can ask for in the app (guest_requests_item). */
+export const RequestItemSchema = z.enum(['baby_cot', 'high_chair', 'towels', 'bedding', 'other']);
+export type RequestItem = z.infer<typeof RequestItemSchema>;
 
 /** What the voice/chat bot understood. Bots send intents, never actions. */
 export const IntentSchema = z.strictObject({
@@ -50,6 +60,10 @@ export const IntentSchema = z.strictObject({
       requestedTime: HourMinuteSchema.optional(),
       requestedDate: LocalDateSchema.optional(),
       nights: z.number().int().positive().max(30).optional(),
+      /** guest_requests_parking: last day of the parking (requestedDate is the first). */
+      untilDate: LocalDateSchema.optional(),
+      /** guest_requests_item: which item. */
+      item: RequestItemSchema.optional(),
       text: z.string().max(1000).optional(),
     })
     .default({}),

@@ -105,7 +105,7 @@ Defined in `packages/voice-protocol` (`TicketProposal`, `ServerEvent` `ticket_pr
 
 | Method | Path | Response | Notes |
 |---|---|---|---|
-| GET | `/guest/stay` | `GuestStay` | Guest-visible fields only (allowlist plus a no-leak test). |
+| GET | `/guest/stay` | `GuestStay` | Guest-visible fields only (allowlist plus a no-leak test). Approved late check-outs, early check-ins and extensions are applied (`checkOutTime`, `checkInTime`, `checkOut`). |
 | GET | `/guest/access` | `GuestAccess` | Own active smart-lock codes inside their window. Otherwise `codes: []`. |
 | GET | `/guest/guide` | `GuestGuide` | Knowledge entries with `published`, `aiEligible` and the `guest-faq` tag, linked to the unit, property or city, in the guest's language when available. Plus unit facility info. |
 | GET | `/guest/tickets` | `GuestTickets` | Every view has the real `ticketId`. |
@@ -113,11 +113,31 @@ Defined in `packages/voice-protocol` (`TicketProposal`, `ServerEvent` `ticket_pr
 | GET | `/guest/status` | `GuestStatus` | Kept for the voice server. Same tickets as `/guest/tickets`, but `GuestView` items. |
 | POST | `/guest/reports` | `202 GuestReportResult` (`200` duplicate) | Report from the app, `channel: 'guest_app'`. Attachments must be the guest's own uploads. |
 | POST | `/guest/attachments` | `201 Attachment` | Raw image body, ≤ 10 MB, image types only. Not tied to a ticket until reported. |
-| POST | `/guest/intents` | unchanged | Requests (`GuestRequestKind`) and answers (`question.answers[].intent`). |
-| GET | `/guest/requests` | `{ requests: GuestRequest[] }` | |
-| GET | `/guest/notifications` | `{ notifications: GuestNotification[] }` | From `RecordGuestNotified` / guest notices, as templates. |
+| POST | `/guest/intents?lang=` | `202 GuestIntentResult` (`200` duplicate) | Requests (`GuestRequestKind`) and answers (`question.answers[].intent`). For a request the result carries `request: GuestRequest` (Station's instant check, status, timeline; a duplicate returns the first answer). See "Guest requests" below. |
+| GET | `/guest/requests?lang=` | `{ requests: GuestRequest[] }` | Newest first. `lang` = `en`, `de`, `it` or `fr` (default: the booking's language). |
+| GET | `/guest/notifications` | `{ notifications: GuestNotification[] }` | From `RecordGuestNotified` / guest notices, as templates, plus one entry per request outcome (`id` = `request:<requestId>:<status>`, status approved, declined or done). |
 | POST | `/guest/notifications/read` | `{ ok: true }` | |
 | POST | `/guest/backup-code` | `BackupCodes` (fixed type: `kind`, nullable `lockId` and `validUntil`) | Unchanged gate. |
+
+### Guest requests (additive)
+
+`GuestRequestKind`:
+- `guest_requests_late_checkout` (`details.requestedTime`)
+- `guest_requests_early_checkin` (`details.requestedTime`)
+- `guest_requests_extension` (`details.requestedDate` and/or `details.nights`)
+- `guest_requests_item` (`details.item`: `baby_cot` | `high_chair` | `towels` | `bedding` | `other`; `details.text` ≤ 1000 only with `other`, dropped otherwise)
+- `guest_requests_parking` (`details.requestedDate` first day, `details.untilDate` last day; default: the stay)
+- `guest_requests_cleaning` (`details.requestedDate`, a day between arrival and departure)
+
+`GuestRequest` keeps its fields and adds (all optional for old clients):
+- `status`: `received` → `checking` → `approved` / `declined` / `done` (`checking` and `done` are new values);
+- `title`, `statusText`: one plain line each;
+- `reason`: why it was declined (Station's check when it was not possible, else a generic line); never staff text;
+- `check`: `{ outcome: 'possible' | 'partly' | 'not_possible' | 'checking', text, feeNote }`: Station's instant answer from the planner's feasibility logic. `feeNote` ("If there is a fee, Arbio tells you before confirming.") where Arbio may charge; no amounts;
+- `alternative`: `{ kind, details, label }`: another request that works ("Ask for 12:30 instead"), sent as a new `POST /guest/intents`;
+- `timeline`: `{ at, step: status | 'checked', text }[]`, oldest first.
+
+All texts are core templates (`packages/tickets/src/guest-view/requests.ts`) in EN/DE/IT/FR. Nothing from notes, staff or the guest's own words reaches these fields.
 
 ## 6. Live updates (SSE) and notifications
 

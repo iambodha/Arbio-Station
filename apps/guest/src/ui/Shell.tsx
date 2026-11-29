@@ -7,11 +7,12 @@ import { usePoll } from '../api/poll';
 import { useAuth } from '../auth/session';
 import { reservationOf } from '../auth/token';
 import { isOpen } from '../domain/stage';
-import { initLocale, useT } from '../i18n/i18n';
+import { getLocale, initLocale, useT } from '../i18n/i18n';
 import { NoAccess, Page } from '../screens/Entry';
 import NotificationsPanel from '../screens/NotificationsPanel';
 import { StayContext, type StayContextValue, useStay } from '../StayContext';
 import { BottomTabs } from './BottomTabs';
+import { RequestToast } from './RequestToast';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -53,7 +54,10 @@ function StayFrame({ stay }: { stay: StayContextValue['stay'] }) {
   useLayoutEffect(() => initLocale(reservationId, String(stay.guest.language)), [reservationId, stay.guest.language]);
   const tickets = usePoll(useCallback(() => guestApi().tickets(), []), `tickets:${reservationId}`, { intervalMs: 10_000 });
   const notifications = usePoll(useCallback(() => guestApi().notifications(), []), `notifications:${reservationId}`, { intervalMs: 30_000 });
-  const ctx = useMemo<StayContextValue>(() => ({ stay, reservationId, tickets, notifications }), [stay, reservationId, tickets, notifications]);
+  useT(); // re-render on a language change so request texts follow it
+  const lang = getLocale();
+  const requests = usePoll(useCallback(() => guestApi().requests(lang), [lang]), `requests:${reservationId}:${lang}`, { intervalMs: 15_000 });
+  const ctx = useMemo<StayContextValue>(() => ({ stay, reservationId, tickets, notifications, requests }), [stay, reservationId, tickets, notifications, requests]);
   return (
     <StayContext.Provider value={ctx}>
       <Frame />
@@ -84,6 +88,7 @@ function Frame() {
         </Suspense>
       </main>
       <BottomTabs issuesOpen={issuesOpen} />
+      <RequestToast />
       <Sheet open={bell} onClose={() => setBell(false)} title={t('notifications.title')}>
         <NotificationsPanel onClose={() => setBell(false)} />
       </Sheet>

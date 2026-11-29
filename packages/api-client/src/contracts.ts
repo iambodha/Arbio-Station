@@ -589,21 +589,70 @@ export interface GuestReportResult {
 export type GuestRequestKind =
   | 'guest_requests_late_checkout'
   | 'guest_requests_early_checkin'
-  | 'guest_requests_extension';
+  | 'guest_requests_extension'
+  | 'guest_requests_item'
+  | 'guest_requests_parking'
+  | 'guest_requests_cleaning';
+
+/** Items for guest_requests_item (details.item). */
+export type GuestRequestItem = 'baby_cot' | 'high_chair' | 'towels' | 'bedding' | 'other';
+
+/** Request details the guest sends and gets back (never free text in responses). */
+export interface GuestRequestDetails {
+  /** HH:MM: late check-out / early check-in time. */
+  readonly requestedTime?: string;
+  /** YYYY-MM-DD: new departure (extension), cleaning day, first parking day. */
+  readonly requestedDate?: string;
+  readonly nights?: number;
+  /** YYYY-MM-DD: last parking day. */
+  readonly untilDate?: string;
+  readonly item?: GuestRequestItem;
+}
+
+/**
+ * Station's instant, honest answer, from the same feasibility logic as the planner.
+ * `text` is a template in the guest's language; `alternative` is another request that works.
+ */
+export interface GuestRequestCheck {
+  readonly outcome: 'possible' | 'partly' | 'not_possible' | 'checking';
+  readonly text: string;
+  /** "If there is a fee, Arbio tells you before confirming." where Arbio may charge; no amounts. */
+  readonly feeNote: string | null;
+}
+
+export interface GuestRequestAlternative {
+  readonly kind: GuestRequestKind;
+  readonly details: GuestRequestDetails;
+  /** Button label, e.g. "Ask for 12:30 instead". */
+  readonly label: string;
+}
+
+export type GuestRequestStatus = 'received' | 'checking' | 'approved' | 'declined' | 'done';
 
 /** GET /guest/requests (guest): requests the guest made and where they stand. */
 export interface GuestRequest {
   readonly requestId: string;
   readonly kind: GuestRequestKind;
   readonly ticketId: string | null;
-  readonly status: 'received' | 'approved' | 'declined';
-  readonly details: {
-    readonly requestedTime?: string;
-    readonly requestedDate?: string;
-    readonly nights?: number;
-  };
+  /** received → checking → approved / declined / done. ('checking' and 'done' are additive.) */
+  readonly status: GuestRequestStatus;
+  readonly details: GuestRequestDetails;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** Additive (all below): templates in the guest's language (?lang=en|de|it|fr). */
+  readonly title?: string;
+  /** One plain line for the current status. */
+  readonly statusText?: string;
+  /** Why it was declined (template, never staff text); null otherwise. */
+  readonly reason?: string | null;
+  readonly check?: GuestRequestCheck | null;
+  readonly alternative?: GuestRequestAlternative | null;
+  /** One timeline per request, oldest first. */
+  readonly timeline?: readonly {
+    readonly at: string;
+    readonly step: GuestRequestStatus | 'checked';
+    readonly text: string;
+  }[];
 }
 
 /** GET /guest/notifications (guest): what Arbio told the guest, newest first. */
