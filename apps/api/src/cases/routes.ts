@@ -43,6 +43,8 @@ import type { CaseServiceCommand } from './service.js';
 
 const HOUR_MS = 3_600_000;
 const BUILT_IN_VIEWS_AT = '2026-11-01T00:00:00.000Z';
+/** Case stream replay reads case_history in pages of this many events. */
+const STREAM_PAGE_SIZE = 500;
 
 /** The case stream cursor is the event seq of the case (decimal). */
 const seqOf = (cursor: string | undefined): number => {
@@ -184,12 +186,22 @@ export const casesRoutes = (deps: AppDeps): Router => {
       const caseId = caseIdOf(req);
       seqOf(resumeCursorOf(req));
       await cases.snapshot(ctx, caseId);
+      /** The durable backlog after `afterSeq`, page by page until a short page (caught up). */
+      async function* backlog(afterSeq: number) {
+        let seq = afterSeq;
+        while (true) {
+          const page = await cases.events(ctx, caseId, seq, STREAM_PAGE_SIZE);
+          for (const event of page) yield caseFrameOf(event);
+          const last = page.at(-1);
+          if (!last || page.length < STREAM_PAGE_SIZE) return;
+          seq = last.seq;
+        }
+      }
       await streamFrames(
         req,
         res,
         {
-          replay: async (cursor) =>
-            (await cases.events(ctx, caseId, seqOf(cursor))).map(caseFrameOf),
+          replay: (cursor) => backlog(seqOf(cursor)),
           subscribe: (listener) => ops.events.subscribeCase(ctx.tenantId, caseId, listener),
         },
         keepAlive,

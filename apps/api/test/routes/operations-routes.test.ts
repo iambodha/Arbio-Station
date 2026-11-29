@@ -11,7 +11,9 @@ import {
   ResolutionSchema,
   VerificationResultSchema,
 } from '@arbio-station/contracts';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { caseHistory, caseSnapshots } from '../../src/cases/schema.js';
 import { action, context, nextEvent, worker } from '../cases/fixtures.js';
 import { OTHER_TENANT, readFrames, routeTestApp, TENANT } from './support.js';
 
@@ -354,6 +356,56 @@ describe('/v1 operations routes', () => {
         'streamCaseEvents',
       );
     });
+
+    it('streamCaseEvents: replays a backlog of more than 1,000 events completely, then goes live', async () => {
+      const c = await s.seed(114);
+      await s.call('POST', `/v1/cases/${c.id}/notes`, s.member, { text: 'Backlog note' });
+      // Fill case_history up to seq 1,205 (copies of the note event), as a long-lived case has.
+      const db = s.t.database.db;
+      const where = and(
+        eq(caseHistory.tenantId, TENANT),
+        eq(caseHistory.caseId, c.id),
+        eq(caseHistory.seq, 3),
+      );
+      const [row] = await db.select().from(caseHistory).where(where);
+      if (!row) throw new Error('no note event');
+      const LAST = 1205;
+      const rows = [];
+      for (let seq = 4; seq <= LAST; seq++) {
+        const record = structuredClone(row.record);
+        const id = `evt_${seq.toString(16).padStart(32, '0')}`;
+        record.event = { ...record.event, seq, id, eventId: id };
+        record.snapshot.case.version = seq;
+        rows.push({ ...row, seq, record });
+      }
+      for (let i = 0; i < rows.length; i += 200) {
+        await db.insert(caseHistory).values(rows.slice(i, i + 200));
+      }
+      await db
+        .update(caseSnapshots)
+        .set({
+          version: LAST,
+          snapshot: sql`jsonb_set(${caseSnapshots.snapshot}, '{case,version}', ${LAST}::text::jsonb)`,
+        })
+        .where(and(eq(caseSnapshots.tenantId, TENANT), eq(caseSnapshots.caseId, c.id)));
+
+      const abort = new AbortController();
+      const res = await s.t.request(`/v1/cases/${c.id}/events`, {
+        headers: { origin: 'http://localhost:5173', cookie: s.member },
+        signal: abort.signal,
+      });
+      expect(res.status).toBe(200);
+      const reading = readFrames(res, (f) => f.length >= LAST + 1, 30_000);
+      await new Promise((r) => setTimeout(r, 200));
+      const live = await s.call('POST', `/v1/cases/${c.id}/notes`, s.member, { text: 'Live' });
+      expect(live.status).toBe(201);
+      const frames = await reading;
+      abort.abort();
+      // Every seq exactly once, in order: 1 … 1,205 replayed, 1,206 live.
+      expect(frames.map((f) => Number(f.id))).toEqual(
+        Array.from({ length: LAST + 1 }, (_, i) => i + 1),
+      );
+    }, 60_000);
 
     it('streamStaffEvents: id-only change notices for the tenant', async () => {
       const c = await s.seed(113);
