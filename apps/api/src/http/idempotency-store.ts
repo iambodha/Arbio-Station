@@ -199,6 +199,17 @@ export const createIdempotency = (deps: {
     }
     let settled = false;
     const json = res.json.bind(res);
+    const send = res.send.bind(res);
+    // problem+json errors are written with res.send: release the key before the client sees it.
+    res.send = ((body?: unknown) => {
+      if (settled) return send(body);
+      settled = true;
+      void deps.store
+        .release(scope)
+        .catch(() => undefined)
+        .then(() => send(body));
+      return res;
+    }) as Response['send'];
     res.json = ((body: unknown) => {
       if (settled) return json(body);
       settled = true;
