@@ -91,9 +91,13 @@ try {
   await staff.getByRole('button', { name: 'Confirm Confirm fix', exact: true }).click();
   const resolved = await resolution;
   if (!resolved.ok()) throw new Error(`resolution: ${resolved.status()} ${await resolved.text()}`);
+  await expect(staff.getByRole('button', { name: 'Reopen case', exact: true })).toBeVisible({ timeout: 20000 });
+  await guest.bringToFront();
   await guest.goto(`${web}/s/${reservationId}/issues`);
-  await expect(guest.getByRole('main')).toBeVisible();
-  console.log('PASS staff verifies the repair and guest issues screen loads');
+  await guest.getByRole('button', { name: 'Resolved', exact: true }).click();
+  await guest.locator(`a[href$="/issues/${turn.caseIds[0]}"]`).click();
+  await expect(guest.getByText('Fixed', { exact: true }).first()).toBeVisible({ timeout: 20000 });
+  console.log('PASS staff verifies the repair and guest sees Fixed in the resolved case');
   await staff.screenshot({ path: `${artifacts}/staff.png`, fullPage: true });
   await guest.screenshot({ path: `${artifacts}/guest.png`, fullPage: true });
   await writeFile(`${artifacts}/guest-text.txt`, await guest.locator('body').innerText());
