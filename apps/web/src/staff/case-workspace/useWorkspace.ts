@@ -62,7 +62,15 @@ export function useWorkspace(caseId: string) {
     const off = client.subscribeCase
       ? client.subscribeCase(caseId, onChange, onLive, onProblem)
       : client.subscribe(onChange, onLive, onProblem);
-    return () => { alive = false; generation.current++; controller.current.abort(); off(); };
+    // A separate production worker cannot publish into this HTTP process's in-memory hub.
+    // Reconcile against durable state as well, so completed plans/receipts never stay hidden.
+    const refreshVisible = () => {
+      if (document.visibilityState !== 'hidden') void refetch.current();
+    };
+    const reconcile = setInterval(refreshVisible, 10000);
+    window.addEventListener('focus', refreshVisible);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => { alive = false; clearInterval(reconcile); window.removeEventListener('focus', refreshVisible); document.removeEventListener('visibilitychange', refreshVisible); generation.current++; controller.current.abort(); off(); };
   }, [caseId]);
 
   /** Runs `fn` once per key at a time; pending stays on until the call settles and the refetch completes. */

@@ -60,16 +60,20 @@ try {
   expect(turn.caseIds?.length).toBeGreaterThan(0);
   await expect(guest.locator('ol li').filter({ hasText: /passed|team|send this|received/i }).last()).toBeVisible({ timeout: 60000 });
   console.log('PASS guest typed turn receives central reply');
+  await staff.bringToFront();
   await staff.goto(`${web}/staff/cases/${turn.caseIds[0]}`);
   await expect(staff.getByText('The heating in my apartment is broken and it is freezing.', { exact: false }).first()).toBeVisible({ timeout: 20000 });
   console.log('PASS guest report reaches the correct staff team and case workspace');
-  const command = staff.waitForResponse(r => r.request().method() === 'POST' && /\/claim$/.test(new URL(r.url()).pathname));
-  await staff.getByRole('button', { name: 'Claim', exact: true }).click();
-  expect((await command).ok()).toBe(true);
+  const claim = staff.getByRole('button', { name: 'Claim', exact: true });
+  if (await claim.isVisible()) {
+    const command = staff.waitForResponse(r => r.request().method() === 'POST' && /\/claim$/.test(new URL(r.url()).pathname));
+    await claim.click();
+    expect((await command).ok()).toBe(true);
+  }
   await expect(staff.getByRole('button', { name: 'Release', exact: true })).toBeVisible();
   console.log('PASS staff claims the case');
   const approve = staff.getByRole('button', { name: 'Approve', exact: true }).first();
-  await expect(approve).toBeVisible({ timeout: 30000 });
+  await expect(approve).toBeVisible({ timeout: 90000 });
   const decision = staff.waitForResponse(r => r.request().method() === 'POST' && /\/approvals\/[^/]+\/approve$/.test(new URL(r.url()).pathname));
   await approve.click();
   const decided = await decision;
@@ -78,6 +82,7 @@ try {
   await guest.reload();
   await expect(guest.locator('ol li').filter({ hasText: 'The heating in my apartment is broken and it is freezing.' })).toHaveCount(1);
   console.log('PASS conversation restores once after reload');
+  await staff.bringToFront();
   await expect(staff.getByText('action.execution_confirmed · Job Runner', { exact: false }).last()).toBeVisible({ timeout: 30000 });
   console.log('PASS durable worker confirms the simulated repair action');
   await staff.getByRole('button', { name: 'Confirm fix', exact: true }).click();

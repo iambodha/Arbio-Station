@@ -1009,7 +1009,7 @@ export async function connectGradiumVoicePipeline(
         modeEpoch,
       });
 
-      if (item.final && item.text.trim().length > 0) {
+      if (item.final && item.text.trim().length > 0 && !config.centralAuthority) {
         void runAssistantTurn(item.text, 'speech', activeLanguage);
       }
     },
@@ -1113,7 +1113,7 @@ export async function connectGradiumVoicePipeline(
       if (closed || announceEpoch !== modeEpoch || !nonEmpty(text)) return;
       const directive = [
         '[STATION UPDATE — CONFIRMED BY THE ARBIO SYSTEM, NOT SPOKEN BY THE GUEST]',
-        'Tell the guest this now, briefly, in their language. Keep the meaning exactly; add no promises, times or outcomes:',
+        'Read the following confirmed sentence verbatim, exactly once. Do not paraphrase, translate, or add any words:',
         `"${text.replace(/\s+/g, ' ').trim().slice(0, 600)}"`,
       ].join('\n');
       if (activeTurn) {

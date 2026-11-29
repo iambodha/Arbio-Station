@@ -23,6 +23,13 @@ export const sanitizeProviderSchema = (node: unknown): Record<string, unknown> =
   if (typeof raw.type === 'string' || Array.isArray(raw.type)) out.type = raw.type;
   if (typeof raw.nullable === 'boolean') out.nullable = raw.nullable;
   if (typeof raw.description === 'string') out.description = raw.description;
+  // Keep limits visible to the model as instructions even when the constrained decoder
+  // cannot handle them. Otherwise long fact summaries fail validation and trigger retries.
+  const hints = [
+    typeof raw.maxLength === 'number' ? `Maximum ${raw.maxLength} characters.` : '',
+    typeof raw.maxItems === 'number' ? `Maximum ${raw.maxItems} items.` : '',
+  ].filter(Boolean);
+  if (hints.length) out.description = [out.description, ...hints].filter(Boolean).join(' ');
   if (Array.isArray(raw.enum)) out.enum = raw.enum;
   else if ('const' in raw && raw.const !== undefined) out.enum = [raw.const];
   // Open dictionaries carry tool arguments. Dropping this keyword constrains Gemini to {},

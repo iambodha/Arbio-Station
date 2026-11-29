@@ -662,6 +662,10 @@ export default function Station() {
         if (!mounted.current) return;
         if (sessionRef && voice.current !== sessionRef) return;
         if (m.id.startsWith('station-unavailable-')) return;
+          // Central SSE owns assistant captions for linked sessions. Gemini's spoken rendering
+          // has a different transcript id (and punctuation), so displaying it too duplicates
+          // the same answer even though the audio is played only once.
+          if (m.from === 'station' && sessionRef?.conversationId) return;
         if (m.from === 'station' || m.from === 'human') {
           upsertAssistantReply({
             fallbackId: `voice-${m.id}`,

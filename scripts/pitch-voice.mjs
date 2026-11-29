@@ -41,6 +41,7 @@ try {
   expect(original).toHaveLength(1);
   expect(replies).toHaveLength(1);
   expect(result.audioItems).toHaveLength(1);
+  await expect(page.locator('ol > li').filter({ hasText: /Station \(AI\)/i })).toHaveCount(1);
   expect(failures).toEqual([]);
   console.log(`PASS one guest utterance produces exactly one spoken answer (${audio.length} PCM chunks)`);
   const mic = page.locator('form button[aria-pressed]');

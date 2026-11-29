@@ -34,6 +34,26 @@ import { MAX_WS_BUFFERED_BYTES } from '../ws-transport.js';
 const DUMMY_GOOGLE_KEY = 'AIzaSyDummyGradiumPipelineKey987654321';
 const DUMMY_GRADIUM_KEY = 'gd_test_gradium_pipeline_secret_556677';
 
+it('forwards Gradium speech to central without starting a competing local reply', async () => {
+  const rec = createRecorder();
+  let stt!: ProviderCallbacks;
+  const generate = vi.fn();
+  const voice = await connectGradiumVoicePipeline(makePipelineConfig({ centralAuthority: true }), 'en', 0, rec.callbacks, {
+    connectTranscription: async (_config, _options, callbacks) => {
+      stt = callbacks;
+      return { sendAudio() {}, interrupt() {}, async close() {} };
+    },
+    generateContentStream: generate,
+  });
+  try {
+    stt.onTranscript({ participantId: 'guest', role: 'guest', kind: 'original', language: 'en', text: 'The heating is broken.', sourceIds: [], delivery: 'received', provider: 'gradium-stt', modeEpoch: 0, final: true });
+    await Promise.resolve();
+    expect(rec.transcripts.filter(item => item.kind === 'original')).toHaveLength(1);
+    expect(generate).not.toHaveBeenCalled();
+    expect(rec.audios).toHaveLength(0);
+  } finally { await voice.close(); }
+});
+
 function makePipelineConfig(overrides: Partial<ProviderConfig> = {}): ProviderConfig {
   return {
     googleApiKey: DUMMY_GOOGLE_KEY,
