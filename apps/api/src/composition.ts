@@ -32,6 +32,7 @@ import {
   type IdGen,
   type IntelligenceService,
   type InterpretedProblem,
+  type RunStore,
   randomIds,
   type StayRecord,
   type TurnInterpretation,
@@ -619,12 +620,25 @@ const openCommand = (
 
 export interface CompositionDeps {
   readonly db: Db;
-  readonly cipher: AccessSecretCipher;
+  /**
+   * The vault cipher (W1 history writes). null: no ACCESS_SECRETS_KEY configured, so the history
+   * port answers nothing (the planner runs without past resolutions) instead of failing.
+   */
+  readonly cipher: AccessSecretCipher | null;
   /** Defaults to the env gateway (degraded rules mode without keys). */
   readonly gateway?: LlmGateway;
   readonly now?: () => Date;
   readonly ids?: IdGen;
   readonly cases?: Omit<CaseServiceOptions, 'db' | 'now' | 'tool'>;
+  /** An existing case service to share (the /v1 one publishes committed events to SSE). */
+  readonly caseService?: CaseService;
+  /** Where agent runs and their frames live (the /v1 run frame log). */
+  readonly runStore?: RunStore;
+  /** Test/integration overrides of the W1 ports. */
+  readonly context?: ContextPort;
+  readonly history?: HistoryPort;
+  /** Replaces the policy proposal port (tests). */
+  readonly actions?: ActionProposalPort;
   readonly intake?: Pick<TurnIntakeOptions, 'teamFor' | 'agentMode'>;
   readonly onDecision?: (outcome: ProposalOutcome) => void;
 }
@@ -633,7 +647,8 @@ export interface Composition {
   readonly cases: CaseService;
   readonly correlation: CorrelationService;
   readonly context: ContextService;
-  readonly history: HistoryService;
+  /** null without a vault cipher (no ACCESS_SECRETS_KEY). */
+  readonly history: HistoryService | null;
   readonly ports: {
     readonly cases: CaseReadPort;
     readonly context: ContextPort;
@@ -657,12 +672,9 @@ export const composeCaseCore = (deps: CompositionDeps): Composition => {
     caseAnchors,
     authorizedCaseIds: authorizedCaseIdsFrom(cases),
   });
-  const history = createHistoryService({
-    db: deps.db,
-    cipher: deps.cipher,
-    now: nowDate,
-    caseAnchors,
-  });
+  const history = deps.cipher
+    ? createHistoryService({ db: deps.db, cipher: deps.cipher, now: nowDate, caseAnchors })
+    : null;
   const correlation = new CorrelationService(
     {
       problems: (ctx, reservationId) => cases.problems(ctx, reservationId),
@@ -705,6 +717,7 @@ export const composeCaseCore = (deps: CompositionDeps): Composition => {
     ...ports,
     validator: toolInputValidator,
     ...(deps.gateway ? { gateway: deps.gateway } : {}),
+    ...(deps.runStore ? { store: deps.runStore } : {}),
     ids,
     now: nowDate,
   });

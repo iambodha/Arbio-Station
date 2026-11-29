@@ -9,8 +9,6 @@
     "dev": "concurrently -k -n api,web \"pnpm dev:server\" \"pnpm dev:web\"",
     "dev:server": "node --watch --conditions=source --import tsx --env-file-if-exists=.env.local apps/server/src/index.ts",
     "dev:web": "vite --config apps/web/vite.config.ts",
-    "dev:mcp": "node --conditions=source --import tsx --env-file-if-exists=.env.local apps/mcp-server/src/cli.ts",
-    "start:mcp": "node --conditions=source --import tsx --env-file-if-exists=.env.local apps/mcp-server/src/cli.ts",
     "preview:build": "pnpm typecheck && vite build --config apps/web/vite.config.ts --outDir ../../.data/preview/web && esbuild apps/server/src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=.data/preview/server.mjs",
     "preview:server": "DATA_DIR=.data/preview/runtime node --env-file-if-exists=.env.local .data/preview/server.mjs",
     "preview:web": "vite preview --config apps/web/vite.config.ts --host 127.0.0.1 --port 5173 --outDir ../../.data/preview/web",

@@ -789,7 +789,17 @@ describe('correlation and policy regressions', () => {
     expect(scopesFor({ kind: 'service', serviceId: 'voice', keyId: 'voice-key' })).not.toContain(
       'cases:write',
     );
-    expect(scopesFor(guest().actor).every((s) => s.startsWith('guest:'))).toBe(true);
+    // Guests hold their portal scopes plus their own conversations (W4: web chat/voice with the
+    // guest bearer; the conversations service limits them to the token's reservation).
+    expect(
+      scopesFor(guest().actor).every(
+        (s) =>
+          s.startsWith('guest:') ||
+          ['conversations:create', 'conversations:read', 'conversations:write'].includes(s) ||
+          s === 'conversations:handoff',
+      ),
+    ).toBe(true);
+    expect(scopesFor(guest().actor)).not.toContain('cases:read');
   });
   it('records a partial four-eyes vote and fills the missing slot with a different FinOps senior', () => {
     const s = fixture(35);

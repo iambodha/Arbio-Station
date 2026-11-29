@@ -50,6 +50,7 @@ type SlotKind = 'voice' | 'stt' | 'translation';
 interface Slot<T> {
   key: string; kind: SlotKind; role: SourceRole; participantId: string; epoch: number; gen: number; conn: T | null; closed: boolean;
   connectedAt?: number;
+  protectedOutput?: { text: string; final: boolean; blocked: boolean; denied?: boolean; bytes: number; audio: OutboundAudio[] };
   /** Set by a participant stop: this generation's output stream is halted (see LIMITS.stopSuppressMs). */
   haltStartedAt?: number;
   haltUntil?: number;
@@ -59,6 +60,7 @@ interface Slot<T> {
 
 const other = (role: SourceRole): SourceRole => (role === 'guest' ? 'human' : 'guest');
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+const CODE_WITHHELD_LINE = 'For your security, I cannot read access codes aloud. Please check the secure guest app.';
 const LABEL: Record<SourceRole, string> = { guest: 'guest', human: 'human' };
 
 const providerItemSchema = z.object({
@@ -246,24 +248,54 @@ export const GUEST_REPLY: Record<'unconfirmed' | 'clarify' | 'fromSource' | 'onS
   unconfirmed: {
     en: 'I cannot confirm that from the approved house information yet.',
     de: 'Das kann ich anhand der freigegebenen Hausinformationen noch nicht bestätigen.',
-    fr: 'Je ne peux pas encore le confirmer à partir des informations approuvées du logement.'
+    fr: 'Je ne peux pas encore le confirmer à partir des informations approuvées du logement.',
+    it: 'Non posso ancora confermarlo dalle informazioni approvate della casa.'
   },
   clarify: {
     en: 'Could you tell me a little more about that?',
     de: 'Können Sie mir dazu bitte etwas mehr sagen?',
-    fr: 'Pouvez-vous m’en dire un peu plus, s’il vous plaît ?'
+    fr: 'Pouvez-vous m’en dire un peu plus, s’il vous plaît ?',
+    it: 'Può dirmi qualcosa in più a riguardo?'
   },
   fromSource: {
     en: 'The approved house information says:',
     de: 'In den freigegebenen Hausinformationen steht:',
-    fr: 'Les informations approuvées du logement indiquent :'
+    fr: 'Les informations approuvées du logement indiquent :',
+    it: 'Le informazioni approvate della casa dicono:'
   },
   onScreen: {
     en: 'I found this in the approved house information; it is shown on your screen.',
     de: 'Ich habe das in den freigegebenen Hausinformationen gefunden; es wird auf Ihrem Bildschirm angezeigt.',
-    fr: 'J’ai trouvé cela dans les informations approuvées du logement ; c’est affiché sur votre écran.'
+    fr: 'J’ai trouvé cela dans les informations approuvées du logement ; c’est affiché sur votre écran.',
+    it: 'Ho trovato questo nelle informazioni approvate della casa; è mostrato sullo schermo.'
   }
 };
+
+/** Applies a text guard to every string in a JSON-like value (bytes and non-strings pass through). */
+export function guardDeep<T>(value: T, guard: (text: string) => string, depth = 0): T {
+  if (typeof value === 'string') return guard(value) as T;
+  if (depth > 12 || value === null || typeof value !== 'object' || value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) return value.map(item => guardDeep(item, guard, depth + 1)) as T;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = guardDeep(item, guard, depth + 1);
+  return out as T;
+}
+
+/** Wraps a voice connection so every text path to the model passes the guard. Audio is untouched. */
+export function guardVoiceConnection(conn: VoiceConnection, guard: (text: string) => string): VoiceConnection {
+  const wrapped: VoiceConnection = {
+    sendAudio: frame => conn.sendAudio(frame),
+    sendText: text => conn.sendText(guard(text)),
+    guide: guidance => conn.guide(guardDeep(guidance, guard)),
+    interrupt: () => conn.interrupt(),
+    close: () => conn.close()
+  };
+  if (conn.announce) wrapped.announce = (text, epoch) => conn.announce!(guard(text), epoch);
+  if (conn.provideContext) wrapped.provideContext = (id, result) => conn.provideContext!(id, guardDeep(result, guard));
+  if (conn.provideToolResult) wrapped.provideToolResult = (id, result) => conn.provideToolResult!(id, guardDeep(result, guard));
+  if (conn.restoreContext) wrapped.restoreContext = items => conn.restoreContext!(guardDeep(items, guard));
+  return wrapped;
+}
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -313,6 +345,7 @@ export class SessionRuntime {
 
   private voice: Slot<VoiceConnection> | null = null;
   private readonly stt = new Map<SourceRole, Slot<TranscriptionConnection>>();
+  private readonly protectedSpeeches = new Map<() => void, SourceRole>();
   private readonly translators = new Map<SourceRole, Slot<TranslationConnection>>();
   private readonly health = new Map<string, ProviderHealth>();
   private readonly resourceGaps = new Map<string, string>();
@@ -510,6 +543,7 @@ export class SessionRuntime {
     return {
       onTranscript: item => { try { this.onProviderTranscript(slot, item); } catch { this.warn('Dropped malformed provider transcript.'); } },
       onAudio: audio => { try { this.onProviderAudio(slot, audio); } catch { this.warn('Dropped malformed provider audio.'); } },
+      onOutputComplete: () => this.completeProtectedOutput(slot),
       onHealth: health => {
         if (!this.isLive(slot)) return;
         try {
@@ -656,7 +690,7 @@ export class SessionRuntime {
     }
     const slot = this.newSlot<VoiceConnection>('voice', 'guest', guest.id, record.modeEpoch);
     this.voice = slot;
-    await this.connectSlot(slot, label, cb => this.providers.connectVoice(record.language, slot.epoch, cb), conn => {
+    await this.connectSlot(slot, label, cb => this.providers.connectVoice(record.language, slot.epoch, cb).then(conn => this.guarded(conn)), conn => {
       // Seed only observable public conversation (the guest's own view), including intervening
       // human turns, before any guest frame/text reaches the new connection. Private guidance,
       // operator notices, superseded revisions and guest→human renditions are not in that view.
@@ -844,6 +878,7 @@ export class SessionRuntime {
   private interruptOutputs(recipients: SourceRole[], slots: Slot<unknown>[], onlySlotPartials: boolean): void {
     const record = this.record();
     if (!record || record.status !== 'active') return;
+    for (const [cancel, recipient] of this.protectedSpeeches) if (recipients.includes(recipient)) cancel();
     const affected = (item: { kind: string; recipient?: string }): boolean =>
       (item.kind === 'assistant' || item.kind === 'translation') && recipients.includes(item.recipient as SourceRole);
     const gens = new Set(slots.map(slot => `${slot.gen}:`));
@@ -857,6 +892,7 @@ export class SessionRuntime {
       }
     }
     for (const slot of slots) {
+      if (slot.protectedOutput) { slot.protectedOutput.blocked = true; slot.protectedOutput.denied = false; slot.protectedOutput.audio = []; }
       // No further audio may be labelled with the slot's latest item. Its delivery is not
       // rewritten here: in-flight items were handled above, and a final item's real playback
       // outcome is reported by the recipient client (or by the provider's interrupted flush).
@@ -884,6 +920,7 @@ export class SessionRuntime {
   private teardown(finalise: boolean, actor: EventActor, reason: string): Promise<void> {
     if (this.endPromise) return this.endPromise;
     this.ended = true;
+    for (const cancel of this.protectedSpeeches.keys()) cancel();
     this.supervisorPending = null;
     this.replyOwed = false;
     this.clearMissedVadTimer();
@@ -1055,6 +1092,7 @@ export class SessionRuntime {
     if (window.count + 1 > LIMITS.maxTextMessagesPerWindow || window.chars + text.length > LIMITS.maxTextCharsPerWindow) return 'rate_limited';
     window.count += 1;
     window.chars += text.length;
+    text = this.guardText(text);
     const item = this.store.appendTranscript(this.sessionId, {
       participantId: participant.id, role, kind: 'original', language, text, sourceIds: [], delivery: 'received',
       provider: 'typed', modeEpoch: record.modeEpoch, final: true
@@ -1094,8 +1132,17 @@ export class SessionRuntime {
     const generated = slot.kind !== 'stt' && item.kind !== 'original';
     if (generated && (item.modeEpoch !== slot.epoch || slot.epoch !== record.modeEpoch)) { this.stats.staleOutputsDropped += 1; return; }
 
+    if (generated && (item.kind === 'assistant' || item.kind === 'translation') && this.context.guardModelText) {
+      const state = slot.protectedOutput ??= { text: '', final: false, blocked: false, bytes: 0, audio: [] };
+      // Providers normally send cumulative captions; also handle delta-only chunks.
+      state.text = item.text.startsWith(state.text) ? item.text : state.text + item.text;
+      state.final = item.final;
+      if (state.text.length > LIMITS.maxTextLength || this.guardText(state.text) !== state.text) this.blockProtectedOutput(slot);
+      state.text = state.text.slice(0, LIMITS.maxTextLength);
+    }
     let entry: NewTranscriptItem;
-    const common = { text: item.text, final: item.final, sourceIds: [] as string[], provider: safe(item.provider ?? slot.kind, 80) };
+    // Model output and recognised speech pass the code guard before they reach the transcript.
+    const common = { text: this.guardText(generated ? slot.protectedOutput?.text ?? item.text : item.text), final: item.final, sourceIds: [] as string[], provider: safe(item.provider ?? slot.kind, 80) };
     if (slot.kind === 'stt' || (slot.kind === 'voice' && item.kind === 'original')) {
       if (item.kind !== 'original') return;
       if (slot.kind === 'voice' && this.stt.get('guest')?.conn) return; // dedicated STT is authoritative
@@ -1129,7 +1176,7 @@ export class SessionRuntime {
     if (item.endMs !== undefined) entry.endMs = item.endMs;
     const output = entry.kind === 'assistant' || entry.kind === 'translation';
     // A provider may only weaken a delivery claim (its own interrupted flush), never strengthen it.
-    const providerInterrupted = output && item.delivery === 'interrupted';
+    const providerInterrupted = output && (item.delivery === 'interrupted' || slot.protectedOutput?.blocked === true);
     if (providerInterrupted) entry.delivery = 'interrupted';
 
     const key = `${slot.gen}:${entry.kind}:${entry.role}`;
@@ -1167,6 +1214,13 @@ export class SessionRuntime {
         else this.suppressedItems.add(created.id);
       }
     }
+    if (output && slot.protectedOutput?.blocked) {
+      entry.delivery = 'interrupted';
+      if (committedId) {
+        this.suppressedItems.add(committedId);
+        this.store.setDelivery(this.sessionId, committedId, 'interrupted', 'system');
+      }
+    }
     if (finalTranscriptItem) this.emitSpeechTrace(finalTranscriptItem);
     if (committedId && providerInterrupted) {
       // The interrupted turn is over: later audio must not be labelled (and dropped) as part of it.
@@ -1175,6 +1229,11 @@ export class SessionRuntime {
       const mapped = this.slotItems.get(slot.gen);
       if (mapped !== undefined && this.suppressedItems.has(mapped)) this.slotItems.delete(slot.gen);
     } else if (committedId && output) this.slotItems.set(slot.gen, committedId);
+    if (output && slot.kind === 'translation' && entry.final && this.context.guardModelText && item.delivery !== 'interrupted') {
+      const denied = slot.protectedOutput?.blocked;
+      delete slot.protectedOutput;
+      if (!denied) void this.speakGuardedLine(entry.text, entry.recipient as SourceRole, slot.epoch);
+    }
     if (entry.final && entry.kind === 'original' && entry.role === 'guest' && committedId && entry.text.trim()) {
       this.requestGuidance({ role: 'guest', text: entry.text, triggerItemId: committedId, reply: false });
       if (record.mode === 'ai' && entry.provider === 'gradium-stt') {
@@ -1244,6 +1303,25 @@ export class SessionRuntime {
       if (record.mode !== 'translated' || audio.recipient !== other(slot.role)) return;
       recipient = other(slot.role); source = 'translation';
     }
+    // Native duplex translation has no per-utterance PCM boundary. Speak only guarded
+    // final text using a separate speech connection; never release its original PCM.
+    if (this.context.guardModelText && slot.kind === 'translation') return;
+    if (this.context.guardModelText) {
+      const state = slot.protectedOutput ??= { text: '', final: false, blocked: false, bytes: 0, audio: [] };
+      if (state.blocked) return;
+      state.bytes += audio.pcm.byteLength;
+      // Fail closed on an absent boundary or unbounded utterance.
+      if (state.bytes > 8_000_000) { this.blockProtectedOutput(slot); return; }
+      state.audio.push({ ...audio, pcm: audio.pcm.slice(), recipient, source });
+      return;
+    }
+    this.forwardProviderAudio(slot, { ...audio, recipient, source });
+  }
+
+  private forwardProviderAudio(slot: Slot<unknown>, audio: OutboundAudio): void {
+    const record = this.record();
+    if (!this.isLive(slot) || !record || record.status !== 'active' || record.modeEpoch !== audio.modeEpoch) return;
+    const { recipient, source } = audio;
     if (slot.haltStartedAt !== undefined && slot.haltUntil !== undefined) {
       const now = this.now();
       if (now < slot.haltUntil && now - slot.haltStartedAt < LIMITS.stopHaltMaxMs) {
@@ -1269,6 +1347,85 @@ export class SessionRuntime {
     }
     this.stats.outboundAudio += 1;
     this.sink.audio(this.sessionId, out);
+  }
+
+  private blockProtectedOutput(slot: Slot<unknown>): void {
+    const state = slot.protectedOutput;
+    if (!state || state.blocked) return;
+    state.blocked = true;
+    state.denied = true;
+    state.audio = [];
+    const recipient = slot.kind === 'voice' ? 'guest' : other(slot.role);
+    this.sink.stopped(this.sessionId, slot.epoch, [recipient]);
+    try { (slot.conn as VoiceConnection | null)?.interrupt(); } catch { /* PCM remains blocked */ }
+    if (slot.kind === 'translation') {
+      this.store.appendTranscript(this.sessionId, {
+        participantId: 'arbio-station', role: 'arbio-station', kind: 'translation', language: 'en', text: CODE_WITHHELD_LINE,
+        sourceIds: [], delivery: 'generated', recipient, provider: 'code-guard', modeEpoch: slot.epoch, final: true,
+      });
+      void this.speakGuardedLine(CODE_WITHHELD_LINE, recipient, slot.epoch);
+    }
+  }
+
+  private completeProtectedOutput(slot: Slot<unknown>): void {
+    if (!this.isLive(slot)) return;
+    const state = slot.protectedOutput;
+    if (!state) return;
+    delete slot.protectedOutput;
+    if (!state.blocked && state.final && state.text.trim()) {
+      for (const audio of state.audio) this.forwardProviderAudio(slot, audio);
+    } else if (slot.kind === 'voice' && (state.denied || (!state.blocked && state.audio.length))) {
+      // Only this safe text is sent to the replacement speaker, never rejected PCM.
+      this.stationLine(CODE_WITHHELD_LINE);
+    }
+  }
+
+  private async speakGuardedLine(line: string, recipient: SourceRole, epoch: number): Promise<void> {
+    const record = this.record();
+    if (this.ended || !record || record.status !== 'active' || record.modeEpoch !== epoch) return;
+    // A newer translated line replaces any still-generating speech for this recipient.
+    for (const [cancel, target] of this.protectedSpeeches) if (target === recipient) cancel();
+    const safeLine = this.guardText(line);
+    let text = '';
+    let final = false;
+    let rejected = false;
+    let bytes = 0;
+    const audio: OutboundAudio[] = [];
+    let connection: VoiceConnection | undefined;
+    let finished = false;
+    const finish = () => { finished = true; clearTimeout(timer); this.protectedSpeeches.delete(finish); void connection?.close().catch(() => undefined); };
+    this.protectedSpeeches.set(finish, recipient);
+    const timer = setTimeout(finish, 30_000);
+    timer.unref?.();
+    try {
+      connection = await this.providers.connectVoice(recipient === 'guest' ? record.language : record.humanLanguage, epoch, {
+        onTranscript: item => {
+          if (item.kind !== 'assistant' || finished) return;
+          text = item.text.startsWith(text) ? item.text : text + item.text;
+          final = item.final;
+          if (this.guardText(text) !== text) { rejected = true; audio.length = 0; }
+        },
+        onAudio: frame => {
+          if (finished || rejected || !(frame.pcm instanceof Uint8Array) || frame.modeEpoch !== epoch || ![16000, 24000, 48000].includes(frame.sampleRate)) return;
+          bytes += frame.pcm.byteLength;
+          if (bytes > 8_000_000) { rejected = true; audio.length = 0; return; }
+          audio.push({ ...frame, pcm: frame.pcm.slice(), recipient, source: 'translation' });
+        },
+        onOutputComplete: () => {
+          const current = this.record();
+          if (!finished && !rejected && final && text.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase() === safeLine.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase() && current?.status === 'active' && current.modeEpoch === epoch && current.mode === 'translated') {
+            for (const frame of audio) this.sink.audio(this.sessionId, frame);
+          }
+          finish();
+        },
+        onHealth: () => undefined,
+        onError: () => finish(),
+        onInterrupted: () => { rejected = true; audio.length = 0; },
+      });
+      if (finished) { await connection.close(); return; }
+      if (connection.announce) connection.announce(safeLine, epoch);
+      else connection.sendText(`Read this message verbatim: ${safeLine}`);
+    } catch { finish(); this.warn('Guarded translation speech unavailable.'); }
   }
 
   private onProviderError(slot: Slot<unknown>, error: { code: string; message: string }): void {
@@ -1960,10 +2117,52 @@ export class SessionRuntime {
     return [...new Set(claimed)].filter(id => provided.has(id)).slice(0, LIMITS.maxSourceIdsPerItem);
   }
 
+  // ---- central Station lines ----------------------------------------------------------------
+
+  /**
+   * A confirmed Station line from the central API (acknowledgement, pending/degraded notice,
+   * confirmed update). In AI mode with a live voice the model relays it as its next turn (its
+   * spoken words are transcribed as usual); otherwise it becomes a guest-visible chat line.
+   * Never invented here: voice only renders what central returned.
+   */
+  stationLine(text: string): boolean {
+    const record = this.record();
+    if (!record || record.status !== 'active' || this.ended) return false;
+    const line = this.guardText(text.replace(/\s+/g, ' ').trim()).slice(0, 1000);
+    if (!line) return false;
+    const voice = this.voice;
+    if (record.mode === 'ai' && voice?.conn && this.isLive(voice) && voice.conn.announce) {
+      try {
+        voice.conn.announce(line, record.modeEpoch);
+        return true;
+      } catch {
+        this.onProviderError(voice, { code: 'announce_failed', message: 'Voice rejected a Station line.' });
+      }
+    }
+    const item = this.store.appendTranscript(this.sessionId, {
+      participantId: 'arbio-station', role: 'arbio-station', kind: 'assistant', language: record.language, text: line, sourceIds: [],
+      delivery: 'generated', recipient: 'guest', provider: 'station-central', modeEpoch: record.modeEpoch, final: true
+    });
+    if (item) this.emitSpeechTrace(item);
+    return item !== null && item !== undefined;
+  }
+
+  /** Code guard for model-bound values and model output (identity when the port has none). */
+  private guardText<T>(value: T): T {
+    const guard = this.context.guardModelText;
+    if (!guard) return value;
+    return guardDeep(value, text => guard(this.sessionId, text));
+  }
+
+  private guarded(conn: VoiceConnection): VoiceConnection {
+    const guard = this.context.guardModelText;
+    return guard ? guardVoiceConnection(conn, text => guard(this.sessionId, text)) : conn;
+  }
+
   // ---- supervisor -------------------------------------------------------------------------
 
   private requestGuidance(input: { role: SourceRole; text: string; triggerItemId?: string; reply: boolean }): void {
-    if (this.ended) return;
+    if (this.ended || this.context.centralAuthority) return;
     let request = input;
     if (this.replyOwed) { request = { ...request, reply: true }; this.replyOwed = false; }
     if (this.supervisorBusy) {
@@ -2013,7 +2212,8 @@ export class SessionRuntime {
       input: supervisorTraceInput
     });
     const snapshot = buildSnapshot(record, 'operator', this.providerHealth(), this.isDemo());
-    const input = { session: snapshot, role: request.role, text: request.text, sources };
+    // Everything the supervisor model sees passes the code guard too.
+    const input = this.guardText({ session: snapshot, role: request.role, text: request.text, sources });
     let result: SupervisorResult | unknown;
     let simulated = !this.providers.capabilities.supervisor;
     if (this.providers.capabilities.supervisor) {

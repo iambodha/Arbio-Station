@@ -12,7 +12,7 @@ import { MockVoiceClient } from './mock/voice';
 import type { UploadRef } from './types';
 
 export type ChatMessage = { id: string; from: 'guest' | 'station' | 'human' | 'system'; author?: string; text: string; at: string; photo?: UploadRef; final: boolean };
-export type VoiceNotice = 'micDenied' | 'voiceLost';
+export type VoiceNotice = 'micDenied' | 'voiceLost' | 'centralUnavailable';
 export interface VoiceClient {
   start(opts: { locale: Locale; unitId: string; reservationId?: string }): Promise<void>;
   stop(): Promise<void>;
@@ -24,12 +24,17 @@ export interface VoiceClient {
   stopTalking(): void;
   onMessage(cb: (m: ChatMessage) => void): () => void;
   readonly live: boolean;
+  /** False when Station cannot accept turns; absent on older/demo clients. */
+  readonly available?: boolean;
   /** Real sessions only: the link a teammate opens to join as the human ("Lena"). */
   readonly humanLink?: string;
 }
 
-// Vibbodh's server knows en/de/fr only. TODO(connect): Vibbodh adds 'it'.
-const toLanguage = (l: Locale): Language => (l === 'it' ? 'en' : l);
+const toLanguage = (l: Locale): Language => l;
+const demoRequested = (): boolean => {
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('demo') === '1') return true;
+  try { return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('guest.demo') === '1'; } catch { return false; }
+};
 const READY_TIMEOUT_MS = 5000;
 const LOST_AFTER_MS = 8000; // reconnecting longer than this = live voice is gone
 // 80 ms of 16 kHz PCM16 silence. Gemini's VAD ends a turn after 700 ms of silence, so a released
@@ -69,8 +74,9 @@ class RealVoiceClient implements VoiceClient {
     if (res.status === 400) res = await post(body);
     if (!res.ok) throw new Error(`session ${res.status}`);
     const created = (await res.json()) as SessionCreated;
-    // His `demo` flag also needs Gradium transcription; Gemini voice alone is enough for the guest. No voice key: use our mock.
-    if (!created.session.providers?.some(p => p.id === 'gemini-voice' && p.configured)) throw new Error('provider keys missing');
+    // A verified guest can still type into the central conversation without an audio provider.
+    // Unauthenticated transport demos may use their explicitly scripted fallback.
+    if (!guestToken && !created.session.providers?.some(p => p.id === 'gemini-voice' && p.configured)) throw new Error('provider keys missing');
     this.humanLink = created.links.human ? new URL(created.links.human, location.origin).href : undefined; // carries the human token: Station shows it only with ?demo=1
     this.applySnapshot(created.session);
 
@@ -110,8 +116,9 @@ class RealVoiceClient implements VoiceClient {
   }
 
   sendText(text: string): void {
+    if (!this.ready || this.closing) return;
     void this.playback.unlock(); // inside the user's gesture, so autoplay allows the reply
-    this.socket?.send({ type: 'text', text, language: this.language });
+    if (!this.socket?.send({ type: 'text', text, language: this.language })) this.lost();
   }
 
   setLanguage(locale: Locale): void { this.language = toLanguage(locale); }
@@ -194,15 +201,42 @@ export function toChatMessage(item: TranscriptItem, mode: SessionSnapshot['mode'
 }
 
 /**
- * Real voice when Vibbodh's server answers with provider keys; otherwise the scripted mock. Never throws.
- * If live voice dies mid-session, it swaps to the mock and reports 'voiceLost'; a denied mic reports 'micDenied'.
+ * Verified guest turns always use the central conversation, including typed-only sessions.
+ * An outage produces an explicit system notice; only unauthenticated demos may use scripts.
+ * Never throws from start, so the screen can flush its queued text into the same honest state.
  */
 export function createVoiceClient(onNotice: (n: VoiceNotice) => void = () => {}): VoiceClient {
   const subs: [(m: ChatMessage) => void, () => void][] = [];
   let stopped = false; // a screen can unmount while start() is still connecting
-  let opts: { locale: Locale; unitId: string } | null = null;
+  let opts: { locale: Locale; unitId: string; reservationId?: string } | null = null;
   let language: Locale | null = null;
+  let guestLinked = false;
+  let demoMode = false;
+  let unavailable = false;
+  let noticeId = 0;
+  const reportUnavailable = () => {
+    if (stopped) return;
+    const lines: Record<Locale, string> = {
+      en: "Station is unavailable. New messages are not being sent to the team. Please retry, use Report a problem, or call us if it's urgent.",
+      de: 'Station ist nicht erreichbar. Neue Nachrichten werden nicht an das Team gesendet. Bitte versuchen Sie es erneut, nutzen Sie „Problem melden“ oder rufen Sie uns in dringenden Fällen an.',
+      it: 'Station non è disponibile. I nuovi messaggi non vengono inviati al team. Riprova, usa «Segnala un problema» oppure chiamaci se è urgente.',
+      fr: "Station est indisponible. Les nouveaux messages ne sont pas envoyés à l'équipe. Réessayez, utilisez « Signaler un problème » ou appelez-nous en cas d'urgence.",
+    };
+    const message: ChatMessage = {
+      id: `station-unavailable-${++noticeId}`, from: 'system', text: lines[language ?? opts?.locale ?? 'en'],
+      at: new Date().toISOString(), final: true,
+    };
+    for (const [cb] of subs) cb(message);
+  };
+  const failUnavailable = () => {
+    if (unavailable || stopped) return;
+    unavailable = true;
+    void inner.stop().catch(() => {});
+    onNotice('centralUnavailable');
+    reportUnavailable();
+  };
   const swapToMock = async () => {
+    if (!demoMode || guestLinked) { failUnavailable(); return; }
     await inner.stop().catch(() => {});
     if (stopped) return;
     for (const [, off] of subs) off();
@@ -211,26 +245,32 @@ export function createVoiceClient(onNotice: (n: VoiceNotice) => void = () => {})
     await inner.start({ ...opts!, locale: language ?? opts!.locale });
   };
   let inner: VoiceClient = new RealVoiceClient(n => {
+    if (n === 'voiceLost' && !demoMode) { failUnavailable(); return; }
     onNotice(n);
     if (n === 'voiceLost') void swapToMock();
   });
   return {
-    get live() { return inner.live; },
+    get live() { return !unavailable && inner.live; },
+    get available() { return !unavailable; },
     get humanLink() { return inner.humanLink; },
     async start(o) {
       opts = o;
+      guestLinked = !!(o.reservationId && getGuestToken(o.reservationId));
+      demoMode = !guestLinked && demoRequested();
+      if (!guestLinked && !demoMode) { failUnavailable(); return; }
       try {
         await inner.start(o);
         if (stopped) await inner.stop();
       } catch (e) {
+        if (!demoMode) { failUnavailable(); return; }
         if (!stopped) console.info('[station] voice server unavailable, using demo voice:', (e as Error).message);
         if (inner.live) await swapToMock(); // a socket-authorization failure may already have swapped
       }
     },
     stop() { stopped = true; return inner.stop(); },
-    sendText: text => inner.sendText(text),
+    sendText: text => { if (unavailable) reportUnavailable(); else if (!stopped) inner.sendText(text); },
     setLanguage(l) { language = l; inner.setLanguage(l); },
-    startTalking: () => inner.startTalking(),
+    startTalking: () => { if (unavailable) reportUnavailable(); else if (!stopped) inner.startTalking(); },
     stopTalking: () => inner.stopTalking(),
     onMessage(cb) {
       const entry: [(m: ChatMessage) => void, () => void] = [cb, inner.onMessage(cb)];

@@ -1,18 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { CaseDraftSnapshot, ClientCommand, ConversationMode, Role, RoomCredentials, ServerEvent, SessionSnapshot } from '@arbio-station/voice-contracts';
+import type { ClientCommand, ConversationMode, Role, RoomCredentials, ServerEvent, SessionSnapshot } from '@arbio-station/voice-contracts';
 import type { AccessReady } from './auth';
-import {
-  endSessionHttp,
-  fetchCaseDraft,
-  fetchGuidance,
-  fetchSession,
-  fetchSessionTrace,
-  setSessionMode,
-  submitCaseDraft as submitCaseDraftApi,
-  updateCaseDraft as updateCaseDraftApi,
-  uploadCasePhoto as uploadCasePhotoApi
-} from './api';
-import type { CaseFact, CasePhoto, CaseSubmitResponse } from './protocol';
+import { endSessionHttp, fetchGuidance, fetchSession, setSessionMode } from './api';
 import { ArbioStationSocketClient } from './wsClient';
 import {
   canControlMode,
@@ -48,18 +37,6 @@ export interface SessionControllerActions {
   unlockPlayback: () => Promise<boolean>;
   setOriginalsEnabled: (enabled: boolean) => void;
   refreshGuidance: () => Promise<void>;
-  refreshTrace: () => Promise<void>;
-  clearTrace: () => void;
-  refreshCaseDraft: () => Promise<void>;
-  updateCaseDraft: (patch: { summary?: string; facts?: CaseFact[]; attemptedSteps?: string[] }) => Promise<CaseDraftSnapshot>;
-  uploadCasePhoto: (file: File, caption: string) => Promise<CasePhoto>;
-  submitCaseDraft: (input?: {
-    summary?: string;
-    facts?: CaseFact[];
-    attemptedSteps?: string[];
-    situationId?: string;
-    estimatedCostEur?: number;
-  }) => Promise<CaseSubmitResponse>;
   dismissError: () => void;
 }
 
@@ -169,23 +146,9 @@ export function useSessionController(access: AccessReady): SessionController {
       return;
     }
 
-    if (event.type === 'case_draft') {
-      dispatch({ type: 'case-draft', draft: event.draft });
-      return;
-    }
-
-    if (event.type === 'ticket_status') {
-      dispatch({ type: 'ticket-status', tickets: event.tickets });
-      return;
-    }
-
-    if (event.type === 'trace') {
-      // Defence in depth: staff/operator execution traces must never be stored or rendered for guests.
-      if (canViewPrivateGuidance(actualRoleRef.current)) {
-        dispatch({ type: 'trace-step', step: event.step });
-      }
-      return;
-    }
+    // Legacy `case_draft`, `ticket_status` and `trace` events are ignored: the central
+    // API owns tickets, and this console is a pure communication interface.
+    if (event.type === 'case_draft' || event.type === 'ticket_status' || event.type === 'trace') return;
 
     if (event.type === 'error') {
       // Defence in depth for transitional races: an already-sent frame can cross a
@@ -290,29 +253,6 @@ export function useSessionController(access: AccessReady): SessionController {
           dispatch({ type: 'local-error', error: { code: 'session-load-failed', message: errorMessage(error, 'The session could not be loaded.') } });
         }
       });
-
-    fetchCaseDraft(access.sessionId, access.token)
-      .then((result) => {
-        if (!disposed) {
-          dispatch({ type: 'case-draft', draft: result.draft });
-          dispatch({ type: 'ticket-status', tickets: result.tickets });
-        }
-      })
-      .catch(() => {
-        // Ignore gracefully so minimal servers or existing tests never show a spurious error banner.
-      });
-
-    if (canViewPrivateGuidance(access.role)) {
-      fetchSessionTrace(access.sessionId, access.token)
-        .then((result) => {
-          if (!disposed) {
-            dispatch({ type: 'trace-replace', steps: result.steps });
-          }
-        })
-        .catch(() => {
-          // Ignore gracefully if the trace endpoint is unavailable; never emit a global error banner.
-        });
-    }
 
     return () => {
       disposed = true;
@@ -586,55 +526,6 @@ export function useSessionController(access: AccessReady): SessionController {
     }
   }, [access.sessionId, access.token]);
 
-  const refreshTrace = useCallback(async (): Promise<void> => {
-    if (!canViewPrivateGuidance(actualRoleRef.current)) return;
-    try {
-      const result = await fetchSessionTrace(access.sessionId, access.token);
-      dispatch({ type: 'trace-replace', steps: result.steps });
-    } catch {
-      // Ignore gracefully so transient trace fetches never surface as global session errors.
-    }
-  }, [access.sessionId, access.token]);
-
-  const clearTrace = useCallback((): void => {
-    dispatch({ type: 'trace-clear' });
-  }, []);
-
-  const refreshCaseDraft = useCallback(async (): Promise<void> => {
-    try {
-      const result = await fetchCaseDraft(access.sessionId, access.token);
-      dispatch({ type: 'case-draft', draft: result.draft });
-      dispatch({ type: 'ticket-status', tickets: result.tickets });
-    } catch {
-      // Ignore gracefully to avoid surfacing transient draft-fetch errors as global alerts.
-    }
-  }, [access.sessionId, access.token]);
-
-  const updateCaseDraft = useCallback(async (patch: { summary?: string; facts?: CaseFact[]; attemptedSteps?: string[] }): Promise<CaseDraftSnapshot> => {
-    const result = await updateCaseDraftApi(access.sessionId, access.token, patch);
-    dispatch({ type: 'case-draft', draft: result.draft });
-    return result.draft;
-  }, [access.sessionId, access.token]);
-
-  const uploadCasePhoto = useCallback(async (file: File, caption: string): Promise<CasePhoto> => {
-    const result = await uploadCasePhotoApi(access.sessionId, access.token, file, caption);
-    dispatch({ type: 'case-draft', draft: result.draft });
-    return result.photo;
-  }, [access.sessionId, access.token]);
-
-  const submitCaseDraft = useCallback(async (input?: {
-    summary?: string;
-    facts?: CaseFact[];
-    attemptedSteps?: string[];
-    situationId?: string;
-    estimatedCostEur?: number;
-  }): Promise<CaseSubmitResponse> => {
-    const result = await submitCaseDraftApi(access.sessionId, access.token, input);
-    dispatch({ type: 'case-draft', draft: result.draft });
-    dispatch({ type: 'upsert-guest-ticket', ticket: result.guestTicket });
-    return result;
-  }, [access.sessionId, access.token]);
-
   useEffect(() => {
     if (state.connection !== 'connected' || !canViewPrivateGuidance(serverRole) || guidanceLoadAttemptedRef.current) return;
     guidanceLoadAttemptedRef.current = true;
@@ -679,12 +570,6 @@ export function useSessionController(access: AccessReady): SessionController {
       unlockPlayback,
       setOriginalsEnabled,
       refreshGuidance,
-      refreshTrace,
-      clearTrace,
-      refreshCaseDraft,
-      updateCaseDraft,
-      uploadCasePhoto,
-      submitCaseDraft,
       dismissError
     }
   };

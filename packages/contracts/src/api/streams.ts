@@ -104,6 +104,9 @@ export const ConversationResponseFinalFrameSchema = named(
   'Conversation',
   'response.final',
   z.object({
+    sourceTurnId: TurnIdSchema.optional().describe(
+      'Guest turn whose POST must be acknowledged before speech.',
+    ),
     runId: RunIdSchema,
     turnId: TurnIdSchema,
     text: z.string().max(4000),
@@ -118,7 +121,9 @@ export const ConversationClarificationRequiredFrameSchema = named(
   'Conversation',
   'clarification.required',
   z.object({
-    runId: RunIdSchema,
+    runId: RunIdSchema.nullable().describe(
+      'null when the question comes from intake (correlation or confirm-before-case), not a planner run.',
+    ),
     turnId: TurnIdSchema,
     question: z.string().max(1000),
     options: z.array(z.string().max(200)).max(6),
@@ -189,7 +194,11 @@ export const ConversationApprovalRequiredFrameSchema = named(
 export const ConversationHandoffRequiredFrameSchema = named(
   'Conversation',
   'handoff.required',
-  z.object({ handoff: HandoffSchema, guestMessage: z.string().max(500) }),
+  z.object({
+    sourceTurnId: TurnIdSchema.optional(),
+    handoff: HandoffSchema,
+    guestMessage: z.string().max(500),
+  }),
   'A human takes over / will call back.',
 );
 
@@ -211,6 +220,7 @@ export const ConversationRunFailedFrameSchema = named(
   'Conversation',
   'run.failed',
   z.object({
+    sourceTurnId: TurnIdSchema.optional(),
     runId: RunIdSchema,
     degraded: z.boolean(),
     guestMessage: z.string().max(500).nullable(),
@@ -300,7 +310,10 @@ export const AgentRunCompletedFrameSchema = named(
 export const AgentRunFailedFrameSchema = named(
   'Agent',
   'run.failed',
-  z.object({ run: AgentRunSchema }),
+  z.object({
+    sourceTurnId: TurnIdSchema.optional(),
+    run: AgentRunSchema,
+  }),
   'Run failed.',
 );
 

@@ -25,7 +25,15 @@ export function redactCodes(text: string): string {
   let out = text;
   for (const code of knownCodes) {
     if (out.includes(code)) out = out.split(code).join(REDACTED);
+    if (/^\d{4,8}$/.test(code)) {
+      const words = ['zero|oh', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+      const separated = new RegExp(`\\b${[...code].join('[\\s-]*')}\\b`, 'g');
+      const spoken = new RegExp(`\\b${[...code].map(digit => `(?:${words[Number(digit)]})`).join('[\\s,-]+')}\\b`, 'gi');
+      out = out.replace(separated, REDACTED).replace(spoken, REDACTED);
+    }
   }
+  const spokenDigits = /\b(code|pin|passcode|access code|door code)\b([^\n.]{0,24}?)((?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)[\s,-]+){3,}(?:zero|oh|one|two|three|four|five|six|seven|eight|nine))\b/gi;
+  out = out.replace(spokenDigits, (_m, kw: string, gap: string) => `${kw}${gap}${REDACTED}`);
   return out.replace(KEYWORD_CODE, (_m, kw: string, gap: string) => `${kw}${gap}${REDACTED}`);
 }
 

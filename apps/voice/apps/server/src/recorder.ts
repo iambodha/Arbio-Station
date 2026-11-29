@@ -1,3 +1,4 @@
+import { redactCodes } from './arbio/codeGuard';
 import { mkdir, open, type FileHandle } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { ProviderCallbacks, VoiceConnection } from '@arbio-station/voice-contracts';
@@ -5,8 +6,8 @@ import { isSafeId, type ProviderPort, type RuntimeSink } from '@arbio-station/co
 
 /**
  * Local diagnostic session recording (opt-in via RECORD_SESSIONS=true). Taps the provider port of
- * one session: the exact guest PCM forwarded to the voice model, the exact PCM Gemini Live returns
- * for the guest, and observable transcript events. Everything streams to files under
+ * one session: guest PCM forwarded to the voice model, generated PCM accepted by the runtime
+ * for the guest, and redacted observable transcript events. Everything streams to files under
  * `${DATA_DIR}/recordings/`; recording failures are swallowed and never reach the call path.
  */
 
@@ -273,7 +274,9 @@ export class SessionRecorder {
     this.unsubscribe = source.subscribe({
       snapshotChanged: id => guard(this.warn, () => { if (this.sessions.has(id) && !source.isActive(id)) void this.end(id, 'session_ended'); }),
       guidance: () => undefined,
-      audio: () => undefined,
+      audio: (id, audio) => guard(this.warn, () => {
+        if (audio.recipient === 'guest') this.sessions.get(id)?.arbioStationAudio(audio.pcm, audio.sampleRate, audio.itemId, audio.modeEpoch);
+      }),
       stopped: (id, modeEpoch, recipients) => guard(this.warn, () => {
         if (!recipients || recipients.includes('guest')) this.sessions.get(id)?.timeline('stop', { modeEpoch, recipients: recipients ?? 'all' });
       })
@@ -336,7 +339,7 @@ export class SessionRecorder {
         return base.connectTranscription(options, {
           ...callbacks,
           onTranscript: item => {
-            if (item.final) guard(this.warn, () => rec.event('transcript', { source: 'gradium', role: options.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: true, text: item.text }));
+            if (item.final) guard(this.warn, () => rec.event('transcript', { source: 'gradium', role: options.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: true, text: redactCodes(item.text) }));
             callbacks.onTranscript(item);
           }
         });
@@ -356,14 +359,13 @@ export class SessionRecorder {
     const tapped: ProviderCallbacks = {
       ...callbacks,
       onAudio: audio => {
-        if (audio.recipient === 'guest' && audio.source === 'arbio-station') guard(warn, () => rec.arbioStationAudio(audio.pcm, audio.sampleRate, audio.itemId, audio.modeEpoch));
         callbacks.onAudio(audio);
       },
       onTranscript: item => {
         guard(warn, () => {
-          rec.event('transcript', { source: 'gemini', role: item.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: item.final, delivery: item.delivery, text: item.text });
+          rec.event('transcript', { source: 'gemini', role: item.role, kind: item.kind, language: item.language, modeEpoch: item.modeEpoch, final: item.final, delivery: item.delivery, text: redactCodes(item.text) });
           // The provider finalises the Arbio Station caption on turnComplete (or output-transcript finished);
-          // ProviderCallbacks carries no separate turn-complete signal.
+          // This timeline marker describes the caption, not authorization to record provider PCM.
           if (item.role === 'arbio-station' && item.final) rec.timeline('turnComplete', { modeEpoch: item.modeEpoch, delivery: item.delivery, inferredFrom: 'final_output_transcript' });
         });
         callbacks.onTranscript(item);
@@ -397,6 +399,7 @@ export class SessionRecorder {
         return conn.close();
       }
     };
+    if (conn.announce) tapped.announce = (text, epoch) => conn.announce!(text, epoch);
     if (conn.provideContext) { const provide = conn.provideContext.bind(conn); tapped.provideContext = (id, result) => provide(id, result); }
     if (conn.provideToolResult) { const provideTool = conn.provideToolResult.bind(conn); tapped.provideToolResult = (id, result) => provideTool(id, result); }
     if (conn.restoreContext) { const restore = conn.restoreContext.bind(conn); tapped.restoreContext = items => restore(items); }

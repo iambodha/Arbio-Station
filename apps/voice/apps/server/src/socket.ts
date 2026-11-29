@@ -14,7 +14,6 @@ import {
 } from '@arbio-station/voice-contracts';
 import { can, isSafeId, LIMITS, SessionError, type OutboundAudio, type RuntimeSink, type SessionController } from '@arbio-station/core';
 import { clientKey, hostAllowed, originAllowed, RateLimiter, type OriginPolicy } from './guards';
-import { sanitizeDraftForGuest } from './v2t';
 
 /** Time source for snapshot pacing (the byte budget and its flush timers). */
 export interface PacingClock {
@@ -561,28 +560,11 @@ export class SocketHub implements RuntimeSink {
     }
   }
 
-  /** Live case draft updates: strictly sanitized for guests, full staff details for human/operator. */
-  caseDraft(sessionId: string, draft: CaseDraftSnapshot): void {
-    let guestPayload: string | undefined;
-    let staffPayload: string | undefined;
-    for (const client of this.clientsFor(sessionId)) {
-      if (client.role === 'guest') {
-        guestPayload ??= JSON.stringify({ type: 'case_draft', draft: sanitizeDraftForGuest(draft) } satisfies ServerEvent);
-        this.sendRaw(client, guestPayload);
-      } else {
-        staffPayload ??= JSON.stringify({ type: 'case_draft', draft } satisfies ServerEvent);
-        this.sendRaw(client, staffPayload);
-      }
-    }
-  }
+  /** Local case drafts are retired (W4); kept as a no-op so older core emitters cannot leak them. */
+  caseDraft(_sessionId: string, _draft: CaseDraftSnapshot): void {}
 
-  /** Strictly guest-visible ticket status updates broadcast to all ready participants of a session. */
-  ticketStatus(sessionId: string, tickets: GuestTicketStatusView[]): void {
-    const payload = JSON.stringify({ type: 'ticket_status', tickets } satisfies ServerEvent);
-    for (const client of this.clientsFor(sessionId)) {
-      this.sendRaw(client, payload);
-    }
-  }
+  /** Local ticket status is retired (W4); central case updates arrive through the conversation relay. */
+  ticketStatus(_sessionId: string, _tickets: GuestTicketStatusView[]): void {}
 
   /**
    * Real-time AI execution trace steps.

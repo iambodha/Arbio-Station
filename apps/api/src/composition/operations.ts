@@ -21,6 +21,7 @@ import {
   type IdGen,
   type IntelligenceService,
 } from '../agent/index.js';
+import { randomIds } from '../agent/index.js';
 import type { AppDeps } from '../app.js';
 import { PACK_TENANT_ID } from '../auth/tenant.js';
 import { CaseService, type CaseServiceCommand, type CaseServiceOptions } from '../cases/index.js';
@@ -88,6 +89,8 @@ export interface OperationsServices {
   readonly intelligence: IntelligenceService;
   readonly runs: RunFrameLog;
   readonly copilot: CopilotTranscripts;
+  /** Live conversations (voice / web chat): turns → central interpretation → cases → planner. */
+  readonly conversations: ConversationService;
   now(): string;
   /** RequestContext of an admitted /v1 request (see composition/context.ts). */
   context(res: Response): Promise<RequestContext>;
@@ -138,6 +141,15 @@ const createTranscripts = (turns: CopilotTurnStore): CopilotTranscripts => ({
     `cnv_${createHash('sha256').update(`${tenantId}:${staffId}:${caseId}`).digest('hex').slice(0, 32)}` as ConversationId,
 });
 
+/** The vault cipher from the environment, or null when ACCESS_SECRETS_KEY is not configured. */
+const cipherFromEnv = (): AccessSecretCipher | null => {
+  try {
+    return accessSecretCipherFromEnv();
+  } catch {
+    return null;
+  }
+};
+
 const build = (deps: AppDeps): OperationsServices => {
   const o = deps.operations ?? {};
   const systemTenantId = o.systemTenantId ?? DEFAULT_TENANT_ID;
@@ -147,6 +159,7 @@ const build = (deps: AppDeps): OperationsServices => {
     {
       db: deps.db,
       now,
+      tool: o.tool ?? catalogueToolDef,
       ...(o.eventId ? { eventId: o.eventId } : {}),
       tool: o.tool ?? toolOf,
       policyFacts: o.policyFacts ?? (async (_ctx, c) => ({ regionTeam: c.owner.team })),
@@ -203,13 +216,26 @@ const build = (deps: AppDeps): OperationsServices => {
     context: o.context ?? createContextPort(deps.db, context, cases),
     history: o.history ?? createHistoryPort(history),
     gateway,
-    store: runs.store,
     now: () => deps.clock.now(),
+    caseService: cases,
+    runStore: runs.store,
     ...(o.ids ? { ids: o.ids } : {}),
     validator: toolInputValidator,
     actions: o.actions ?? actionProposalPort(tools),
   });
+  const intelligence = core.intelligence;
   const scopes = deps.authorization?.scopesFor ?? policyScopesFor;
+  const conversations = new ConversationService({
+    db: deps.db,
+    cases,
+    intelligence,
+    intake: core.intake,
+    ids: o.ids ?? randomIds,
+    now,
+    guestTokens: deps.guestTokens,
+    scrubber: cipher ? createSecretScrubber({ cipher, now: () => deps.clock.now() }) : null,
+    onError: (message, fields) => deps.logger.warn(message, fields),
+  });
   return {
     systemTenantId,
     cases,

@@ -23,7 +23,7 @@ export default function Station() {
   const [params] = useSearchParams();
   const voice = useRef<VoiceClient | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [status, setStatus] = useState<'connecting' | 'live' | 'demo'>('connecting');
+  const [status, setStatus] = useState<'connecting' | 'live' | 'demo' | 'unavailable'>('connecting');
   const [voiceMode, setVoiceMode] = useState(params.get('voice') === '1');
   const [talking, setTalking] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -48,6 +48,10 @@ export default function Station() {
 
   useEffect(() => {
     const v = createVoiceClient(n => {
+      if (n === 'centralUnavailable') {
+        setStatus('unavailable'); setTalking(false); setVoiceMode(false);
+        return; // The client supplies the localized, truthful system chat line.
+      }
       add(local({ from: 'system', text: tNow(n === 'micDenied' ? 'station.micDenied' : 'station.voiceLost') }));
       if (n === 'micDenied') { setTalking(false); setVoiceMode(false); } else setStatus('demo');
     });
@@ -62,7 +66,7 @@ export default function Station() {
       if (gone) return;
       started.current = true;
       queued.current.splice(0).forEach(x => v.sendText(x));
-      setStatus(v.live ? 'live' : 'demo');
+      setStatus(v.available === false ? 'unavailable' : v.live ? 'live' : 'demo');
       if (v.live && isDemo(params)) console.info('[station] human join link:', v.humanLink); // carries a token: demo only
       const q = params.get('q')?.trim();
       if (q) send(q);
@@ -100,6 +104,7 @@ export default function Station() {
         <p className="ark-t-mono-11uc mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[var(--ark-text-subtle)]">
           {status === 'connecting' && <span role="status">{t('station.connecting')}</span>}
           {status === 'demo' && <span>{t('station.demoVoice')}</span>}
+          {status === 'unavailable' && <span role="status">{t('station.unavailable')}</span>}
           {humanLink && (
             <TextLink muted onClick={() => { void navigator.clipboard?.writeText(humanLink).then(() => setCopied(true)); }}>
               {copied ? t('station.copied') : t('station.humanLink')}

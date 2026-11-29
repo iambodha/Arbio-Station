@@ -22,8 +22,16 @@ export interface ProviderPort {
 
 export interface ContextPort {
   repository: ContextRepository;
+  /** Production voice delegates all interpretation and guidance to the central API. */
+  centralAuthority?: boolean;
   /** Deterministic, labelled local fallback; never presented as a live LLM. */
   buildLocalGuidance(input: SupervisorInput): SupervisorResult;
+  /**
+   * Code guard for every text that reaches a model (Gemini Live and the supervisor: typed text,
+   * guidance, context, tool results, restored transcripts) and every model output written to the
+   * transcript. Must withhold door, key-box and backup codes. Absent: text passes unchanged.
+   */
+  guardModelText?: (sessionId: string, text: string) => string;
   /** Optional read-only / draft voice tool executor (5 Gemini Live tools). */
   executeVoiceTool?: (input: {
     sessionId: string;

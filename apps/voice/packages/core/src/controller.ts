@@ -117,6 +117,12 @@ export class SessionController {
     return runtime;
   }
 
+  /** Relays a confirmed central Station line to the session's guest (see SessionRuntime.stationLine). */
+  stationLine(id: string, text: string): boolean {
+    if (!this.isActive(id)) return false;
+    return this.runtime(id).stationLine(text);
+  }
+
   private healthFor(id: string): { health: ReturnType<SessionRuntime['providerHealth']>; demo: boolean } {
     const runtime = this.runtimes.get(id);
     if (runtime) return { health: runtime.providerHealth(), demo: runtime.isDemo() };

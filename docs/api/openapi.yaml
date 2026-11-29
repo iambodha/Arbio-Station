@@ -4307,6 +4307,63 @@ paths:
         - rate_limited
         - unauthenticated
         - validation_failed
+  /v1/cases/{caseId}/workspace:
+    get:
+      operationId: getCaseWorkspaceAlias
+      tags:
+        - cases
+      summary: Case workspace payload at the explicit workspace path
+      description: Alias of GET /v1/cases/{caseId}. ETag = case version.
+      security:
+        - staffSession: []
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/CaseId"
+      responses:
+        "200":
+          description: Case workspace payload at the explicit workspace path
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaseWorkspace"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        default:
+          $ref: "#/components/responses/Problem"
+      x-audience: staff
+      x-required-scopes:
+        - cases:read
+      x-module: cases
+      x-idempotency: none
+      x-mfa-required: true
+      x-error-types:
+        - forbidden
+        - insufficient_scope
+        - internal_error
+        - mfa_required
+        - not_found
+        - not_implemented
+        - not_staff
+        - rate_limited
+        - unauthenticated
   /v1/conversations:
     post:
       operationId: createConversation
@@ -10184,6 +10241,8 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              $ref: "#/components/schemas/TurnId"
             run:
               $ref: "#/components/schemas/AgentRun"
           required:
@@ -13385,7 +13444,11 @@ components:
           type: object
           properties:
             runId:
-              $ref: "#/components/schemas/RunId"
+              anyOf:
+                - $ref: "#/components/schemas/RunId"
+                - type: "null"
+              description: null when the question comes from intake (correlation or confirm-before-case), not a
+                planner run.
             turnId:
               $ref: "#/components/schemas/TurnId"
             question:
@@ -13635,6 +13698,8 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              $ref: "#/components/schemas/TurnId"
             handoff:
               $ref: "#/components/schemas/Handoff"
             guestMessage:
@@ -13880,6 +13945,9 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              description: Guest turn whose POST must be acknowledged before speech.
+              $ref: "#/components/schemas/TurnId"
             runId:
               $ref: "#/components/schemas/RunId"
             turnId:
@@ -13969,6 +14037,8 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              $ref: "#/components/schemas/TurnId"
             runId:
               $ref: "#/components/schemas/RunId"
             degraded:
@@ -14475,6 +14545,10 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        confirmBeforeCase:
+          description: Ask the guest before a reported problem becomes a case (clarification.required, then a
+            consent turn). Safety/emergency reports never wait. Default false.
+          type: boolean
       required:
         - channel
       additionalProperties: false
@@ -21764,6 +21838,13 @@ components:
         accepted:
           type: boolean
           const: true
+        processing:
+          description: "failed: stored but not processed; retry the same turn id/body."
+          type: string
+          enum:
+            - done
+            - failed
+            - none
         conversationId:
           $ref: "#/components/schemas/ConversationId"
         turnId:
