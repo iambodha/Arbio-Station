@@ -30,13 +30,15 @@ corepack pnpm demo:login
 
 This reads the locally generated credentials file and prints the demo account password and current TOTP. Sign in at `http://localhost:5174/staff`. The operations sheet is `/staff`; a case workspace is `/staff/cases/<caseId>`.
 
-Use a valid guest link for a seeded reservation, not an anonymous demo session. A signed-in Guest Communication employee or lead can issue one with `POST /guest-links`, JSON `{ "reservationId": "<reservationId>" }`, and the staff session cookie. Open `http://localhost:5174/s/<reservationId>?t=<issued-token>`; the client stores the guest token in session storage and removes it from the URL. Then open `/s/<reservationId>/station`. Tokens are credentials: do not include them in reports or commits. Guest links must be valid for the current stay/checkout window.
+Use a valid guest link for a seeded reservation, not an anonymous demo session. A signed-in Guest Communication employee or lead can issue one with `POST /v1/guest-links`, JSON `{ "reservationId": "<reservationId>" }`, and the staff session cookie. Open `http://localhost:5174/s/<reservationId>#t=<issued-token>`; the client stores the guest token in session storage and removes it from the URL. Then open `/s/<reservationId>/station`. Tokens are credentials: do not include them in reports or commits. Guest links must be valid for the current stay/checkout window.
 
 ## Exercise the path
 
 Type or say:
 
 > the heating in my apartment is not working and it's freezing
+
+Follow any spoken confirmation prompt before expecting a case to open. For the complete guest → staff → approval → simulated repair → staff verification → guest **Fixed** browser proof, see the root [Playwright instructions](../../README.md#tests-and-verification).
 
 1. The guest client creates a voice session with its guest bearer token. Voice opens `POST /v1/conversations`; central derives reservation scope from that token.
 2. The final transcript goes unchanged in meaning to `POST /v1/conversations/:id/turns`, with `Idempotency-Key: <turnId>:1`. Partial ASR does not create turns.

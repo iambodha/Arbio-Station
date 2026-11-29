@@ -1,4 +1,7 @@
-# Vonage Integration — Production-Grade 2FA (Verify API v2) & Video Rooms
+# Vonage integration: Verify v2 email 2FA and video rooms
+> **Implementation status:** Verify v2 email 2FA and the optional Video Audio Connector are implemented, feature-flagged and covered by injected tests. A test pass does not prove a live email delivery or bridged call. With `VONAGE_2FA_ENABLED` unset/false, staff use local TOTP; that flow is not a live Vonage verification. Record real delivery, code verification and the result before claiming a live Verify demonstration.
+>
+> **Demo boundaries:** Video handover rooms and Verify email challenges are separate capabilities. The audio bridge requires `VONAGE_AUDIO_CONNECTOR_ENABLED=true`, a public secure `VONAGE_AUDIO_CONNECTOR_WS_URL`, and a configured room. See the [voice README](../../apps/voice/README.md), [Gradium engine notes](GRADIUM.md) and [judging evidence](../CHALLENGE.md).
 
 > **Track: "Lock It Down with 2FA by Vonage"**
 > *Add a working two-factor authentication (2FA) flow to your app using one or more Vonage APIs. Your 2FA must verify a user's identity beyond just a password — with a trigger, a delivery step, a verification step, and a result.*

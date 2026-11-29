@@ -1,193 +1,115 @@
-# @arbio-station/api
+# Arbio Station API
 
-HTTP API for Arbio Station: the tickets core (`packages/tickets`) on Postgres, with staff
-login (mandatory TOTP 2FA), guest links, signed intake webhooks, a hash-chained audit trail,
-live updates over SSE and demo controls. Express 5 + TypeScript, Drizzle ORM, PGlite for dev and
-tests (no Docker), Postgres via `DATABASE_URL` in production.
+The central operations backend: **Express 5, TypeScript, Zod contracts, Drizzle ORM and Postgres/PGlite**. Voice, the guest app, the staff workspace and device integrations converge here. A conversation is persisted before it is acknowledged; an action is proposed before it is authorized; an outcome is verified before a case is resolved.
 
-Shapes the frontend and voice teams use: [`packages/tickets/CONTRACT.md`](../../packages/tickets/CONTRACT.md).
-Security model: [`SECURITY.md`](../../SECURITY.md).
+Start with the [project overview](../../README.md), [OpenAPI specification](../../docs/api/openapi.yaml), [architecture](../../docs/architecture/), and [security model](../../SECURITY.md).
 
-## Setup
+## The agent's operational loop
 
-```sh
-nvm use                     # Node 24 (repo root .nvmrc)
-corepack enable             # pnpm 10.30.3 (packageManager)
-pnpm install                # at the repo root
-cd apps/api
-cp .env.example .env        # then fill in three secrets:
-openssl rand -base64 32     # BETTER_AUTH_SECRET, GUEST_TOKEN_SECRET, INTAKE_WEBHOOK_SECRET (one each)
-```
+1. **Accept a turn or signal.** Guest messages enter the Conversations API; external, device and PMS signals enter authenticated intake routes. Idempotency prevents retrying a request from creating another copy.
+2. **Correlate the problem.** Separate issues in one stay remain distinct; related observations attach to the operational case.
+3. **Assemble evidence.** Reservation, unit, equipment, house knowledge, past resolutions and conversations carry provenance. Audience and tenant filters run before model access.
+4. **Interpret and plan.** The Gemini gateway produces validated structured interpretations and plans. Rules provide a visible degraded fallback if the model is unavailable.
+5. **Authorize.** Tool schemas, scopes, policy tiers and human approvals constrain the proposal. A model response is never execution authority.
+6. **Execute durably.** Jobs, leases, idempotency keys, retries, receipts and follow-ups track work beyond the HTTP request.
+7. **Verify and explain.** Staff see the trace, ranked evidence, decisions and timeline; guests receive a restricted projection of their own case.
 
-Run the demo (in-memory database, demo staff accounts with TOTP printed to stdout once):
+## Local setup
+
+Run these commands from the repository root:
 
 ```sh
-DEMO_MODE=true pnpm dev     # http://localhost:8787
+corepack enable
+pnpm install --frozen-lockfile
+cp apps/api/.env.example apps/api/.env
+# Fill BETTER_AUTH_SECRET, GUEST_TOKEN_SECRET and INTAKE_WEBHOOK_SECRET.
+# Generate each separately with: openssl rand -base64 32
+pnpm dev:api
 ```
 
-Run against Postgres (production: managed Postgres in an EU region):
+The API listens on **:8787** by default. Use `pnpm dev` at the root to start API, voice and web together. Shell examples use POSIX syntax; in PowerShell set variables with `$env:NAME='value'` or edit the ignored app environment file.
 
-```sh
-DATABASE_URL=postgres://owner@…/arbio?sslmode=require pnpm db:migrate   # as the schema owner
-pnpm build                  # at the repo root: compiles packages/tickets and apps/api to dist/
-DATABASE_URL=postgres://arbio_api@…/arbio?sslmode=require pnpm start    # as a member of arbio_app
-pnpm seed                   # provisions staff accounts (TOTP enrolled), prints credentials once
-```
+| Setting | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres connection. Unset uses PGlite; production requires Postgres and TLS. |
+| `PGLITE_DIR` | Persistent local database directory. Unset means an in-memory database. Do not set with `DATABASE_URL`. |
+| `BETTER_AUTH_SECRET`, `GUEST_TOKEN_SECRET`, `INTAKE_WEBHOOK_SECRET` | Three different secrets, each at least 32 bytes, for staff sessions, guest links and legacy signed intake. |
+| `BETTER_AUTH_URL`, `ALLOWED_ORIGINS` | Public auth URL and exact allowed browser origins. Configure the actual web origin; no wildcard CORS. |
+| `ACCESS_SECRETS_KEY` | Base64-encoded 32-byte encryption key for the access-secret vault. Configure explicitly for production; development has a local fallback. |
+| `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Central Gemini planner, interpretation and guest answers. The gateway also supports optional OpenAI fallback. |
+| `LLM_PROVIDER`, `LLM_FALLBACK_PROVIDER` | Provider selection, including `none` for deterministic local processing. |
+| `GEMINI_MODEL`, `GEMINI_FAST_MODEL` | Override reasoning and fast-task models; see [model policy](src/llm/policy.ts). |
+| `DEMO_MODE` | Enables legacy demo controls and, with in-memory storage, provisions demo staff. |
+| `DEMO_CREDENTIALS_FILE` | Optional local-only credential JSON for automated sign-in. Never commit or publish it. |
+| `ARBIO_DATA_DIR` | Read-only Arbio data pack location; defaults to the checked-in fixture pack. |
+| `ARBIO_RUNTIME_MODE` | External execution mode. Current adapters support `simulation`; selecting unconfigured live/sandbox execution fails explicitly. |
+| `AIKIDO_BLOCK`, `AIKIDO_TOKEN` | Aikido runtime configuration; set import-time settings in the actual process environment. |
 
-`pnpm start` runs the compiled app on plain Node with Aikido Zen preloaded
-(`node --require @aikidosec/firewall/instrument dist/index.js`): the app is native ESM, so Zen
-only protects it when preloaded, and never under `tsx`. `pnpm dev` (tsx, TypeScript sources via
-the `source` export condition) is for development only and is not protected by Zen.
+The root [environment template](../../.env.example) documents additional model and integration options. Startup validates required configuration without echoing secret values. In development, an empty imported tenant database is populated from the pack; production imports are explicit.
 
-Tests: `pnpm test` (in-process `app.listen(0)` + fetch, PGlite, real Better Auth, real data pack).
-`pnpm check` = typecheck + Biome + tests; the repo's pre-commit hook runs it.
+## Authentication and trust boundaries
 
-## Environment
+- **Staff:** Better Auth password sign-in followed by a verified second factor. Default local/demo mode uses TOTP.
+- **Vonage Email 2FA:** `VONAGE_2FA_ENABLED=true` enables the feature-flagged Verify v2 email challenge and step-up flow. Configure `VONAGE_APPLICATION_ID` and an RSA key via `VONAGE_PRIVATE_KEY_PATH` or `VONAGE_PRIVATE_KEY`. [Integration guide](../../docs/integrations/VONAGE.md).
+- **Guests:** Staff issue a reservation-scoped link. The browser receives `/s/<reservationId>#t=<token>`, strips the fragment and sends the token as a bearer credential. Booking-reference sign-in belongs to the separate `simplified-workflow` branch.
+- **Services/devices:** Use registered service credentials and signed intake contracts. Do not put a staff cookie or an unrestricted provider key on a guest-facing device.
+- Tenant and reservation scope come from verified credentials, not from a client-supplied body field.
 
-| Variable | Default | Meaning |
+## Current HTTP surface
+
+The authoritative operation IDs, request schemas, scopes, success codes and examples are in [OpenAPI](../../docs/api/openapi.yaml) and [the contract registry](../../packages/contracts/src/api/operations.ts).
+
+| Surface | Representative routes | Responsibility |
 |---|---|---|
-| `NODE_ENV` | `development` | `production` enables Secure cookies, TLS to Postgres, Better Auth's own limiter |
-| `PORT` | `8787` | |
-| `DATABASE_URL` | unset | `postgres://…`; unset → PGlite |
-| `PGLITE_DIR` | unset | persistent PGlite directory for dev; unset → in-memory |
-| `BETTER_AUTH_SECRET` | required | ≥ 32 bytes; session signing |
-| `GUEST_TOKEN_SECRET` | required | ≥ 32 bytes; guest links (jose HS256) |
-| `INTAKE_WEBHOOK_SECRET` | required | ≥ 32 bytes; HMAC for `/intake/*` |
-| `BETTER_AUTH_URL` | `http://localhost:8787` | public base URL (https in production) |
-| `ALLOWED_ORIGINS` | dev: `http://localhost:5173,http://localhost:5174,http://localhost:3000`; production: none | browser origins (staff UI, guest app), exact match; required in production |
-| `AIKIDO_BLOCK` | `false` | Aikido Zen blocking mode (set in the real process environment) |
-| `AIKIDO_TOKEN` | unset | Zen cloud features (rate limits, reporting) |
-| `DEMO_MODE` | `false` | demo controls, a separate in-memory demo station at the snapshot, demo staff |
-| `TRUST_PROXY` | `false` | behind one reverse proxy: client IP = last `X-Forwarded-For` hop |
-| `LOG_LEVEL` | `info` | `debug \| info \| warn \| error` |
-| `ARBIO_DATA_DIR` | `../../arbio_data/data` | Arbio's data pack (read-only) |
-| `DEMO_CREDENTIALS_FILE` | unset | `DEMO_MODE` only (refused otherwise and in production): also write the demo staff credentials as JSON (mode 0600) to this path at boot, for `pnpm e2e` |
+| Platform/auth | `GET /health`, `GET /v1/system/health`, `GET /v1/me`, `/v1/auth/*` | Liveness, runtime state, staff identity and MFA |
+| Guest access | `POST /v1/guest-links` | Issue a link for one reservation |
+| Conversations | `POST /v1/conversations`, `POST /v1/conversations/:id/turns`, `GET /v1/conversations/:id/events` | Durable turns, acknowledgements, status, history and SSE |
+| Cases | `GET /v1/cases`, `GET /v1/cases/:id/workspace`, `GET /v1/cases/:id/events` | Operations sheet, hydrated case workspace and durable event replay |
+| Decisions | Case claim/release, notes, agent-mode and approval operations | Staff accountability and human supervision |
+| Agent | `/v1/agent-runs`, `/v1/cases/:id/copilot/messages` | Persisted runs, trace steps, cited answers and copilot interaction |
+| Evidence/history | `/v1/sources/*`, `/v1/history/*` | Provenance, retrieved records, verified resolutions and feedback |
+| Intake | `POST /v1/intake/device-events`, `/external-events`, `/pms-events`, `/messages`, `/provider-callbacks` | Authenticated observations from fragmented external systems |
+| Execution | `/v1/tools`, `/v1/actions/*`, `/v1/integrations` | Typed tools, authorized actions, adapters and receipts |
+| Guest projections | `/v1/guest/stay`, `/v1/guest/cases`, requests and notifications | Guest-safe stay details and case progress |
+| Verification | `POST /v1/cases/:id/confirm-fix` | Evaluate proof or an explicit staff assertion before resolution |
 
-## Endpoints
+For `submitTurn`, the idempotency key is `<turnId>:<revision>`. Other mutations follow their registered operation's idempotency and ETag requirements. `/v1` errors use RFC 9457 `application/problem+json`; legacy routes retain their older error envelopes. SSE consumers resume from cursors and deduplicate frames.
 
-Auth column: **staff** = signed-in and 2FA-verified (`requireStaff`); **lead** = staff with
-role lead; **guest** = `Authorization: Bearer <guest token>`; **signed** = HMAC webhook.
-Errors are always `{ error: { code, message, issues? } }` (no stack traces, no input values).
+## Storage and workers
 
-| Method + path | Auth | What |
-|---|---|---|
-| `GET /health` | public | liveness: `{ status: 'ok', demoMode: boolean }` |
-| `POST /auth/sign-in/email` | public (5/min) | password step; enrolled users get a TOTP challenge, not a session |
-| `POST /auth/two-factor/verify-totp` | challenge cookie | TOTP step → the only 2FA-verified session |
-| `POST /auth/two-factor/enable`, `/get-totp-uri` | session | TOTP enrolment |
-| `GET /auth/get-session`, `POST /auth/sign-out` | session | |
-| `GET /me` | staff | the actor: staffId, team, roles |
-| `GET /inbox` | staff | decision cards for my team and role, most urgent first |
-| `POST /decisions` | staff | `{ cardId, outcome, optionId?, edits?, reason? }` or `{ decisions: [...] }` (several cards) → per-card results (200 / 207 / 422) |
-| `GET /queue` | staff | my team's queue (tickets owned by or waiting for my team) |
-| `GET /approvals` | staff | "waiting for approval" (read table): my team's cards; a lead sees all |
-| `POST /tickets/:id/actions/:actionId/execute` | staff | a person executes an approved `human_only` action (`{ result? }`) |
-| `GET /learning` | lead | acceptance stats, rule and autonomy suggestions, policy versions |
-| `POST /learning/rules/:id/approve`, `/reject` | lead | decide a rule suggestion (`{ reason }`; approved = new policy version) |
-| `POST /learning/autonomy/:id/dismiss`, `POST /learning/promote` | lead | dismiss, or promote an action type to `safe_auto` (`{ actionType, reason }`; never for code, unlock, refund, cancellation, flat changes, owner contact) |
-| `GET /tickets/:id` | staff | incident, case or subticket with `children[]` and `nextActor` |
-| `POST /tickets/:id/claim` | staff | owning team only (a lead may take over) |
-| `POST /tickets/:id/release` | staff | `{ reason }`; assignee or lead |
-| `POST /tickets/:id/handover` | staff | `{ toTeam, toAssignee?, reason }` → pending until accepted |
-| `POST /tickets/:id/accept`, `/decline` | staff | receiving team (or named person, or a lead); decline needs `{ reason }` |
-| `POST /tickets/:id/escalate` | staff | open or join the building incident (HOW_WE_WORK §11.2) |
-| `GET /buildings`, `GET /buildings/:id` | staff | building views: units, occupancy now and 7 nights, free units, open tickets, who acts next |
-| `POST /guest-links` | Guest Communication or lead | `{ reservationId }` → `{ token, expiresAt }` (check-out + 24 h) |
-| `GET /stream` | staff | SSE: `{ streamId, seq, type, occurredAt }` notices after each projection; heartbeat |
-| `GET /audit/tickets/:id`, `/audit/buildings/:id` | staff | audit trail (who, session, MFA, approving human, event type, when) |
-| `GET /audit/people/:staffId` | staff | own trail; others' for leads and seniors |
-| `GET /audit/chain[?position=&hash=]` | staff | verify the hash chain (optionally against an exported head) |
-| `POST /intake/guest-case` | signed | extraction → open or update a case, assess priority, record proposals |
-| `POST /intake/intent` | signed | voice/chat bot intent → facts + a proposal |
-| `POST /intake/external-event` | signed | technician note, email, device event, partner update, new booking, cancellation |
-| `POST /intake/guest-token` | signed (20/min) | voice server: `{ reservationId, verification: 'web_guest_token' \| 'phone_booking_ref_confirmed', conversationId? }` → 201 `{ token, expiresAt }`; at most 1 h, only from check-in − 1 day to check-out + 24 h; audited (see below) |
-| `GET /guest/status` | guest | own guest views (templates only) + `backupCodeReady` |
-| `POST /guest/intents` | guest | `{ intentId, kind, ticketId?, details? }`; reservation from the token |
-| `POST /guest/backup-code` | guest | the backup code a person approved; booking window only; refused when sources disagree |
-| `POST /demo/reset` | lead, `DEMO_MODE` | fresh demo station at Sat 28 Nov 10:00 (Berlin) |
-| `POST /demo/advance` | lead, `DEMO_MODE` | `{ until }`: play situations.json up to that time through the station's intake handlers (the same schemas and handlers as `/intake/*`, without HTTP and HMAC) |
+The current `/v1` path stores case snapshots/history, evidence, conversation sessions/turns, agent runs/frames, jobs, actions, receipts and guest projections in the database. Migrations are in [drizzle/](drizzle/). See the [composition root](src/composition/operations.ts), [case service](src/cases/service.ts), [job runtime](src/jobs/runtime.ts) and [worker entry point](src/worker.ts).
 
-Intake is idempotent per `extractionId` / `intentId` / `eventId`: a repeat answers 200 with
-`duplicate: true`. New input answers 202 `{ ticketId, duplicate: false, proposalIds }`.
-
-### Voice guest tokens (`POST /intake/guest-token`)
-
-The voice server (apps/voice, holder of `INTAKE_WEBHOOK_SECRET`) verifies a conversation
-(INTEGRATION.md §4: the guest app passed its own guest token, or a phone caller confirmed the
-booking reference) and then asks for a guest token to read `/guest/status` back. Narrow on
-purpose: strict body (only the two verification kinds; `phone_match_unconfirmed` and any extra
-key → 400), the token lives at most one hour, only around the stay, and it has exactly the
-guest scope (own status, intents, backup code on screen only). Every issue writes an
-insert-only `intake_log` receipt (kind `guest_token`: reservation, verification kind, link id,
-conversation id, expiry; never the token) and one log line without the token.
-
-### Demo staff and `pnpm e2e`
-
-With `DEMO_MODE=true` and an in-memory database the API provisions demo staff (one member per
-team, every lead and senior) with random passwords and TOTP secrets and prints them once to
-stdout. With `DEMO_CREDENTIALS_FILE=<path>` it also writes them as JSON (0600). TOTP secrets
-stay random (Better Auth generates and encrypts them); the file is what makes e2e reproducible.
+Development starts the worker alongside the API. For production, set `NODE_ENV=production`, configure the required secrets, public origins and Postgres connection, and run a dedicated worker against the same database:
 
 ```sh
-pnpm e2e:local     # boots the API on :8788 (DEMO_MODE, fresh random secrets), runs e2e, stops it
-# or against an API you started yourself (DEMO_MODE=true DEMO_CREDENTIALS_FILE=... pnpm dev:api):
-INTAKE_WEBHOOK_SECRET=... E2E_API_URL=http://localhost:8787 \
-  E2E_CREDENTIALS_FILE=apps/api/.env.demo-credentials.json pnpm e2e
+pnpm --filter @arbio-station/api db:migrate
+pnpm build
+pnpm --filter @arbio-station/api start
+# Separate process, same database and environment:
+pnpm --filter @arbio-station/api worker:start
 ```
 
-The e2e (scripts/e2e.ts, via `@arbio-station/api-client`) proves INTEGRATION.md §6: demo reset
-(lead, 2FA) → guest link → signed S04 guest case → ticket tree → escalate to the building
-incident → a card in the right team's inbox → that team's member confirms → guest status
-changed → SSE `event` notices arrived. PASS/FAIL per step, exit 1 on failure.
+Provisioning/import operations need an explicit deployment procedure and credentials. `pnpm --filter @arbio-station/api seed` is a **non-production** helper requiring persistent storage; it is refused in production. The repository Dockerfile builds the API, not a complete hosted stack.
 
-### Deploy
+## Verification
 
-`docker build -t arbio-api .` at the repo root (Node 24, pnpm, compiles tickets + api, prod
-dependencies only, user `node`, `node --require @aikidosec/firewall/instrument dist/index.js`).
-Set `NODE_ENV=production`, `DATABASE_URL`, `BETTER_AUTH_URL` (https), `ALLOWED_ORIGINS` and the
-three secrets; run `pnpm db:migrate` as the schema owner first.
-
-### Signing a webhook
-
-```
-x-arbio-timestamp: <unix seconds>                  (±300 s)
-x-arbio-signature: sha256=<hex HMAC-SHA256(INTAKE_WEBHOOK_SECRET, timestamp + "." + rawBody)>
+```sh
+pnpm --filter @arbio-station/api check
+pnpm e2e:local
+pnpm test:pitch
+pnpm test:pitch:voice
 ```
 
-The exact raw body is verified (constant time), and a signature is accepted once (replay
-cache). Body limit 256 KB.
+- Unit/integration tests use PGlite, real HTTP handlers and test credentials; model/provider behavior is injected.
+- `e2e:local` exercises the **legacy** demo/ticket route chain and is not proof that every `/v1` operation works.
+- Pitch scripts default to isolated web/API ports **15174/18787**. Set `PITCH_WEB_URL` and `PITCH_API_URL` for other ports; local demo credentials and guest-link fixtures must be provisioned first.
+- The [pitch browser smoke](../../scripts/pitch-browser.mjs) uses Playwright for staff password/TOTP, guest access, a real report, claim, approval, worker receipt, repair verification and guest-visible resolution.
+- The [microphone smoke](../../scripts/pitch-voice.mjs) requires `PITCH_SPEECH_WAV`, configured providers and a running stack. It checks a final transcript, one audible reply, one caption, and microphone restart. It makes live provider calls.
 
-## How it fits together
+## Compatibility and current limits
 
-```
-signed webhook / guest app / staff ──> Station (one write lock)
-   CaseService + LearningService + rule planner (packages/tickets)
-   ──> PostgresEventStore (events: append-only, hash-chained)
-   ──> projector ──> ticket_tree, team_queue, approvals_waiting, building_view, audit_trail
-   ──> /stream notices (after the projection)
-```
+Legacy `/tickets`, `/intake/*`, `/guest/*` and `/demo/*` routes remain for compatibility. Their ticket model and demo station are separate from central `/v1` cases. A legacy demo reset/advance is not a reset of the central operations database.
 
-- **Proposals, not actions:** intake records proposals; people decide on cards; approved
-  `one_tap` actions then run as the system; executed moves and extensions become occupancy
-  changes that re-assess priority (like new bookings and cancellations); only
-  `safe_auto` actions run automatically (as the system).
-- **Learning:** every decision is observed on the `policy` stream; approved rules are applied
-  as versioned config on the next request.
-- **Time:** a ticker runs `tick` (escalations, handover and shift-end prompts, guest updates)
-  every minute. In demo mode business time is a simulated clock that only `/demo/advance` moves.
-- **Demo mode** runs the station on its own in-memory database: production events are never
-  touched, and `/demo/reset` swaps in a fresh station (the append-only table is never edited).
-- **Intake log** (`intake_log`, insert-only): idempotency receipts only. Occupancy and
-  cleaning-plan changes are events on the `station` stream (hash-chained) and are replayed
-  from there after a restart, together with guest links and guest-app intents.
+Some registered `/v1` operations still deliberately return `501`: incident persistence/linking, selected problem-correlation mutations, learning suggestions, audit endpoints and subticket completion. Consult route implementations before relying on a catalogued operation. External maintenance, lock, PMS, payment and communications adapters currently simulate effects; a confirmed simulated receipt is not a real technician booking or payment.
 
-Tables: `events`, `personal_data`, `ticket_tree`, `team_queue`, `approvals_waiting`,
-`building_view`, `audit_trail`, `projection_checkpoints`, `intake_log`, Better Auth tables.
-Migrations in `drizzle/` (`pnpm db:generate` after schema changes; `0001` holds the
-append-only trigger and GRANTs).
-
-## Limits (by design for now)
-
-One API process: the write lock, SSE bus, webhook replay cache and rate limiter are in memory.
-Scaling out needs shared versions (e.g. Postgres advisory locks, LISTEN/NOTIFY, a shared
-cache). Jobs created by actions live in the in-memory job plan. See CONTRACT.md open questions.
+In-process event hubs are not cross-process fan-out infrastructure. The staff workspace reconciles durable state as well as listening to SSE. Shared rate limits, production deployment hardening, live operational adapters and broader device validation remain pilot work.

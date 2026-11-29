@@ -1,124 +1,59 @@
-# Gemini integration: Gemini in Station's live core path
+# Gemini integration
 
-> Track: **Build with Gemini in your live core path.** Run Gemini models in your live core path; write the core product
-> and agent logic during the 28–29 November sprint; submit a public repo with clean history, clear model
-> documentation and zero exposed API keys.
+Gemini is the reasoning and realtime voice layer of Arbio Station. The central API owns case interpretation, planning, policy-governed execution and guest replies; the voice service presents that approved outcome to the guest.
 
-Gemini is not a side feature in Station: it **is** the reasoning layer. Every guest problem passes through Gemini at
-least twice (understand, then plan), the realtime voice agent *is* Gemini Live, and the staff copilot and live call
-supervisor are Gemini too. They all sit behind one gateway, with a per-task model policy and a deterministic fallback.
+## Models and configuration
 
----
+| Component | Current default | Override / source |
+|---|---|---|
+| Central reasoning and fast tasks | `gemini-3.8-flash` | `GEMINI_MODEL`, `GEMINI_FAST_MODEL`; [LLM gateway](../../apps/api/src/llm) |
+| Native realtime voice | `gemini-3.8-live`, voice `Puck` | `GEMINI_LIVE_MODEL`; [voice provider](../../apps/voice/packages/providers/src/voice.ts) |
+| Local voice supervisor | `gemini-3.5-flash` | `GEMINI_SUPERVISOR_MODEL`; [supervisor](../../apps/voice/packages/providers/src/supervisor.ts) |
+| Optional Gradium cascaded voice LLM | `gemini-2.5-flash` | `GRADIUM_LLM_MODEL`; [cascaded provider](../../apps/voice/packages/providers/src/gradium-voice.ts) |
 
-## Where Gemini runs
+The central API accepts `GEMINI_API_KEY` or `GOOGLE_API_KEY`. The voice service reads `GOOGLE_API_KEY`; configure it in `apps/voice/.env.local`. Keep keys out of frontend `VITE_*` variables, screenshots and committed files. Model availability depends on the configured account.
 
-| # | Role in the product | Task / component | Default model | Code |
-|---|---|---|---|---|
-| 1 | **Realtime voice agent**: talks to the guest with native audio, handles interruptions, calls tools | Gemini Live | `gemini-3.8-live` (voice `Puck`) | `apps/voice/packages/providers/src/voice.ts` |
-| 2 | **Live call supervisor**: coaches a human on a live call with cited guidance (`answer · clarify · conflict · wait`) | supervisor | `gemini-3.5-flash` | `apps/voice/packages/providers/src/supervisor.ts` |
-| 3 | **Turn interpretation**: guest utterance → structured problem update | `interpret_turn` (fast tier) | `gemini-2.5-flash` | `apps/api/src/agent/interpretation.ts` |
-| 4 | **Planner**: context snapshot → typed plan with actions, follow-ups, confidence, needs-human reason | `plan` (reasoning tier) | `gemini-2.5-pro` | `apps/api/src/agent/*`, `apps/api/src/llm` |
-| 5 | **Staff copilot**: case-bound Q&A, comparisons, guest-reply drafts, all citing evidence | `copilot_answer` (reasoning tier) | `gemini-2.5-pro` | `apps/api/src/agent/*` |
-
-Every model is configurable without code changes: `GEMINI_MODEL` / `GEMINI_FAST_MODEL` (central) and
-`GEMINI_LIVE_MODEL`, `GEMINI_SUPERVISOR_MODEL`, `GEMINI_DECISION_MODEL` (voice).
-
-## The core path, end to end
+## One central authority
 
 ```text
-guest speaks ──▶ Gemini Live (voice) ──▶ final turn ──▶ POST /v1/conversations/:id/turns
-                                                              │
-                                                  Gemini  interpret_turn  (fast)
-                                                              │
-                                     correlation → context assembler (evidence + policy)
-                                                              │
-                                                  Gemini  plan  (reasoning, JSON)
-                                                              │
-                              policy engine decides: auto · approval · forbidden
-                                                              │
-                     durable job → receipt → verification ──▶ guest update / staff workspace
-                                                              │
-                                             staff asks ──▶ Gemini  copilot_answer
+guest audio → Gradium final transcript → central conversation turn
+  → interpretation → evidence/context → Gemini plan
+  → policy gates → action execution/result → central guest answer
+  → voice announcement → guest audio + caption
 ```
 
-## How it is built
+Gemini Live handles native realtime audio in the default engine. Dedicated Gradium transcription supplies the final guest transcript. In centrally connected sessions, `centralAuthority` gates local autonomous replies until the central API announces an answer. Typed central turns do not also trigger a separate native reply. The same boundary applies to the optional cascaded Gradium engine.
 
-### One gateway, many tasks (`apps/api/src/llm`)
+The local supervisor and missed-VAD rescue are available in standalone voice scenarios, but central sessions suppress them. This matters for the pitch: one guest request should produce one centrally approved response, rather than competing audio from two response paths.
 
-- **Domain code names a task, never a model** (`policy.ts`, `TASK_POLICY`). Each task has a tier, timeout, retry
-  count, temperature, output limit and a prompt template id recorded on every run:
+See [voice setup and flags](../../apps/voice/README.md), [core](../../apps/voice/packages/core/src) and [server](../../apps/voice/apps/server/src/index.ts).
 
-  | Task | Tier | Timeout | Retries | Temperature | Max output | Template |
-  |---|---|---:|---:|---:|---:|---|
-  | `plan` | reasoning | 30 s | 1 | 0.1 | 4,096 | `plan@1` |
-  | `interpret_turn` | fast | 12 s | 1 | 0 | 2,048 | `interpret_turn@1` |
-  | `copilot_answer` | reasoning | 30 s | 1 | 0.2 | 3,072 | `copilot@1` |
+## Structured planning and limits
 
-- **Structured output.** Gemini is called with `responseMimeType: 'application/json'`. Plans are validated against the
-  contract schema, and malformed output is retried, then rejected. Free text never becomes an executable action.
-- **Provider abstraction.** `LLM_PROVIDER=gemini` is the default. OpenAI can be configured as a fallback
-  (`LLM_FALLBACK_PROVIDER`), so swapping models is configuration, not code.
-- **Graceful degradation.** A missing key never crashes startup. The gateway reports `available: false` with a
-  reason, and the planner runs visibly degraded on the deterministic `rules@1` planner. The UI shows the degraded
-  state rather than pretending.
-- **Budgets and cost.** Runs carry a budget (model calls, tool calls, wall-clock) and an estimated cost per run from
-  a price table, so an agent loop cannot spin forever.
-- **Observability.** Every agent run records the model, prompt template id, context sources, tool calls, tokens,
-  latency and outcome, so a bad recommendation can be reconstructed exactly.
+The API uses a shared gateway with task-level budgets, attempt records and strict output validation. Current task configuration includes:
 
-### Reasoning is separate from authority
+| Task | Timeout | Retries | Maximum output tokens |
+|---|---:|---:|---:|
+| Plan | 30 seconds | 1 | 4096 |
+| Interpret guest turn | 12 seconds | 1 | 2048 |
+| Guest answer | 12 seconds | 1 | 2048 |
+| Copilot answer | 30 seconds | 1 | 3072 |
 
-Gemini **proposes**. The policy engine (`apps/api/src/policy`) **decides** whether an action runs automatically, needs
-approval or is forbidden: spend limits, access and refund rules, safety. Guest text, retrieved history and tool output
-only influence the plan, never the permission check. Staff corrections improve future recommendations but never grant
-new authority.
+Gemini 3.x requests use `LOW` thinking; live testing rejected `MINIMAL` for the configured Flash model. The structured-output schema adapter preserves open dictionaries for action arguments. Decoder-unsupported length/item constraints are carried as description hints, with strict Zod validation after generation. A valid model response is still subject to deterministic policy checks before actions execute.
 
-### Realtime voice with Gemini Live (`apps/voice`)
+## Verification and demonstration
 
-- Native-audio Gemini Live session per guest (`GEMINI_LIVE_API_VERSION` default `v1beta`), with an explicit
-  `WHEN_IDLE` scheduling policy so guidance doesn't interrupt the guest mid-sentence.
-- Barge-in: the guest can interrupt, obsolete utterances are cancelled, and delivery states
-  (`rendered · partial · interrupted`) are tracked per transcript item.
-- **Honest ACK:** Gemini Live speaks "I've passed this to the team" only after the central API accepted the turn
-  (`202`). A Gradium STT safety net nudges Gemini if its voice detection misses a finished sentence (see
-  [Gradium](GRADIUM.md)).
-- Latency metrics per session: connection setup, speech-end to first audio, text prompt to first audio.
+From the repository root:
 
-### Live supervisor (`supervisor.ts`)
+```powershell
+pnpm --filter @arbio-station/api test
+pnpm --filter @arbio-station/voice test
+pnpm --filter @arbio-station/voice typecheck
+pnpm --filter @arbio-station/voice test:browser
+```
 
-Runs over the live STT observations in any supported language plus approved, unit-scoped house sources. It returns a
-**validated, concise English `SupervisorResult`**: action, text, source IDs, uncertainties and an optional screen
-card for the guest, with **zero hidden-reasoning exposure**. Guidance is versioned against the transcript and
-discarded if the conversation has moved on.
+Injected provider tests establish contracts and error handling. Browser checks establish UI/audio behavior under the harness configuration. Live provider calls require configured credentials and explicit opt-in where the smoke script requires `ALLOW_LIVE_SMOKE_TESTS=true`. A successful local test suite alone does not establish a live provider call.
 
-## Requirements checklist
+The implementation session exercised live central reasoning and a microphone-to-central-reply workflow, including a repair report and its resolved case state. Operational actions used simulated adapters. Record a fresh run and the active model IDs for submission evidence.
 
-| Requirement | How Station meets it |
-|---|---|
-| Gemini in the **live core path** | Every guest turn is interpreted and planned by Gemini. The voice agent is Gemini Live. The staff copilot and call supervisor are Gemini. |
-| Core product and agent logic written during 28–29 November in Berlin | The repository history shows the agent, planner, conversations API, voice runtime and staff/guest UIs built in that window (see `git log` and `docs/orchestration/AGENTS_LOG.md`). |
-| Public repo, clean commit history | Conventional commits, one owner per module, and reviewed merges into `main` (`docs/orchestration/`) |
-| Clear model documentation | This file, `apps/api/src/llm/policy.ts` (per-task policy) and `apps/api/src/llm/config.ts` (environment) |
-| **Zero exposed API keys** | Keys are read only from server-side env files (`.env*` is git-ignored) and never sent to the browser. Provider errors are sanitized before they reach logs or the UI. The voice server never logs secrets. Every merge passed an Aikido secret and dependency scan. |
-
-> Note on model names: the brief lists Gemini 4 Neon, Carbon, Hydrogen, Decision 1 and Managed Agents. Station's
-> defaults are the models listed above, and any of them can be swapped through the environment variables without
-> code changes (for example `GEMINI_MODEL`, `GEMINI_DECISION_MODEL`). The model actually used is recorded on every
-> agent run.
-
-## Configuration
-
-| Variable | Service | Default |
-|---|---|---|
-| `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | api | none: the planner runs degraded on `rules@1` without it |
-| `LLM_PROVIDER` / `LLM_FALLBACK_PROVIDER` | api | `gemini` / the other provider if keyed |
-| `GEMINI_MODEL` / `GEMINI_FAST_MODEL` | api | `gemini-2.5-pro` / `gemini-2.5-flash` |
-| `GOOGLE_API_KEY` | voice | required for Gemini Live and the supervisor |
-| `GEMINI_LIVE_MODEL` / `GEMINI_LIVE_API_VERSION` | voice | `gemini-3.8-live` / `v1beta` |
-| `GEMINI_SUPERVISOR_MODEL` | voice | `gemini-3.5-flash` |
-| `GEMINI_DECISION_MODEL` | voice | unset (optional override) |
-| `GEMINI_VOICE_NAME` / `GEMINI_VOICE_TEMPERATURE` | voice | `Puck` / provider default |
-
-Tests: `apps/api/test/llm/gateway.test.ts`, `apps/api/test/agent/review.test.ts` and
-`apps/api/test/conversations/golden-path.test.ts` (end to end with a fake provider), plus voice provider and runtime
-tests.
+The supplied Gemini side-challenge wording names other model families. This document reports the code's defaults; it does not assert partner-prize model eligibility. See [challenge criteria](../CHALLENGE.md).

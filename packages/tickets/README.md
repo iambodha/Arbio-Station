@@ -4,11 +4,11 @@ The "ticket core" for Arbio: guest problems become a **ticket tree** (incident �
 subticket) where every ticket knows who must act next, why it waits and when it may close; a
 human-in-charge **agent loop** proposes, people decide on cards, and the system learns from
 their corrections. Pure TypeScript domain package: no HTTP, no database, no UI, no LLM. All
-I/O is behind ports; `apps/api` plugs in Postgres, auth and HTTP.
+I/O is behind ports; [`apps/api`](../../apps/api/README.md) plugs in storage, auth, HTTP and live model providers. This package also exports the central operations model from `src/operations/`; the older ticket-tree core remains available for deterministic rules, fixtures and compatibility routes.
 
-- `CONTRACT.md`: shapes other teams depend on (ticket tree, nextActor, intents, decision cards, guest view, events).
-- `RULES.md`: every encoded rule with its source in the pack, and where the sources disagree.
-- `CLAUDE.md`: rules for coding agents working here.
+- [`CONTRACT.md`](CONTRACT.md): shapes other teams depend on (ticket tree, nextActor, intents, decision cards, guest view, events).
+- [`RULES.md`](RULES.md): every encoded rule with its source in the pack, and where the sources disagree.
+- [`CLAUDE.md`](CLAUDE.md): rules for coding agents working here.
 - [`docs/decisions/0001-event-sourced-case-core.md`](../../docs/decisions/0001-event-sourced-case-core.md): why event sourcing.
 
 ## Run
@@ -20,7 +20,7 @@ cd packages/tickets
 pnpm test        # vitest: unit tests + scenario replays of situations.json
 pnpm typecheck   # tsc --noEmit, strict
 pnpm lint        # biome
-pnpm check       # all three (the pre-commit hook runs it for every package)
+pnpm check       # typecheck, lint and tests
 ```
 
 Tests read the data pack from `../../arbio_data/data` (never write to it).
@@ -41,7 +41,7 @@ tick(now, case, data) ─> SLA / guest-update / escalation / routing events
 - **Rules are config:** `src/config/` (team hours, staff shifts, SLA, limits, budgets, shared building systems, action policy, handover/shift/learning thresholds).
 - **Ticket tree and ownership:** subtickets live in their parent's stream; child cases of an incident are their own streams, kept in sync by `CaseService` (process manager). Claim, release, handover (pending until accepted, escalated after 15 min), shift-end prompts, and a derived `nextActor` on every ticket.
 - **Building-aware priority:** `assessPriority` (free unit in the same building / property, guest in the flat, arrival within 24 h), with reasons and sources; re-run on every occupancy change.
-- **Agent loop:** a `Planner` (rule planner now, an LLM slot behind `validatePlannerOutput`) turns triggers into proposals; `buildDecisionCards` shows each person what they may decide; `runDecision` turns a decision into commands; `LearningService` keeps stats, rule and autonomy suggestions on the `policy` stream; only leads approve.
+- **Agent loop:** a `Planner` (the deterministic rule planner in this package, with output validation behind `validatePlannerOutput`) turns triggers into proposals; `buildDecisionCards` shows each person what they may decide; `runDecision` turns a decision into commands; `LearningService` keeps stats, rule and autonomy suggestions on the `policy` stream; only leads approve.
 
 ## Public API (`src/index.ts`)
 
@@ -104,6 +104,7 @@ every 5 minutes in between. "If …" events only run when the test enables them.
 ## Layout
 
 ```
+src/operations  central operations model and policy types exported to the /v1 API
 src/config      rules as data (teams, SLA, actions, limits, budgets, shared systems)
 src/domain      Zod schemas: Case, Subticket, tree, Action, GuestCaseInput, Intent, Proposal, cards, learning, Command, events
 src/core        decide / evolve / replay / tick, policy, SLA, availability, tree + nextActor, shifts, backup code release
@@ -123,8 +124,18 @@ src/demo        demo script for the API's /demo controls (situations.json → in
 src/exports     lane-owned export files (lane A, lane B, integration)
 ```
 
-## Next steps
+## Central operations and integration boundaries
 
-The HTTP API, Postgres event store, read models, auth and demo controls live in `apps/api`
-(see its README). Open: an LLM planner behind `validatePlannerOutput`, a persisted job plan,
-and a multi-process deployment (see CONTRACT.md open questions).
+The central `/v1` API uses the operations model exported from `src/operations/` together with API-owned conversation storage, evidence assembly, agent runs, policy checks, durable jobs, action receipts and fix verification. The Gemini gateway and optional provider fallback live in `apps/api`; this domain package itself makes no model or network calls.
+
+The legacy ticket-tree service and in-memory `JobPlan` remain useful for scenario tests and compatibility routes. They are distinct from the central API's persisted execution runtime. Legacy demo reset/advance controls do not reset central operations data.
+
+Scenario replays above are deterministic simulations over fixture data. They prove encoded decisions and lifecycle behavior; they do not book a real technician, change a physical lock or issue a payment. Current external execution adapters in the API explicitly simulate effects. See the [API README](../../apps/api/README.md) for implemented routes, authentication, storage and current `501` limitations.
+
+For package verification from the repository root:
+
+```sh
+pnpm --filter @arbio-station/tickets check
+```
+
+Broader staff/guest browser and live voice checks are documented in the [web README](../../apps/web/README.md).
