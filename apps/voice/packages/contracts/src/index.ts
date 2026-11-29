@@ -89,6 +89,8 @@ export interface ProviderCallbacks {
   onAudio: (audio: { pcm: Uint8Array; sampleRate: number; modeEpoch: number; recipient: 'guest' | 'human'; source: 'arbio-station' | 'translation'; itemId?: string }) => void;
   onHealth: (health: ProviderHealth) => void;
   onError: (error: { code: string; message: string }) => void;
+  /** All PCM and transcript chunks for one generated utterance have arrived. */
+  onOutputComplete?: () => void;
   /** Model detected a barge-in; clear already queued recipient playback immediately. */
   onInterrupted?: () => void;
   /** A real model-issued read-only tool call, never an invented background call ID. */

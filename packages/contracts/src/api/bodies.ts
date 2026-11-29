@@ -317,6 +317,10 @@ export const TurnAckSchema = component(
   'TurnAck',
   z.object({
     accepted: z.literal(true),
+    processing: z
+      .enum(['done', 'failed', 'none'])
+      .optional()
+      .describe('failed: stored but not processed; retry the same turn id/body.'),
     conversationId: ConversationIdSchema,
     turnId: TurnIdSchema,
     revision: z.number().int().min(1),

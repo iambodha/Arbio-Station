@@ -185,8 +185,14 @@ export interface StreamFrame {
 }
 
 export interface FrameSource<F extends StreamFrame> {
-  /** Frames after `cursor` (exclusive; undefined = from the start or "now"), oldest first. */
-  replay(cursor: string | undefined): Promise<readonly F[]> | readonly F[];
+  /**
+   * Frames after `cursor` (exclusive; undefined = from the start or "now"), oldest first. A
+   * long durable backlog is an async iterable that pages until it has caught up: it is sent
+   * page by page (waiting for a slow client) before the stream goes live, never cut off.
+   */
+  replay(
+    cursor: string | undefined,
+  ): Promise<readonly F[] | AsyncIterable<F>> | readonly F[] | AsyncIterable<F>;
   /** Live frames from now on, in log order (the order replay() returns them); returns the unsubscribe function. */
   subscribe(listener: (frame: F) => void): () => void;
 }
@@ -262,17 +268,15 @@ export const streamFrames = async <F extends StreamFrame>(
     options.keepAliveMs ?? DEFAULT_KEEPALIVE_MS,
   );
   sse.onClose(() => clearInterval(keepAlive));
-  let replayed: readonly F[];
   try {
-    replayed = await source.replay(cursor);
+    for await (const frame of await source.replay(cursor)) {
+      handoff.replayed(frame.id);
+      if (!(await deliver(frame))) return;
+    }
   } catch {
     // The stream is open already (200): end it; the client reconnects with its Last-Event-ID.
     sse.close();
     return;
-  }
-  for (const frame of replayed) {
-    handoff.replayed(frame.id);
-    if (!(await deliver(frame))) return;
   }
   // Frames published meanwhile (also while waiting for drain above) are flushed in order.
   while (pending.length > 0) {

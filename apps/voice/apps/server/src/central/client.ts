@@ -8,6 +8,7 @@
 
 export interface TurnAck {
   readonly accepted: true;
+  readonly processing?: 'done' | 'failed' | 'none';
   readonly conversationId: string;
   readonly turnId: string;
   readonly revision: number;
@@ -40,7 +41,7 @@ export interface SubmitTurnBody {
   readonly final: true;
   readonly observedAt: string;
   readonly about?: { caseId?: string; problemId?: string };
-  readonly signal?: { kind: string; caseId: string; problemId: string | null };
+  readonly signal?: { kind: 'confirm_fixed' | 'still_broken' | 'request_human' | 'confirm_move' | 'decline_move'; caseId: string; problemId: string | null };
   readonly asr?: { provider: string; model?: string; confidence?: number };
   readonly trace?: { sessionId?: string; providerTurnRef?: string; epoch?: number };
 }

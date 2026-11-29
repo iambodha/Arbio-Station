@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TurnInterpretationOutput } from '../../src/agent/index.js';
 import { createGuestTokens } from '../../src/auth/guest-token.js';
 import { operationsOf } from '../../src/composition/operations.js';
+import { conversationEvents, conversationSessions } from '../../src/conversations/schema.js';
 import { importArbioPack } from '../../src/data/import/index.js';
 import { loadEnv } from '../../src/env.js';
 import { type FakeResponder, fakeError } from '../../src/llm/index.js';
@@ -160,6 +161,53 @@ describe('golden path: guest turn → central case → operations sheet + worksp
       eventsCursor: string;
     };
   };
+  it('streams all 1205 historical frames and a concurrent live append in cursor order', async () => {
+    const { conversation } = await open(tokenS01);
+    const session = (await t.database.db.select().from(conversationSessions)).find(
+      (row) => row.conversationId === conversation.id,
+    );
+    if (!session) throw new Error('expected a conversation session row');
+    const occurredAt = new Date().toISOString();
+    const rows = Array.from({ length: 1205 }, (_, i) => ({
+      tenantId: session.tenantId,
+      conversationId: conversation.id,
+      seq: i + 1,
+      type: 'run.started',
+      occurredAt,
+      frame: {
+        id: String(i + 1),
+        eventId: `evt_backlog${i + 1}`,
+        resource: 'run' as const,
+        action: 'started' as const,
+        type: 'run.started' as const,
+        occurredAt,
+        data: { runId: 'run-backlog' },
+      },
+    }));
+    await t.database.db.insert(conversationEvents).values(rows);
+    let appended: Promise<Response> | undefined;
+    const response = await t.request(`/v1/conversations/${conversation.id}/events`, {
+      headers: { ...guest(tokenS01), 'last-event-id': '0' },
+    });
+    const frames = await readFrames(response, (received) => {
+      if (received.length >= 1000 && !appended) {
+        appended = jsonRequest(
+          t,
+          'POST',
+          `/v1/conversations/${conversation.id}/end`,
+          { reason: 'completed' },
+          undefined,
+          { ...guest(tokenS01), 'idempotency-key': `end-${conversation.id}` },
+        );
+      }
+      return received.some((frame) => frame.id === '1206');
+    });
+    expect((await appended)?.status).toBe(200);
+    expect(frames.map((frame) => Number(frame.id))).toEqual(
+      Array.from({ length: 1206 }, (_, i) => i + 1),
+    );
+  }, 120_000);
+
   const say = (token: string, conversationId: string, id: string, original: string, rev = 1) =>
     jsonRequest(
       t,
@@ -257,6 +305,8 @@ describe('golden path: guest turn → central case → operations sheet + worksp
       f.some((x) => x.event === 'case.updated'),
     );
     const types = frames.map((f) => f.event);
+    const reply = frames.find((frame) => frame.event === 'response.final');
+    if (reply) expect((reply.data.data as { sourceTurnId: string }).sourceTurnId).toBe(id);
     expect(types.slice(0, 3)).toEqual(['turn.accepted', 'case.linked', 'run.started']);
     expect(types).toContain('approval.required');
     expect(types).toContain('run.completed');

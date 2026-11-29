@@ -706,6 +706,7 @@ export async function connectTranslation(
           partialStartMs = undefined;
           partialStopMs = undefined;
         }
+        callbacks.onOutputComplete?.();
         resolveEosDrain?.();
         resolveEosDrain = null;
         break;

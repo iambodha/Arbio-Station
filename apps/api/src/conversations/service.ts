@@ -381,6 +381,7 @@ export class ConversationService {
     ctx: RequestContext,
     conversationId: string,
     cursor: string | undefined,
+    through?: number,
   ): Promise<ConversationStreamEvent[]> {
     const after = cursor === undefined ? 0 : Number(cursor);
     if (!Number.isSafeInteger(after) || after < 0)
@@ -393,11 +394,25 @@ export class ConversationService {
           eq(conversationEvents.tenantId, ctx.tenantId),
           eq(conversationEvents.conversationId, conversationId),
           sql`${conversationEvents.seq} > ${after}`,
+          ...(through === undefined ? [] : [sql`${conversationEvents.seq} <= ${through}`]),
         ),
       )
       .orderBy(asc(conversationEvents.seq))
       .limit(1000);
     return rows.map((r) => r.frame);
+  }
+
+  /** Drain the durable snapshot in pages before the subscribed live handoff. */
+  async *replayBacklog(ctx: RequestContext, conversationId: string, cursor: string | undefined) {
+    const through = await this.#lastSeq(ctx.tenantId, conversationId);
+    let after = cursor;
+    while (true) {
+      const page = await this.replay(ctx, conversationId, after, through);
+      for (const frame of page) yield frame;
+      const last = page.at(-1);
+      if (!last || page.length < 1000) return;
+      after = last.id;
+    }
   }
 
   /** Access check for a stream (call before replay/subscribe). */
@@ -719,6 +734,7 @@ export class ConversationService {
     if (acknowledgement) await this.#recordAssistant(ctx, session, acknowledgement);
     const ack: TurnAck = {
       accepted: true,
+      processing: outcome.processing,
       conversationId: session.conversationId as ConversationId,
       turnId: turn.id,
       revision: turn.revision,
@@ -854,7 +870,7 @@ export class ConversationService {
     const caseId = await this.#aboutCase(worker, reservationId, signal.caseId);
     if (!caseId) throw new ProblemError('not_found', 404, 'Case not found');
     if (signal.kind === 'request_human') {
-      await this.#handoff(ctx, session, { reason: 'guest_request' }, caseId);
+      await this.#handoff(ctx, session, { reason: 'guest_request' }, caseId, turn.id);
       return { ...NOTHING, caseIds: [caseId], line: 'handoff_requested' };
     }
     const snapshot = await this.#deps.intelligence.assembleContext(worker, {
@@ -951,7 +967,7 @@ export class ConversationService {
         runId: handle.runId,
       });
       const settled = handle.done
-        .then((result) => this.#runSettled(ctx, session, caseId, result))
+        .then((result) => this.#runSettled(ctx, session, caseId, result, turn.id))
         .catch((error: unknown) =>
           this.#deps.onError?.('conversation run follow-up failed', {
             conversationId: session.conversationId,
@@ -1001,6 +1017,7 @@ export class ConversationService {
     session: SessionRow,
     caseId: string,
     result: RunResult,
+    sourceTurnId: ConversationTurn['id'],
   ): Promise<void> {
     const { tenantId } = ctx;
     const id = session.conversationId;
@@ -1008,6 +1025,7 @@ export class ConversationService {
     const worker = workerContext(ctx);
     if (result.run.status !== 'completed') {
       await this.#emit(tenantId, id, 'run.failed', {
+        sourceTurnId,
         runId,
         degraded: result.run.degraded,
         // The case exists already; the team still has it. Nothing new to tell the guest.
@@ -1044,6 +1062,7 @@ export class ConversationService {
       const line = guestLine('colleague_reviewing', language);
       const turnId = this.#deps.ids('trn');
       await this.#emit(tenantId, id, 'response.final', {
+        sourceTurnId,
         runId,
         turnId,
         text: line.text,
@@ -1169,6 +1188,7 @@ export class ConversationService {
     session: SessionRow,
     body: Pick<RequestHandoffRequest, 'reason'>,
     caseId: string | null,
+    sourceTurnId?: ConversationTurn['id'],
   ): Promise<Handoff> {
     const at = this.#deps.now();
     const handoff: Handoff = {
@@ -1192,6 +1212,7 @@ export class ConversationService {
     if (caseId) await this.#escalate(ctx, caseId, body.reason, at);
     const language = session.conversation.language ?? 'en';
     await this.#emit(ctx.tenantId, session.conversationId, 'handoff.required', {
+      ...(sourceTurnId ? { sourceTurnId } : {}),
       handoff,
       guestMessage: guestLine('handoff_requested', language).text,
     });

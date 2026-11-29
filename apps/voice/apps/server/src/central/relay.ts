@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { redactCodes } from '../arbio/codeGuard';
-import { type CentralApi, CentralError, type ConversationFrame, type SubmitTurnBody, type TurnAck } from './client';
+import { redactCodes } from '../arbio/codeGuard.js';
+import { type CentralApi, CentralError, type ConversationFrame, type SubmitTurnBody, type TurnAck } from './client.js';
 
 /**
  * Voice as a pure interface (W4, S2 contract): every FINAL guest turn goes to the central
@@ -61,6 +61,7 @@ interface Link {
   /** Case/problem ids Station linked to this conversation (for status and signals). */
   readonly caseIds: Set<string>;
   ended: boolean;
+  readonly pendingTurns: Map<string, ConversationFrame[]>;
 }
 
 const LINES: Readonly<Record<string, { pending: string; degraded: string }>> = {
@@ -145,6 +146,7 @@ export class CentralRelay {
         queue: Promise.resolve(),
         caseIds: new Set(),
         ended: false,
+        pendingTurns: new Map(),
       };
       this.#links.set(sessionId, link);
       void this.#follow(link);
@@ -193,6 +195,7 @@ export class CentralRelay {
       ...(input.provider ? { asr: { provider: input.provider.slice(0, 64) } } : {}),
       trace: { sessionId, ...(input.epoch !== undefined ? { epoch: input.epoch } : {}) },
     };
+    link.pendingTurns.set(body.turnId, []);
     return this.#enqueue(link, () => this.#submit(link, body));
   }
 
@@ -210,6 +213,7 @@ export class CentralRelay {
       observedAt: this.#now().toISOString(),
       signal: { kind: input.kind, caseId: input.caseId, problemId: input.problemId },
     };
+    link.pendingTurns.set(body.turnId, []);
     return this.#enqueue(link, () => this.#submit(link, body));
   }
 
@@ -260,6 +264,10 @@ export class CentralRelay {
       if (link.ended) return;
       try {
         ack = await this.#api.submitTurn(link.guestToken, link.conversationId, body);
+        if (ack.processing === 'failed') {
+          ack = null;
+          throw new CentralError(202, 'processing_failed', true);
+        }
         break;
       } catch (error) {
         const retryable = error instanceof CentralError && error.retryable;
@@ -279,6 +287,9 @@ export class CentralRelay {
     }
     for (const caseId of ack.caseIds) link.caseIds.add(caseId);
     if (ack.acknowledgement?.text) this.#say(link, ack.acknowledgement.text);
+    const held = link.pendingTurns.get(body.turnId) ?? [];
+    link.pendingTurns.delete(body.turnId);
+    for (const frame of held) this.#onFrame(link, frame);
   }
 
   /** Follows the conversation stream (with cursor replay) until the session ends. */
@@ -307,6 +318,11 @@ export class CentralRelay {
   #onFrame(link: Link, frame: ConversationFrame): void {
     const data = frame.data;
     const text = (key: string) => (typeof data[key] === 'string' ? (data[key] as string) : null);
+    if (['response.final', 'handoff.required', 'run.failed'].includes(frame.type)) {
+      const source = text('sourceTurnId') ?? text('turnId');
+      const held = source ? link.pendingTurns.get(source) : undefined;
+      if (held) { if (held.length < 100) held.push(frame); return; }
+    }
     switch (frame.type) {
       case 'case.linked':
         if (text('caseId')) link.caseIds.add(text('caseId')!);

@@ -118,7 +118,7 @@ export const conversationsRoutes = (deps: AppDeps): Router => {
         req,
         res,
         {
-          replay: (cursor) => svc.replay(ctx, id, cursor),
+          replay: (cursor) => svc.replayBacklog(ctx, id, cursor),
           subscribe: (listener) => svc.subscribe(ctx, id, listener),
         },
         keepAlive,

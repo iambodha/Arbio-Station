@@ -181,6 +181,9 @@ describe('SessionRecorder', () => {
     clock = 1_250;
     tapped.onAudio({ pcm: pcm(480, 5), sampleRate: 24_000, modeEpoch: 1, recipient: 'guest', source: 'arbio-station', itemId: 'it_1' });
     tapped.onAudio({ pcm: pcm(480, 6), sampleRate: 24_000, modeEpoch: 1, recipient: 'guest', source: 'arbio-station' });
+    // Only runtime-accepted PCM is recorded. Raw provider callbacks above are not a recording tap.
+    controller.emit(sink => sink.audio('sess_1', { pcm: pcm(480, 5), sampleRate: 24_000, modeEpoch: 1, recipient: 'guest', source: 'arbio-station', itemId: 'it_1' }));
+    controller.emit(sink => sink.audio('sess_1', { pcm: pcm(480, 6), sampleRate: 24_000, modeEpoch: 1, recipient: 'guest', source: 'arbio-station' }));
     clock = 1_300;
     tapped.onInterrupted!();
     tapped.onContextRequest!({ id: 'call_1', query: 'wifi password' });
@@ -227,6 +230,22 @@ describe('SessionRecorder', () => {
     const events = await lines(join(folder, 'events.jsonl'));
     expect(events.map(e => [e.source, e.role, e.text])).toEqual([['gemini', 'guest', 'hello'], ['gemini', 'arbio-station', 'Hi there'], ['gradium', 'guest', 'hello']]);
     expect(events[0]).toMatchObject({ type: 'transcript', tMs: 300, final: true });
+  });
+
+  it('never records unaccepted provider PCM and redacts provider captions', async () => {
+    const recorder = new SessionRecorder({ dataDir: dir });
+    const controller = fakeController();
+    controller.active.add('sess_code');
+    recorder.attach(controller.source);
+    const fakes = fakeProviders();
+    await recorder.providersFor('sess_code', fakes.port).connectVoice('en', 1, baseCallbacks());
+    const folder = recorder.dirFor('sess_code')!;
+    fakes.voiceCallbacks[0]!.onAudio({ pcm: pcm(480, 9), sampleRate: 24_000, modeEpoch: 1, recipient: 'guest', source: 'arbio-station' });
+    fakes.voiceCallbacks[0]!.onTranscript({ participantId: 'model', role: 'arbio-station', kind: 'assistant', language: 'en', text: 'Your code is 482913', sourceIds: [], delivery: 'generated', provider: 'fake', modeEpoch: 1, final: true });
+    await recorder.close();
+    const out = parseWav(await readFile(join(folder, 'arbio-station-out.wav')));
+    expect(out.dataSize).toBe(0);
+    expect(JSON.stringify(await lines(join(folder, 'events.jsonl')))).not.toContain('482913');
   });
 
   it('does not record unsafe or already-ended sessions and passes calls straight through', async () => {

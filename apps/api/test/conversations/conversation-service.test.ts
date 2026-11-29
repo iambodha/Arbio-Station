@@ -1,8 +1,10 @@
 import type { RequestContext } from '@arbio-station/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CentralRelay } from '../../../voice/apps/server/src/central/relay.js';
 import { randomIds, type TurnInterpretationOutput } from '../../src/agent/index.js';
 import { type Composition, composeCaseCore } from '../../src/composition.js';
 import { ConversationService, guestLine } from '../../src/conversations/index.js';
+import { conversationEvents } from '../../src/conversations/schema.js';
 import { type FakeResponder, fakeError } from '../../src/llm/index.js';
 import { scopesFor } from '../../src/policy/index.js';
 import { dataOf, fakeGateway, planJson } from '../agent/plans.js';
@@ -123,6 +125,78 @@ describe('ConversationService', () => {
     const third = await svc.submitTurn(guest, conversation.id, body, `${body.turnId}:1`);
     expect(third).toEqual({ ...retry, duplicate: true });
     await svc.idle();
+  }, 120_000);
+
+  it('real central intake failure is retried automatically by voice with the identical turn', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bodies: unknown[] = [];
+    const spoken: string[] = [];
+    failIntake = true;
+    const relay = new CentralRelay({
+      api: {
+        openConversation: async () => ({ conversationId: conversation.id, cursor: '0' }),
+        submitTurn: async (_token, id, body) => {
+          bodies.push(structuredClone(body));
+          const result = await svc.submitTurn(guest, id, body, `${body.turnId}:${body.revision}`);
+          failIntake = false;
+          return result;
+        },
+        streamEvents: async (_token, _id, cursor, _listener, signal) =>
+          new Promise((resolve) =>
+            signal.addEventListener('abort', () => resolve(cursor), { once: true }),
+          ),
+        endConversation: async () => {},
+      },
+      speaker: { say: (_id, text) => spoken.push(text) },
+      retryDelaysMs: [0],
+      sleep: async () => {},
+    });
+    await relay.attach('voice-retry', 'token', { language: 'en' });
+    await relay.guestTurn('voice-retry', { text: 'the heating is not working', language: 'en' });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(spoken[0]).toMatch(/still trying/);
+    expect(spoken.at(-1)).toBe(guestLine('passed_to_team', 'en').text);
+    await relay.shutdown();
+    await svc.idle();
+  }, 120_000);
+
+  it('pages more than 1000 durable frames before concurrent live delivery', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const rows = Array.from({ length: 1205 }, (_, index) => {
+      const seq = index + 1;
+      const occurredAt = OBSERVED_AT;
+      return {
+        tenantId: TENANT,
+        conversationId: conversation.id,
+        seq,
+        type: 'run.started',
+        occurredAt,
+        frame: {
+          resource: 'run' as const,
+          action: 'started' as const,
+          eventId: `evt_backlog${seq}`,
+          id: String(seq),
+          type: 'run.started' as const,
+          occurredAt,
+          data: { runId: 'run-backlog' },
+        },
+      };
+    });
+    await imported.database.db.insert(conversationEvents).values(rows);
+    const ids: number[] = [];
+    for await (const frame of svc.replayBacklog(guest, conversation.id, '0')) {
+      ids.push(Number(frame.id));
+      if (ids.length === 1000) {
+        const first = rows[0];
+        if (!first) throw new Error('expected a stored conversation frame');
+        const live = { ...first, seq: 1206, frame: { ...first.frame, id: '1206' } };
+        await imported.database.db.insert(conversationEvents).values(live);
+      }
+    }
+    expect(ids).toEqual(Array.from({ length: 1205 }, (_, i) => i + 1));
+    const live = await svc.replay(guest, conversation.id, '1205');
+    expect(live.map((f) => f.id)).toEqual(['1206']);
   }, 120_000);
 
   it('access codes never reach stored turns or the model (SEC-005)', async () => {

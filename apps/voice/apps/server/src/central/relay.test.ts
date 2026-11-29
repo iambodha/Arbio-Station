@@ -118,3 +118,52 @@ it('resumes SSE after the last delivered frame even when the stream breaks', asy
   expect(spoken).toEqual(['The team is reviewing it.']);
   await relay.shutdown();
 });
+
+for (const type of ['response.final', 'handoff.required', 'run.failed']) for (const lost of [false, true]) it(`holds early ${type} until its source turn ACK (${lost ? 'lost' : 'delayed'})`, async () => {
+  const api = new FakeCentral();
+  let emit!: (frame: ConversationFrame) => void;
+  api.streamEvents = async (_t, _c, cursor, onFrame, signal) => {
+    emit = onFrame;
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve(cursor), { once: true }));
+  };
+  let finish!: (value: TurnAck) => void;
+  let reject!: (error: CentralError) => void;
+  api.submitTurn = async (_t, _c, body) => {
+    api.submissions.push(body);
+    return new Promise((resolve, fail) => { finish = resolve; reject = fail; });
+  };
+  const spoken: string[] = [];
+  const relay = new CentralRelay({ api, speaker: { say: (_s, line) => spoken.push(line) }, retryDelaysMs: [], newTurnId: () => 'trn-fixed' });
+  await relay.attach('sess', 'token', { language: 'en' });
+  const submitted = relay.guestTurn('sess', { text: 'heating broken', language: 'en' });
+  await Promise.resolve();
+  emit({ id: '9', type, occurredAt: new Date().toISOString(), data: {
+    turnId: 'trn-assistant', sourceTurnId: 'trn-fixed', text: 'A colleague is reviewing it now.', guestMessage: 'A colleague is reviewing it now.'
+  } });
+  expect(spoken).toEqual([]);
+  if (lost) reject(new CentralError(null, 'network', true));
+  else finish(ack(api.submissions[0]!));
+  await submitted;
+  if (lost) expect(spoken.join(' ')).not.toContain('reviewing');
+  else expect(spoken).toEqual([ack(api.submissions[0]!).acknowledgement!.text, 'A colleague is reviewing it now.']);
+  await relay.shutdown();
+});
+
+it('retries a stored but failed ACK and degrades when processing never succeeds', async () => {
+  const api = new FakeCentral();
+  api.submitTurn = async (_t, _c, body) => {
+    api.submissions.push(structuredClone(body));
+    return { ...ack(body), processing: 'failed', acknowledgement: { text: 'saved, still trying', language: 'en' } };
+  };
+  const spoken: string[] = [];
+  const relay = relayFor(api, spoken);
+  await relay.attach('sess', 'token', { language: 'en' });
+  await relay.guestTurn('sess', { text: 'broken heater', language: 'en' });
+  expect(api.submissions).toHaveLength(3);
+  expect(api.submissions.every(body => JSON.stringify(body) === JSON.stringify(api.submissions[0]))).toBe(true);
+  expect(spoken).toHaveLength(2);
+  expect(spoken[0]).toMatch(/still trying/);
+  expect(spoken[1]).toMatch(/couldn't reach/);
+  expect(spoken.join(' ')).not.toContain('reviewing');
+  await relay.shutdown();
+});

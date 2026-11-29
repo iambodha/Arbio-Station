@@ -1932,6 +1932,7 @@ export async function connectVoice(
             );
           }
           modelTurnActive = false;
+          callbacks.onOutputComplete?.();
         }
       }
 

@@ -10136,6 +10136,8 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              $ref: "#/components/schemas/TurnId"
             run:
               $ref: "#/components/schemas/AgentRun"
           required:
@@ -13536,6 +13538,8 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              $ref: "#/components/schemas/TurnId"
             handoff:
               $ref: "#/components/schemas/Handoff"
             guestMessage:
@@ -13781,6 +13785,9 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              description: Guest turn whose POST must be acknowledged before speech.
+              $ref: "#/components/schemas/TurnId"
             runId:
               $ref: "#/components/schemas/RunId"
             turnId:
@@ -13870,6 +13877,8 @@ components:
         data:
           type: object
           properties:
+            sourceTurnId:
+              $ref: "#/components/schemas/TurnId"
             runId:
               $ref: "#/components/schemas/RunId"
             degraded:
@@ -21627,6 +21636,13 @@ components:
         accepted:
           type: boolean
           const: true
+        processing:
+          description: "failed: stored but not processed; retry the same turn id/body."
+          type: string
+          enum:
+            - done
+            - failed
+            - none
         conversationId:
           $ref: "#/components/schemas/ConversationId"
         turnId:
