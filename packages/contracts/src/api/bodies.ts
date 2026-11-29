@@ -254,6 +254,28 @@ export const ConversationCreatedSchema = component(
   'Conversation plus authoritative scope/capabilities and the stream cursor.',
 );
 
+/**
+ * What the guest chose in the web report form. These are the guest's own answers, not a client
+ * classification: the central planner treats them as evidence (category is a hint, urgency is
+ * the guest's stated urgency, never the case priority; policy floors still apply).
+ */
+export const GuestReportAnswersSchema = component(
+  'GuestReportAnswers',
+  z.strictObject({
+    categoryHint: ProblemCategorySchema.optional().describe('Topic the guest picked (a hint).'),
+    urgency: z
+      .enum(['emergency', 'urgent', 'today', 'can_wait'])
+      .optional()
+      .describe('How urgent the guest says it is.'),
+    selfHelpTried: z
+      .array(z.string().min(1).max(500))
+      .max(10)
+      .optional()
+      .describe('What the guest says they already tried.'),
+  }),
+  'Structured answers from the guest report form, carried with the raw turn to central triage.',
+);
+
 export const SubmitTurnRequestSchema = component(
   'SubmitTurnRequest',
   z.strictObject({
@@ -296,6 +318,9 @@ export const SubmitTurnRequestSchema = component(
       .optional(),
     supersedesRevision: z.number().int().min(1).optional(),
     attachmentIds: z.array(AttachmentIdSchema).max(10).optional(),
+    report: GuestReportAnswersSchema.optional().describe(
+      'Answers from the guest report form sent with this turn (input for central triage).',
+    ),
     trace: z
       .strictObject({
         sessionId: z.string().max(200).optional(),
