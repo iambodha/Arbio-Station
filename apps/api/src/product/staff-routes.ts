@@ -48,6 +48,7 @@ import {
   ticketIdsFor,
   turnOf,
 } from './context.js';
+import { agentActivity, agentSummary } from './agent-feed.js';
 import { reservationSummaryOf } from './stay.js';
 import { attachmentOf, listTickets, parseTicketQuery, ticketDetailOf } from './tickets.js';
 import { readUpload } from './uploads.js';
@@ -268,6 +269,28 @@ export const productStaffRoutes = (
     if (!opened.duplicate)
       await setTicketChannel(deps.db, opened.ticketId, 'staff', deps.clock.now());
     return c.json({ ticketId: opened.ticketId }, opened.duplicate ? 200 : 201);
+  });
+
+  // Station as a visible teammate (docs/product/AGENTIC_UX.md).
+  const feed = async (me: ReturnType<typeof staffActorOf>) => {
+    const s = station();
+    const tickets = await s.tickets();
+    const histories = new Map(
+      await Promise.all(tickets.map(async (t) => [t.id, await s.history(t.id)] as const)),
+    );
+    const learning = await s.learningState();
+    const ctx = await rowContext(deps, me);
+    const items = agentActivity({ tickets, histories, learning, config: await s.config(), ctx });
+    return { items, learning, ctx, waiting: [...ctx.pendingByTicket.values()].reduce((a, b) => a + b, 0) };
+  };
+  routes.get('/agent/summary', async (c) => {
+    const { items, learning, ctx, waiting } = await feed(staffActorOf(c));
+    return c.json(agentSummary(items, waiting, learning, ctx.now));
+  });
+  routes.get('/agent/activity', async (c) => {
+    const limit = z.coerce.number().int().min(1).max(200).default(30).parse(c.req.query('limit'));
+    const { items } = await feed(staffActorOf(c));
+    return c.json({ items: items.slice(0, limit) });
   });
 
   routes.get('/tickets/:id/detail', async (c) => {

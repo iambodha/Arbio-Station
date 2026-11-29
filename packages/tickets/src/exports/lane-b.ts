@@ -42,6 +42,7 @@ export {
   PROBLEM_NOUN,
   plainAction,
   plainProposal,
+  policyChangePlain,
   ruleSuggestionPlain,
   stepSentence,
   stepsSentence,

@@ -714,6 +714,28 @@ export const ruleSuggestionPlain = (s: {
   }
 };
 
+const TIER_WORDS: Readonly<Record<string, string>> = {
+  safe_auto: 'Station does it on its own',
+  one_tap: 'one tap by a person',
+  human_only: 'a person does it',
+};
+
+/** An approved policy change as a rule in plain words ("heating tickets are never below high"). */
+export const policyChangePlain = (
+  c: Parameters<typeof ruleSuggestionPlain>[0]['proposedChange'],
+): string => {
+  switch (c.kind) {
+    case 'default_owner':
+      return `${categoryText(c.category)} tickets go to ${TEAM_LABEL[c.team]} by default`;
+    case 'priority_floor':
+      return `${categoryText(c.category)} tickets are never below ${c.minimum}`;
+    case 'compensation_share':
+      return `compensation for ${c.severity} problems is ${Math.round(c.share * 100)}% of the nightly rate`;
+    case 'action_tier':
+      return `${ACTION_GERUND[c.actionType]}: ${TIER_WORDS[c.tier] ?? c.tier}`;
+  }
+};
+
 /** "You confirmed 'moving the guest' unchanged 5 of 5 times. Let Station do it on its own?" */
 export const autonomySuggestionPlain = (a: {
   readonly actionType: ActionType;

@@ -72,6 +72,8 @@ Empty values count as unset.
 | `AIKIDO_BLOCK`, `AIKIDO_TOKEN` | unset | Aikido Zen (set in the real process environment) |
 | `LOG_LEVEL` | `info` | |
 | `ARBIO_DATA_DIR` | `../../arbio_data/data` | the PMS adapter's JSON files (read-only) |
+| `GOOGLE_API_KEY` | unset | turns on the Gemini ticket planner (`llm:<model>`); unset → rules only |
+| `GEMINI_PLANNER_MODEL` | `gemini-3.5-flash` | model of the ticket planner |
 
 ## Endpoints
 
@@ -97,8 +99,10 @@ Auth: **staff** = 2FA-verified session; **lead** = staff with role lead; **guest
 | `POST /tickets/:id/attachments` | staff | raw JPEG/PNG/WebP/HEIC/PDF ≤ 10 MB, `x-file-name` → `201 Attachment` |
 | `POST /tickets/:id/conversations` | staff | link a conversation |
 | `POST /tickets/:id/claim`, `release`, `handover`, `accept`, `decline`, `escalate`, `actions/:actionId/execute` | staff | unchanged |
-| `GET /inbox`, `POST /decisions`, `GET /queue`, `GET /approvals`, `GET /buildings[/:id]` | staff | unchanged |
-| `GET /learning`, `POST /learning/*` | lead | unchanged |
+| `GET /inbox`, `POST /decisions`, `GET /queue`, `GET /approvals`, `GET /buildings[/:id]` | staff | cards carry `headline`, `why`, `basedOn[]`, `suggestedBy`, `optionLabels[]` (docs/product/AGENTIC_UX.md) |
+| `GET /agent/summary` | staff | `{ autoHandledToday, waitingForYou, confirmedRate7d, proposals7d, learnedRules }` |
+| `GET /agent/activity?limit=30` | staff | `{ items }`, newest first: auto_done, proposed, confirmed, changed, rejected, learned, opened; `text` is one plain sentence |
+| `GET /learning`, `POST /learning/*` | lead | suggestions and autonomy suggestions carry a `plain` sentence |
 | `GET /attachments/:id` | staff, or the guest of the ticket's reservation / the uploader | bytes, `private, no-store`, `nosniff` |
 | `GET /conversations?active=&ticketId=`, `GET /conversations/:id` | staff | summaries; one conversation with all turns |
 | `GET /conversations/:id/recording` | staff | `404` unless a recording exists (none in v1) |
@@ -129,6 +133,13 @@ signed intake / guest app / staff ──> Station (one write lock)
    ──> projector ──> read tables ──> /stream notices (after the projection)
 ```
 
+- **Ticket planner:** the rule planner (`rules@1`) always plans. With `GOOGLE_API_KEY`, the
+  Gemini planner (`src/station/gemini-planner.ts`) then chooses one of the rule options per
+  proposal and writes the plain headline/why (`suggestedBy: ai`). It cannot add steps, action
+  types or amounts; output is Zod-validated and guard-checked; failures and timeouts (6 s) keep
+  the rule proposal. The core still decides tiers, approvers, floors and consent. One `ai plan`
+  info log line per call (model, trigger, category, outcome, ms; no guest data). Detector sweeps
+  stay rules-only.
 - **PMS adapter:** `createJsonPmsAdapter(ARBIO_DATA_DIR)` (`PmsAdapter` in packages/tickets).
   Guests get allowlisted views only (`src/product/stay.ts`, no-leak tests).
 - **Durability:** events, the job plan (`JobPlanChanged`), occupancy changes, guest links and

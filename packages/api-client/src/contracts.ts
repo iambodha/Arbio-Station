@@ -194,6 +194,41 @@ export interface TimelineEntry {
   readonly subticketId: string | null;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Agent feed (additive, docs/product/AGENTIC_UX.md)
+// ---------------------------------------------------------------------------------------------
+
+/** GET /agent/summary (staff). */
+export interface AgentSummary {
+  readonly autoHandledToday: number;
+  readonly waitingForYou: number;
+  /** Share of decided proposals confirmed unchanged in the last 7 days (0..1), null if none. */
+  readonly confirmedRate7d: number | null;
+  readonly proposals7d: number;
+  readonly learnedRules: number;
+}
+
+export type AgentActivityKind =
+  | 'auto_done'
+  | 'proposed'
+  | 'confirmed'
+  | 'changed'
+  | 'rejected'
+  | 'learned'
+  | 'opened';
+
+/** One line of GET /agent/activity?limit=30 (staff), newest first. */
+export interface AgentActivityItem {
+  readonly id: string;
+  readonly at: string;
+  readonly ticketId: string | null;
+  readonly ticketTitle: string | null;
+  readonly kind: AgentActivityKind;
+  /** One plain sentence. */
+  readonly text: string;
+  readonly actor: { readonly type: 'agent' | 'staff' | 'guest' | 'system'; readonly name: string };
+}
+
 export interface TranscriptTurn {
   readonly id: string;
   readonly at: string;
