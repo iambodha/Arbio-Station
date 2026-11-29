@@ -1,83 +1,69 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { defineConfig, type Plugin } from 'vite';
-import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig, type Plugin } from 'vite';
 
-// Vibbodh's server only accepts origin :5173 and Host :5173/:3001, so rewrite both on HTTP and WS proxy requests,
-// but only when the request really comes from this dev server's own page (blocks cross-site hijacking).
-const ORIGIN = 'http://localhost:5173';
-const OWN = new Set(['http://localhost:5174', 'http://127.0.0.1:5174']);
-const rewrite = (r: { setHeader(k: string, v: string): void }, req: { headers: { origin?: string } }) => {
-  if (req.headers.origin && OWN.has(req.headers.origin)) { r.setHeader('origin', ORIGIN); r.setHeader('host', 'localhost:5173'); }
-};
+/** No chunk may be larger than this (minified bytes). */
+export const MAX_CHUNK_BYTES = 250 * 1024;
 
-// Dev-only: writes staff case Markdown to <repo>/docs/cases/<reservationId>/<caseId>.md. This writes files, so ids are
-// validated strictly (no dots or slashes can match) and the resolved path must stay under docs/cases.
-const RESERVATION_ID = /^[a-z]{3}-[0-9a-f]{12}$/;
-const CASE_ID = /^[A-Za-z0-9][\w-]{0,79}$/; // seeds use 'tkt-anna-heating', new cases 'tkt-new-<n>-<ms>'
-function caseMarkdownWriter(): Plugin {
-  const root = resolve(import.meta.dirname, '../../docs/cases');
+/**
+ * Build guard: Arbio's reference data (arbio_data/) stays on the server, behind the API. The build
+ * fails if anything in the browser bundle imports it, or if a chunk grows past MAX_CHUNK_BYTES.
+ */
+export function guestBundleGuard(): Plugin {
   return {
-    name: 'case-markdown-writer',
-    configureServer(server) {
-      server.middlewares.use('/guest-api/cases', (req, res, next) => {
-        const m = /^\/([^/]+)\/markdown\/?$/.exec(req.url?.split('?')[0] ?? '');
-        if (req.method !== 'POST' || !m) return next();
-        const fail = (code: number) => { res.statusCode = code; res.end(); };
-        // Fixed allowlists (never derived from the request): blocks cross-site forms and DNS rebinding.
-        const hosts = ['localhost:5174', '127.0.0.1:5174'];
-        const origin = req.headers.origin;
-        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '') || !origin || !OWN.has(origin) || !hosts.includes(req.headers.host ?? '')) return fail(403);
-        let caseId: string;
-        try { caseId = decodeURIComponent(m[1]!); } catch { return fail(400); }
-        if (!CASE_ID.test(caseId)) return fail(400);
-        let body = '', done = false;
-        req.on('data', c => { if (done) return; body += c; if (body.length > 1_000_000) { done = true; fail(413); req.destroy(); } });
-        req.on('end', () => {
-          if (done) return;
-          try {
-            const { reservationId, markdown } = JSON.parse(body) as { reservationId?: unknown; markdown?: unknown };
-            if (typeof reservationId !== 'string' || !RESERVATION_ID.test(reservationId) || typeof markdown !== 'string') return fail(400);
-            const file = resolve(root, reservationId, `${caseId}.md`);
-            if (!file.startsWith(root + sep)) return fail(400);
-            mkdirSync(dirname(file), { recursive: true });
-            writeFileSync(file, markdown);
-            res.statusCode = 204; res.end();
-          } catch { fail(400); }
-        });
-      });
-    }
+    name: 'guest-bundle-guard',
+    apply: 'build',
+    load(id) {
+      if (/[\\/]arbio_data[\\/]/.test(id)) this.error(`arbio_data must never reach the browser bundle (imported: ${id})`);
+      return null;
+    },
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type === 'chunk' && file.code.length > MAX_CHUNK_BYTES)
+          this.error(`chunk ${file.fileName} is ${Math.round(file.code.length / 1024)} kB (limit ${MAX_CHUNK_BYTES / 1024} kB)`);
+      }
+    },
   };
 }
 
+const env = process.env;
+
 export default defineConfig({
   root: import.meta.dirname,
-  plugins: [react(), tailwindcss(), caseMarkdownWriter()],
-  resolve: {
-    conditions: ['source', 'module', 'browser', 'development|production'],
-    alias: {
-      // The tickets barrel includes a node-only data loader; stub its node imports for the browser.
-      'node:fs/promises': fileURLToPath(new URL('./src/shims/node-fs-promises.ts', import.meta.url)),
-      'node:path': fileURLToPath(new URL('./src/shims/node-path.ts', import.meta.url)),
-    }
-  },
+  plugins: [react(), tailwindcss(), guestBundleGuard()],
+  resolve: { conditions: ['source', 'module', 'browser', 'development|production'] },
   server: {
     host: '127.0.0.1',
     port: 5174,
     strictPort: true,
+    // Standalone dev only: the one-origin dev proxy (pnpm dev, :4000) normally sits in front. Plain
+    // prefix-stripping forwards, no header rewriting.
     proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:3001',
-        changeOrigin: false,
-        ws: true,
-        configure: proxy => {
-          proxy.on('proxyReq', (r, req) => rewrite(r, req));
-          proxy.on('proxyReqWs', (r, req) => rewrite(r, req));
-        }
-      }
-    }
+      '/api': { target: env.GUEST_DEV_API_TARGET ?? 'http://127.0.0.1:8787', rewrite: (p) => p.replace(/^\/api/, '') },
+      '/voice': { target: env.GUEST_DEV_VOICE_TARGET ?? 'http://127.0.0.1:3001', ws: true, rewrite: (p) => p.replace(/^\/voice/, '') },
+    },
   },
-  build: { outDir: 'dist', emptyOutDir: true }
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    chunkSizeWarningLimit: MAX_CHUNK_BYTES / 1024,
+    rolldownOptions: {
+      treeshake: {
+        // api-client's intake client (server-only) imports the case core's Zod schemas. The guest app
+        // only uses the guest client and types, so the core is side-effect free here and drops out.
+        moduleSideEffects: (id: string) => !/[\\/]packages[\\/]tickets[\\/]/.test(id),
+      },
+      output: {
+        // Long-lived vendor chunks, each well under the limit, so screens stay small and cacheable.
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 3 },
+            { name: 'router', test: /[\\/]node_modules[\\/](react-router|cookie|set-cookie-parser)[\\/]/, priority: 2 },
+            { name: 'zod', test: /[\\/]node_modules[\\/]zod[\\/]/, priority: 2 },
+            { name: 'vendor', test: /[\\/]node_modules[\\/]/, priority: 1 },
+          ],
+        },
+      },
+    },
+  },
 });

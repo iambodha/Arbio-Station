@@ -1,70 +1,61 @@
-import { useState } from 'react';
-import { now } from '../domain/clock';
-import { formatDate, useT } from '../i18n/i18n';
+import { Divider, ErrorState, Loading } from '@arbio-station/ui';
+import { useCallback } from 'react';
+import { guestApi } from '../api/guest';
+import { useLoad } from '../api/load';
+import { stayDay } from '../domain/stay';
+import { formatDate, formatDay, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
-import { Divider } from '@arbio-station/ui';
-import type { AccessCodeView } from '../domain/types';
-import { CodeChangeAlert, WHEN } from './home/CodeChangeAlert';
+import { CopyButton } from '../ui/CopyButton';
+import { BackupCode } from './home/BackupCode';
 
-function CopyButton({ value }: { value: string }) {
+const SUBTLE = 'text-[var(--ark-text-subtle)]';
+const WHEN: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+
+/** Door codes from GET /guest/access: only the guest's own, only inside their window. */
+function AccessCodes() {
   const t = useT();
-  const [done, setDone] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(value).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }, () => undefined);
-  };
+  const { stay, reservationId } = useStay();
+  const access = useLoad(useCallback(() => guestApi().access(), []), `access:${reservationId}`);
+  const tz = stay.unit.timeZone;
+  if (access.loading && !access.data) return <Loading />;
+  if (access.error != null && !access.data) return <ErrorState message={t('stay.codes.error')} onRetry={access.reload} />;
+  const codes = access.data?.codes ?? [];
+  if (codes.length === 0) return <p className={`ark-t-display-16 ${SUBTLE}`}>{t('stay.codes.none')}</p>;
   return (
-    <button type="button" onClick={copy} className="ark-focusable ark-t-display-14 rounded-sm underline underline-offset-4 decoration-[var(--ark-divider-strong)] hover:decoration-current">
-      <span aria-live="polite">{done ? t('stay.copied') : t('stay.copy')}</span>
-    </button>
+    <ul className="m-0 flex list-none flex-col gap-4 p-0" aria-label={t('stay.codes.title')}>
+      {codes.map((c) => (
+        <li key={`${c.label}:${c.validFrom}`} className="flex items-center justify-between gap-4">
+          <div>
+            <p className={`ark-t-display-14 ${SUBTLE}`}>{c.label}</p>
+            <p className="font-mono text-2xl tracking-widest">{c.code}</p>
+            <p className={`ark-t-display-14 ${SUBTLE}`}>{t('stay.validFrom', { from: formatDate(c.validFrom, WHEN, tz), until: formatDate(c.validUntil, WHEN, tz) })}</p>
+          </div>
+          <CopyButton value={c.code} label={c.label} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
-const SUBTLE = 'text-[var(--ark-text-subtle)]';
-
 export default function Stay() {
   const t = useT();
-  const { stay } = useStay();
-  const tz = stay.timeZone;
-  const day: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' };
-  const g = stay.guests;
-  const t0 = now().getTime();
+  const { stay, tickets } = useStay();
+  const tz = stay.unit.timeZone;
+  const { unit } = stay;
+  const day = (v: string, time: string | null) => [formatDay(stayDay(v, tz)), time].filter(Boolean).join(', ');
 
   const facts: [string, string][] = [
-    [t('stay.fact.arrival'), `${formatDate(stay.arrival, day, tz)}, ${stay.checkInTime}`],
-    [t('stay.fact.departure'), `${formatDate(stay.departure, day, tz)}, ${stay.checkOutTime}`],
-    [t('stay.fact.guests'), (['adults', 'children', 'infants', 'pets'] as const).filter(k => g[k] > 0).map(k => t(`stay.guests.${k}${g[k] === 1 ? '.one' : ''}`, { n: g[k] })).join(', ')],
-    [t('stay.fact.place'), [stay.unitName, stay.floor !== null ? t('stay.floor', { n: stay.floor }) : null].filter(Boolean).join(', ')],
-    [t('stay.fact.channel'), stay.channel],
+    [t('stay.fact.arrival'), day(stay.stay.checkIn, stay.stay.checkInTime)],
+    [t('stay.fact.departure'), day(stay.stay.checkOut, stay.stay.checkOutTime)],
+    [t('stay.fact.nights'), String(stay.stay.nights)],
+    [t('stay.fact.guests'), String(stay.guest.guests)],
+    [t('stay.fact.place'), [unit.name, unit.floor ? t('stay.floor', { n: unit.floor }) : null].filter(Boolean).join(', ')],
+    ...(unit.address ? ([[t('stay.fact.address'), `${unit.address}, ${unit.city}`]] as [string, string][]) : []),
   ];
-
-  const codes = stay.accessCodes;
-  const codesFor = (lockId: string | null) =>
-    lockId ? codes.filter(c => c.lockId === lockId).sort((a, b) => Date.parse(a.validFrom) - Date.parse(b.validFrom)) : [];
-  // Codes whose lock no check-in step points at still get shown, labelled with the door.
-  const stepLocks = new Set(stay.checkInSteps.map(s => s.lockId));
-  const loose = [...new Map(codes.filter(c => !stepLocks.has(c.lockId)).map(c => [c.lockId, c.accessPoint])).entries()];
-  const codeRow = (c: AccessCodeView) => {
-    const ended = Date.parse(c.validUntil) <= t0;
-    const future = Date.parse(c.validFrom) > t0;
-    return (
-      <div key={c.validFrom + c.code} className={`mt-1 flex items-center justify-between gap-4 ${ended ? 'opacity-50' : ''}`}>
-        <div>
-          <p className="font-mono text-2xl tracking-widest">{c.code}</p>
-          <p className={`ark-t-display-14 ${SUBTLE}`}>
-            {ended ? t('stay.expired', { when: formatDate(c.validUntil, WHEN, tz) })
-              : future ? t('stay.validFrom', { from: formatDate(c.validFrom, WHEN, tz), until: formatDate(c.validUntil, WHEN, tz) })
-              : t('stay.validUntil', { when: formatDate(c.validUntil, WHEN, tz) })}
-          </p>
-        </div>
-        {!ended && <CopyButton value={c.code} />}
-      </div>
-    );
-  };
 
   return (
     <div className="flex flex-col gap-10">
       <h1 className="ark-t-display-40">{t('stay.title')}</h1>
-      <CodeChangeAlert />
 
       <dl className="flex flex-col">
         {facts.map(([k, v]) => (
@@ -76,41 +67,47 @@ export default function Stay() {
       </dl>
 
       <section aria-labelledby="getin" className="flex flex-col gap-6">
-        <h2 id="getin" className="ark-t-display-24">{t('stay.getIn')}</h2>
-        {stay.checkInSteps.length === 0 && <p className={`ark-t-display-16 ${SUBTLE}`}>{t('stay.notAvailable')}</p>}
-        <ol className="flex flex-col">
-          {[...stay.checkInSteps].sort((a, b) => a.order - b.order).map((s, i) => {
-            return (
-              <li key={s.id} className="flex flex-col gap-2 border-b border-[var(--ark-divider)] py-5 first:pt-0">
-                <p className="ark-t-display-16 font-medium"><span className={`font-mono text-xs ${SUBTLE}`}>{i + 1}</span>{'  '}{s.name}</p>
-                {s.instructions.map(line => <p key={line} className={`ark-t-display-14 ${SUBTLE}`}>{line}</p>)}
-                {codesFor(s.lockId).map(codeRow)}
+        <h2 id="getin" className="ark-t-display-24">
+          {t('stay.getIn')}
+        </h2>
+        {unit.checkInSteps.length === 0 ? (
+          <p className={`ark-t-display-16 ${SUBTLE}`}>{t('stay.notAvailable')}</p>
+        ) : (
+          <ol className="m-0 flex list-none flex-col p-0">
+            {unit.checkInSteps.map((s, i) => (
+              <li key={`${i}:${s}`} className="ark-t-display-16 flex gap-4 border-b border-[var(--ark-divider)] py-4 first:pt-0">
+                <span className={`font-mono text-xs ${SUBTLE} mt-1`}>{i + 1}</span>
+                {s}
               </li>
-            );
-          })}
-        </ol>
-        {loose.map(([lockId, door]) => (
-          <div key={lockId} className="flex flex-col gap-2">
-            <p className="ark-t-display-16 font-medium">{door}</p>
-            {codesFor(lockId).map(codeRow)}
-          </div>
-        ))}
+            ))}
+          </ol>
+        )}
+        <h3 className="ark-t-display-18">{t('stay.codes.title')}</h3>
+        <AccessCodes />
+        {tickets.data?.backupCodeReady && <BackupCode align="start" />}
       </section>
 
       <Divider />
       <section aria-labelledby="wifi" className="flex flex-col gap-4">
-        <h2 id="wifi" className="ark-t-display-24">{t('stay.wifi')}</h2>
-        {stay.wifi ? (
-          <>
-            {([['stay.wifi.network', stay.wifi.ssid], ['stay.wifi.password', stay.wifi.password]] as const).map(([k, v]) => (
-              <div key={k} className="flex items-center justify-between gap-4">
-                <div><p className={`ark-t-display-14 ${SUBTLE}`}>{t(k)}</p><p className="font-mono text-base break-all">{v}</p></div>
-                <CopyButton value={v} />
+        <h2 id="wifi" className="ark-t-display-24">
+          {t('stay.wifi')}
+        </h2>
+        {unit.wifi ? (
+          ([
+            ['stay.wifi.network', unit.wifi.ssid],
+            ['stay.wifi.password', unit.wifi.password],
+          ] as const).map(([k, v]) => (
+            <div key={k} className="flex items-center justify-between gap-4">
+              <div>
+                <p className={`ark-t-display-14 ${SUBTLE}`}>{t(k)}</p>
+                <p className="font-mono text-base break-all">{v}</p>
               </div>
-            ))}
-            {stay.wifi.routerLocation && <p className={`ark-t-display-14 ${SUBTLE}`}>{t('stay.wifi.router', { where: stay.wifi.routerLocation })}</p>}
-          </>
-        ) : <p className={`ark-t-display-16 ${SUBTLE}`}>{t('stay.notAvailable')}</p>}
+              <CopyButton value={v} label={t(k)} />
+            </div>
+          ))
+        ) : (
+          <p className={`ark-t-display-16 ${SUBTLE}`}>{t('stay.notAvailable')}</p>
+        )}
       </section>
     </div>
   );

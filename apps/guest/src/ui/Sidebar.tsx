@@ -1,16 +1,14 @@
 import { Link, useLocation } from 'react-router';
 import { Bell } from 'lucide-react';
 import { LOCALES, getLocale, setLocale, useT } from '../i18n/i18n';
-import { setThemePref, useThemePref } from '@arbio-station/ui';
-import type { ThemePref } from '@arbio-station/ui';
-import { StatusDot } from '@arbio-station/ui';
+import { setThemePref, StatusDot, type ThemePref, useThemePref } from '@arbio-station/ui';
 
 export type Tab = 'home' | 'issues' | 'requests' | 'guide' | 'more';
 export const NAV: { tab: Tab; to: string }[] = [
   { tab: 'home', to: '.' }, { tab: 'issues', to: 'issues' }, { tab: 'requests', to: 'requests' },
   { tab: 'guide', to: 'guide' }, { tab: 'more', to: 'more' },
 ];
-const MORE_PAGES = ['more', 'stay', 'history', 'station', 'device', 'settings', 'roadmap'];
+const MORE_PAGES = ['more', 'stay', 'station', 'settings'];
 
 /** Which tab a /s/:reservationId/<segment>/… path belongs to (pages under More keep More active). */
 export function useActiveTab(): Tab | null {

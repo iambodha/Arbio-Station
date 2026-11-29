@@ -1,9 +1,20 @@
-import './clients/api/captureOnLoad';
+import '@arbio-station/ui/styles/ark.css';
+import { initTheme } from '@arbio-station/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@arbio-station/ui/styles/ark.css';
 import App from './App';
-import { initTheme } from '@arbio-station/ui';
+import { initAuth } from './auth/session';
+import { captureToken } from './auth/token';
+import './screens/settings/a11y';
 
+// Before the router reads the URL: take the guest token out of the link (#t=…) and keep it for this tab.
+initAuth(captureToken());
 initTheme();
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+
+const root = document.getElementById('root');
+if (root)
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );

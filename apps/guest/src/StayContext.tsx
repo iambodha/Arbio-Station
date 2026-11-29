@@ -1,7 +1,15 @@
+import type { GuestNotification, GuestStay, GuestTickets } from '@arbio-station/api-client';
 import { createContext, useContext } from 'react';
-import type { GuestStayView } from './domain/types';
+import type { Polled } from './api/poll';
 
-export type StayContextValue = { stay: GuestStayView; reservationId: string };
+export type StayContextValue = {
+  stay: GuestStay;
+  reservationId: string;
+  /** GET /guest/tickets, polled every 10 s while visible (shared by Home, Issues and the nav dot). */
+  tickets: Polled<GuestTickets>;
+  /** GET /guest/notifications, polled every 30 s while visible. */
+  notifications: Polled<{ notifications: GuestNotification[] }>;
+};
 export const StayContext = createContext<StayContextValue | null>(null);
 
 /** The current guest's stay. Provided by the Shell for every /s/:reservationId/* screen. */

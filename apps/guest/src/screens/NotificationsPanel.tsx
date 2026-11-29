@@ -1,48 +1,72 @@
-import { useCallback, useEffect, useState } from 'react';
+import type { GuestNotification } from '@arbio-station/api-client';
+import { EmptyState, ErrorState, Loading } from '@arbio-station/ui';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
-import '../clients/mock/markdownHook'; // side effect: registers the staff Markdown writer when the shell loads
-import { clients } from '../clients';
-import type { AppNotification } from '../clients/types';
+import { guestApi } from '../api/guest';
 import { formatDate, useT } from '../i18n/i18n';
 import { useStay } from '../StayContext';
-import { EmptyState } from '@arbio-station/ui';
-import { ErrorState } from '@arbio-station/ui';
-import { Loading } from '@arbio-station/ui';
 
-/** Rendered inside the bell Sheet. Tapping an entry marks it read, goes to its link (relative to the stay), then closes. */
+const WHEN: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+
+/**
+ * Inside the bell Sheet: GET /guest/notifications, newest first. Opening the panel marks what it
+ * shows as read (POST /guest/notifications/read); an entry with a ticket opens that issue.
+ */
 export default function NotificationsPanel({ onClose }: { onClose(): void }) {
   const t = useT();
-  const { reservationId, stay } = useStay();
+  const { reservationId, stay, notifications } = useStay();
   const navigate = useNavigate();
-  const [items, setItems] = useState<AppNotification[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const load = useCallback(() => { clients.notifications.list(reservationId).then(r => { setFailed(false); setItems(r); }, () => setFailed(true)); }, [reservationId]);
-  useEffect(() => { load(); return clients.notifications.subscribe(load); }, [load]);
+  const items = notifications.data?.notifications ?? null;
+  const marked = useRef(new Set<string>());
 
-  if (failed) return <ErrorState onRetry={load} />;
-  if (!items) return <Loading />;
-  if (!items.length) return <EmptyState title={t('notifications.empty')} />;
+  useEffect(() => {
+    const unread = (items ?? []).filter((n) => !n.read && !marked.current.has(n.id)).map((n) => n.id);
+    if (unread.length === 0) return;
+    for (const id of unread) marked.current.add(id);
+    guestApi()
+      .markNotificationsRead(unread)
+      .then(
+        () => notifications.refresh(),
+        () => {
+          for (const id of unread) marked.current.delete(id); // try again next time the panel opens
+        },
+      );
+  }, [items, notifications]);
 
-  const open = (n: AppNotification) => {
-    void clients.notifications.markRead(n.id);
-    navigate(`/s/${reservationId}/${n.link.replace(/^\/+/, '')}`);
+  if (!items) return notifications.loading ? <Loading /> : <ErrorState message={t('notifications.error')} onRetry={() => void notifications.refresh()} />;
+  if (items.length === 0) return <EmptyState title={t('notifications.empty')} body={t('notifications.emptyBody')} />;
+
+  const open = (n: GuestNotification) => {
+    if (!n.ticketId) return;
+    navigate(`/s/${reservationId}/issues/${encodeURIComponent(n.ticketId)}`);
     onClose();
   };
+  const sorted = [...items].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 
   return (
     <ul>
-      {items.map(n => (
-        <li key={n.id} className="border-b border-[var(--ark-divider)] last:border-b-0">
-          <button type="button" onClick={() => open(n)} className="ark-focusable block w-full py-4 text-left">
+      {sorted.map((n) => {
+        const body = (
+          <>
             <span className="ark-t-mono-11uc block text-[var(--ark-text-subtle)]">
-              {formatDate(n.at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, stay.timeZone)}
+              {formatDate(n.at, WHEN, stay.unit.timeZone)} · {t(`notifications.kind.${n.kind}`)}
               {!n.read && <span className="sr-only"> {t('notifications.unread')}</span>}
             </span>
-            <span className={`ark-t-display-16 mt-1 block ${n.read ? '' : 'font-medium'}`}>{n.title}</span>
-            <span className="ark-t-display-14 mt-1 block text-[var(--ark-text-subtle)]">{n.body}</span>
-          </button>
-        </li>
-      ))}
+            <span className={`ark-t-display-16 mt-1 block ${n.read ? '' : 'font-medium'}`}>{n.text}</span>
+          </>
+        );
+        return (
+          <li key={n.id} className="border-b border-[var(--ark-divider)] last:border-b-0">
+            {n.ticketId ? (
+              <button type="button" onClick={() => open(n)} className="ark-focusable block w-full py-4 text-left">
+                {body}
+              </button>
+            ) : (
+              <div className="py-4">{body}</div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

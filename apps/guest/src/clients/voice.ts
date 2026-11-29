@@ -1,159 +1,274 @@
-import { getGuestToken } from './api/guestToken';
-import type { MicrophoneState } from '@arbio-station/voice-client/lib/sessionReducer';
-import type { Language, SessionCreated, SessionSnapshot, TranscriptItem } from '@arbio-station/voice-protocol';
-// Vibbodh's browser runtime, reused as is (apps/web owns these files).
-import { ArbioStationSocketClient } from '@arbio-station/voice-client/lib/wsClient';
+import type { ConnectionState } from '@arbio-station/voice-client/lib/sessionReducer';
+import { StationSocketClient } from '@arbio-station/voice-client/lib/stationSocket';
 import { MicrophoneCapture } from '@arbio-station/voice-client/media/microphoneCapture';
 import { PlaybackController } from '@arbio-station/voice-client/media/playback';
 import { uint8ArrayToBase64 } from '@arbio-station/voice-client/media/pcm';
-import type { Locale } from '../domain/types';
-import { t } from '../i18n/i18n';
-import { MockVoiceClient } from './mock/voice';
-import type { UploadRef } from './types';
+import type { Language, ServerEvent, SessionSnapshot, TicketProposal, TranscriptItem } from '@arbio-station/voice-protocol';
+import { VOICE_URL, httpUrl, wsUrl } from '../config';
+import type { Locale } from '../i18n/i18n';
 
-export type ChatMessage = { id: string; from: 'guest' | 'station' | 'human' | 'system'; author?: string; text: string; at: string; photo?: UploadRef; final: boolean };
-export type VoiceNotice = 'micDenied' | 'voiceLost';
-export interface VoiceClient {
-  start(opts: { locale: Locale; unitId: string; reservationId?: string }): Promise<void>;
-  stop(): Promise<void>;
-  /** Sends a typed guest turn. Not echoed: the screen shows typed text itself, at once. Spoken turns arrive via onMessage. */
-  sendText(text: string): void;
-  /** Language for later turns (the UI locale changed mid-session). */
-  setLanguage(locale: Locale): void;
-  startTalking(): void;
-  stopTalking(): void;
-  onMessage(cb: (m: ChatMessage) => void): () => void;
-  readonly live: boolean;
-  /** Real sessions only: the link a teammate opens to join as the human ("Lena"). */
-  readonly humanLink?: string;
+/**
+ * Talk to Station: one voice/chat session with the voice server (docs/product/CONTRACTS.md §3, §3b).
+ * POST /voice/api/sessions with the guest token, then the session WebSocket. No scripted fallback:
+ * when the server or its provider keys are missing, the session reports `unavailable` and the screen
+ * says so.
+ */
+
+/**
+ * The voice server's languages. Italian is being added to voice-protocol's `languageSchema`
+ * (Agent B). Until it lands, Italian guests talk to Station in English. This is the only place
+ * that maps it: when `'it'` is in `languageSchema`, return `l` unchanged.
+ */
+export const toVoiceLanguage = (l: Locale): Language => (l === 'it' ? 'en' : l);
+
+export type ChatMessage = { id: string; from: 'guest' | 'station' | 'team' | 'system'; text: string; at: string; final: boolean };
+export type Unavailable = 'no_voice' | 'server' | 'auth' | 'lost';
+export type SessionStatus = { state: 'connecting' } | { state: 'live' } | { state: 'reconnecting' } | { state: 'unavailable'; reason: Unavailable };
+export type StationEvent =
+  | { type: 'status'; status: SessionStatus }
+  | { type: 'message'; message: ChatMessage }
+  | { type: 'proposal'; proposal: TicketProposal }
+  | { type: 'notice'; notice: 'micDenied' | 'textRejected' };
+
+type SocketLike = Pick<StationSocketClient, 'connect' | 'send' | 'close' | 'isOpen'>;
+type Media = {
+  playback: Pick<PlaybackController, 'enqueue' | 'cancelEpoch' | 'setModeEpoch' | 'unlock' | 'dispose'>;
+  createMic(cb: { onFrame(pcm: Uint8Array): void; onState(state: string): void }): Pick<MicrophoneCapture, 'start' | 'stop' | 'setMuted'>;
+};
+export interface StationSessionOptions {
+  guestToken: string;
+  locale: Locale;
+  onEvent(e: StationEvent): void;
+  /** For tests. */
+  fetch?: typeof fetch;
+  createSocket?: (opts: { url: string; token: string }, cb: ConstructorParameters<typeof StationSocketClient>[1]) => SocketLike;
+  media?: Media;
 }
 
-// Vibbodh's server knows en/de/fr only. TODO(connect): Vibbodh adds 'it'.
-const toLanguage = (l: Locale): Language => (l === 'it' ? 'en' : l);
-const READY_TIMEOUT_MS = 5000;
-const LOST_AFTER_MS = 8000; // reconnecting longer than this = live voice is gone
-// 80 ms of 16 kHz PCM16 silence. Gemini's VAD ends a turn after 700 ms of silence, so a released
-// push-to-talk button pads with ~1 s of it. ponytail: fixed pad, use the server 'stop'/activityEnd when he exposes one.
+const START_TIMEOUT_MS = 8_000;
+const LOST_AFTER_MS = 15_000;
+// 80 ms of 16 kHz PCM16 silence. Gemini ends a turn after ~700 ms of silence, so a released
+// push-to-talk button pads with ~1 s of it.
 const SILENCE = new Uint8Array(2560);
 const SILENCE_FRAMES = 12;
 
-/** Gemini voice through Vibbodh's server (POST /api/sessions + WebSocket on /api). */
-class RealVoiceClient implements VoiceClient {
-  readonly live = true;
-  humanLink?: string;
-  constructor(private readonly notice: (n: VoiceNotice) => void) {}
-  private ready = false;
-  private closing = false;
-  private lostTimer: ReturnType<typeof setTimeout> | null = null;
-  private micState: MicrophoneState = 'idle';
-  private listeners = new Set<(m: ChatMessage) => void>();
-  private sent = new Map<string, string>(); // transcript item id → last emitted text
-  private socket: ArbioStationSocketClient | null = null;
-  private mic: MicrophoneCapture | null = null;
-  private playback = new PlaybackController({
+const defaultMedia = (socket: () => SocketLike | null): Media => ({
+  playback: new PlaybackController({
     onState: () => {},
-    onAcknowledgement: (itemId, delivery) => this.socket?.send({ type: 'playback', itemId, delivery }),
-  });
+    onAcknowledgement: (itemId, delivery) => socket()?.send({ type: 'playback', itemId, delivery }),
+  }),
+  createMic: (cb) =>
+    new MicrophoneCapture({
+      onFrame: (f) => cb.onFrame(f.pcm),
+      onActivity: () => {},
+      onState: (s) => cb.onState(s),
+      onError: () => {},
+    }),
+});
+
+/** Guest-visible transcript only: never items addressed to staff, never the operator's untranslated original. */
+export function toChatMessage(item: TranscriptItem, mode: SessionSnapshot['mode']): ChatMessage | null {
+  if (item.recipient && item.recipient !== 'guest') return null;
+  const base = { id: item.id, text: item.text, at: item.timestamp, final: item.final };
+  if (item.role === 'system' || item.kind === 'notice') return { ...base, from: 'system' };
+  if (item.role === 'arbio-station') return { ...base, from: 'station' };
+  if (item.role === 'guest' && item.kind === 'original') return { ...base, from: 'guest' };
+  if (item.role === 'human' && (item.kind === 'translation' || mode !== 'translated')) return { ...base, from: 'team' };
+  return null;
+}
+
+type Created = { id: string; token: string; voiceReady: boolean };
+function parseCreated(body: unknown): Created | null {
+  const b = body as { session?: { id?: unknown; providers?: { id?: unknown; configured?: unknown }[] }; tokens?: { guest?: unknown } } | null;
+  const id = b?.session?.id;
+  const token = b?.tokens?.guest;
+  if (typeof id !== 'string' || typeof token !== 'string') return null;
+  const providers = Array.isArray(b?.session?.providers) ? b.session.providers : null;
+  const voiceReady = providers ? providers.some((p) => p.id === 'gemini-voice' && p.configured === true) : true;
+  return { id, token, voiceReady };
+}
+
+export class StationSession {
+  private socket: SocketLike | null = null;
+  private readonly media: Media;
+  private mic: ReturnType<Media['createMic']> | null = null;
+  private micState = 'idle';
+  private ready = false;
+  private stopped = false;
+  private lostTimer: ReturnType<typeof setTimeout> | null = null;
+  private status: SessionStatus = { state: 'connecting' };
+  private language: Language;
   private modeEpoch = 0;
   private sequence = 0;
-  private language: Language = 'en';
+  private sent = new Map<string, string>();
+  private lastTextAt = 0;
 
-  async start({ locale, unitId, reservationId }: { locale: Locale; unitId: string; reservationId?: string }): Promise<void> {
-    this.language = toLanguage(locale);
-    // With a guest token the voice server verifies the guest against the case API and answers with
-    // the guest token only (INTEGRATION.md §4.1); the token is never shown or logged here.
-    const guestToken = reservationId ? getGuestToken(reservationId) : null;
-    const body = { language: this.language, humanLanguage: 'de' as const, transport: 'local' as const, ...(guestToken ? { guestToken } : {}) };
-    // His schema is strict today, so a body with unitId is a 400: retry without it. TODO(connect): Vibbodh accepts unitId.
-    let res = await post({ ...body, unitId });
-    if (res.status === 400) res = await post(body);
-    if (!res.ok) throw new Error(`session ${res.status}`);
-    const created = (await res.json()) as SessionCreated;
-    // His `demo` flag also needs Gradium transcription; Gemini voice alone is enough for the guest. No voice key: use our mock.
-    if (!created.session.providers?.some(p => p.id === 'gemini-voice' && p.configured)) throw new Error('provider keys missing');
-    this.humanLink = created.links.human ? new URL(created.links.human, location.origin).href : undefined; // carries the human token: Station shows it only with ?demo=1
-    this.applySnapshot(created.session);
+  constructor(private readonly o: StationSessionOptions) {
+    this.language = toVoiceLanguage(o.locale);
+    this.media = o.media ?? defaultMedia(() => this.socket);
+  }
 
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('socket timeout')), READY_TIMEOUT_MS);
-      this.socket = new ArbioStationSocketClient(
-        { url: `${proto}//${location.host}/api/sessions/${encodeURIComponent(created.session.id)}/socket`, token: created.tokens.guest },
+  get current(): SessionStatus {
+    return this.status;
+  }
+
+  async start(): Promise<void> {
+    this.setStatus({ state: 'connecting' });
+    const doFetch = this.o.fetch ?? ((i: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(i, init));
+    let created: Created | null = null;
+    try {
+      const res = await doFetch(httpUrl(VOICE_URL, '/api/sessions'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ guestToken: this.o.guestToken, language: this.language }),
+        credentials: 'omit',
+        signal: AbortSignal.timeout(START_TIMEOUT_MS),
+      });
+      if (res.status === 401 || res.status === 403) return this.unavailable('auth');
+      if (!res.ok) return this.unavailable('server');
+      created = parseCreated(await res.json().catch(() => null));
+    } catch {
+      return this.unavailable('server');
+    }
+    if (this.stopped) return;
+    if (!created) return this.unavailable('server');
+    if (!created.voiceReady) return this.unavailable('no_voice');
+
+    const { id, token } = created;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.unavailable('server');
+        resolve();
+      }, START_TIMEOUT_MS);
+      const make = this.o.createSocket ?? ((opts, cb) => new StationSocketClient(opts, cb));
+      this.socket = make(
+        { url: wsUrl(VOICE_URL, `/api/sessions/${encodeURIComponent(id)}/socket`), token },
         {
-          onEvent: e => {
-            if (e.type === 'ready') { clearTimeout(timer); this.ready = true; resolve(); }
-            else if (e.type === 'snapshot') this.applySnapshot(e.session);
-            else if (e.type === 'audio' && e.recipient === 'guest') this.playback.enqueue(e);
-            else if (e.type === 'stopped') this.playback.cancelEpoch(e.modeEpoch);
-            else if (e.type === 'error') console.warn('[station]', e.code, e.message);
+          onEvent: (e) => {
+            if (e.type === 'ready' && !this.ready) {
+              clearTimeout(timer);
+              this.ready = true;
+              this.setStatus({ state: 'live' });
+              resolve();
+            }
+            this.onServerEvent(e);
           },
-          onState: state => this.onSocketState(state),
-          onError: err => {
-            console.warn('[station]', err.code, err.message);
+          onState: (s) => this.onSocketState(s),
+          onError: (err) => {
             if (err.code !== 'socket-authorization' && err.code !== 'socket-replaced') return;
-            clearTimeout(timer); reject(new Error(err.code));
-            this.lost();
+            clearTimeout(timer);
+            this.unavailable(err.code === 'socket-authorization' ? 'auth' : 'lost');
+            resolve();
           },
         },
       );
+      if (this.stopped) {
+        clearTimeout(timer);
+        resolve();
+        return;
+      }
       this.socket.connect();
-    }).catch(async e => { this.socket?.close(); this.socket = null; throw e; });
+    });
   }
 
   async stop(): Promise<void> {
-    this.closing = true;
+    this.stopped = true;
     if (this.lostTimer) clearTimeout(this.lostTimer);
     this.socket?.close();
     this.socket = null;
-    await Promise.allSettled([this.mic?.stop(), this.playback.dispose()]);
+    await Promise.allSettled([this.mic?.stop(), this.media.playback.dispose()]);
     this.mic = null;
   }
 
-  sendText(text: string): void {
-    void this.playback.unlock(); // inside the user's gesture, so autoplay allows the reply
-    this.socket?.send({ type: 'text', text, language: this.language });
+  /** A typed guest turn. Not echoed back by the screen's transcript (it shows it at once). */
+  sendText(text: string): boolean {
+    void this.unlockAudio();
+    this.lastTextAt = Date.now();
+    return this.socket?.send({ type: 'text', text, language: this.language }) ?? false;
   }
 
-  setLanguage(locale: Locale): void { this.language = toLanguage(locale); }
+  /** The guest tapped Send / Not now on a ticket proposal. False when the session is not connected. */
+  answerProposal(proposalId: string, confirm: boolean): boolean {
+    return this.socket?.send({ type: 'ticket_proposal_answer', proposalId, confirm }) ?? false;
+  }
+
+  setLanguage(locale: Locale): void {
+    this.language = toVoiceLanguage(locale);
+  }
 
   startTalking(): void {
-    void this.playback.unlock();
-    this.mic ??= new MicrophoneCapture({
-      onFrame: f => this.sendPcm(f.pcm),
-      onActivity: () => {},
-      onState: state => {
+    void this.unlockAudio();
+    this.mic ??= this.media.createMic({
+      onFrame: (pcm) => this.sendPcm(pcm),
+      onState: (state) => {
         this.micState = state;
-        if (state === 'denied' || state === 'unavailable') this.notice('micDenied');
+        if (state === 'denied' || state === 'unavailable') this.o.onEvent({ type: 'notice', notice: 'micDenied' });
       },
-      onError: err => console.warn('[station] mic', err.code, err.message),
     });
     this.mic.setMuted(false);
-    void this.mic.start().catch(() => {}); // MicrophoneCapture already reports denied/unavailable
+    void this.mic.start().catch(() => {}); // MicrophoneCapture reports denied/unavailable through onState
   }
 
   stopTalking(): void {
     this.mic?.setMuted(true);
-    if (this.micState !== 'muted' && this.micState !== 'capturing') return; // no live mic: nothing to end
+    if (this.micState !== 'muted' && this.micState !== 'capturing') return;
     for (let i = 0; i < SILENCE_FRAMES; i++) this.sendPcm(SILENCE);
   }
 
-  onMessage(cb: (m: ChatMessage) => void): () => void {
-    this.listeners.add(cb);
-    return () => this.listeners.delete(cb);
+  private async unlockAudio(): Promise<void> {
+    try {
+      await this.media.playback.unlock(); // inside the user's gesture, so autoplay allows the reply
+    } catch {
+      /* no audio output: text still works */
+    }
   }
 
-  /** After ready: closed by the server (4410), or reconnecting for over 8 s, means live voice is gone. */
-  private onSocketState(state: string): void {
-    if (!this.ready || this.closing) return;
-    if (state === 'connected') { if (this.lostTimer) clearTimeout(this.lostTimer); this.lostTimer = null; return; }
-    if (state === 'closed') { this.lost(); return; }
-    this.lostTimer ??= setTimeout(() => this.lost(), LOST_AFTER_MS);
+  private onServerEvent(e: ServerEvent): void {
+    switch (e.type) {
+      case 'snapshot':
+        this.applySnapshot(e.session);
+        return;
+      case 'ticket_proposal':
+        this.o.onEvent({ type: 'proposal', proposal: e.proposal });
+        return;
+      case 'audio':
+        if (e.recipient === 'guest') this.media.playback.enqueue(e);
+        return;
+      case 'stopped':
+        this.media.playback.cancelEpoch(e.modeEpoch);
+        return;
+      case 'error':
+        if (Date.now() - this.lastTextAt < 3_000) this.o.onEvent({ type: 'notice', notice: 'textRejected' });
+        return;
+      default:
+        return;
+    }
   }
 
-  private lost(): void {
-    if (!this.ready || this.closing) return;
-    this.closing = true;
-    this.notice('voiceLost');
+  private onSocketState(state: ConnectionState): void {
+    if (!this.ready || this.stopped || this.status.state === 'unavailable') return;
+    if (state === 'connected') {
+      if (this.lostTimer) clearTimeout(this.lostTimer);
+      this.lostTimer = null;
+      this.setStatus({ state: 'live' });
+      return;
+    }
+    if (state === 'closed') return this.unavailable('lost');
+    if (this.status.state !== 'reconnecting') this.setStatus({ state: 'reconnecting' });
+    this.lostTimer ??= setTimeout(() => this.unavailable('lost'), LOST_AFTER_MS);
+  }
+
+  private unavailable(reason: Unavailable): void {
+    if (this.stopped || this.status.state === 'unavailable') return;
+    if (this.lostTimer) clearTimeout(this.lostTimer);
+    this.socket?.close();
+    this.socket = null;
+    this.setStatus({ state: 'unavailable', reason });
+  }
+
+  private setStatus(s: SessionStatus): void {
+    this.status = s;
+    this.o.onEvent({ type: 'status', status: s });
   }
 
   private sendPcm(pcm: Uint8Array): void {
@@ -162,80 +277,15 @@ class RealVoiceClient implements VoiceClient {
 
   private applySnapshot(s: SessionSnapshot): void {
     this.modeEpoch = s.modeEpoch;
-    this.playback.setModeEpoch(s.modeEpoch);
-    const superseded = new Set(s.transcript.map(i => i.supersedes).filter(Boolean));
+    this.media.playback.setModeEpoch(s.modeEpoch);
+    const superseded = new Set(s.transcript.map((i) => i.supersedes).filter(Boolean));
     for (const item of s.transcript) {
       if (superseded.has(item.id)) continue;
       if (item.provider === 'typed' && item.role === 'guest') continue; // the screen already showed it
       const m = toChatMessage(item, s.mode);
       if (!m || this.sent.get(m.id) === m.text + m.final) continue;
       this.sent.set(m.id, m.text + m.final);
-      for (const cb of this.listeners) cb(m);
+      this.o.onEvent({ type: 'message', message: m });
     }
   }
-}
-
-const post = (body: object) =>
-  fetch('/api/sessions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin',
-    signal: AbortSignal.timeout(READY_TIMEOUT_MS),
-  });
-
-/** Guest-visible transcript only: never items addressed to the human/operator, never the human's untranslated original. */
-export function toChatMessage(item: TranscriptItem, mode: SessionSnapshot['mode']): ChatMessage | null {
-  if (item.recipient && item.recipient !== 'guest') return null;
-  const base = { id: item.id, text: item.text, at: item.timestamp, final: item.final };
-  if (item.role === 'system' || item.kind === 'notice') return { ...base, from: 'system' };
-  if (item.role === 'arbio-station') return { ...base, from: 'station', author: t('station.author.ai') };
-  if (item.role === 'guest' && item.kind === 'original') return { ...base, from: 'guest' };
-  if (item.role === 'human' && (item.kind === 'translation' || mode !== 'translated'))
-    return { ...base, from: 'human', author: t('station.author.team') };
-  return null;
-}
-
-/**
- * Real voice when Vibbodh's server answers with provider keys; otherwise the scripted mock. Never throws.
- * If live voice dies mid-session, it swaps to the mock and reports 'voiceLost'; a denied mic reports 'micDenied'.
- */
-export function createVoiceClient(onNotice: (n: VoiceNotice) => void = () => {}): VoiceClient {
-  const subs: [(m: ChatMessage) => void, () => void][] = [];
-  let stopped = false; // a screen can unmount while start() is still connecting
-  let opts: { locale: Locale; unitId: string } | null = null;
-  let language: Locale | null = null;
-  const swapToMock = async () => {
-    await inner.stop().catch(() => {});
-    if (stopped) return;
-    for (const [, off] of subs) off();
-    inner = new MockVoiceClient();
-    for (const s of subs) s[1] = inner.onMessage(s[0]);
-    await inner.start({ ...opts!, locale: language ?? opts!.locale });
-  };
-  let inner: VoiceClient = new RealVoiceClient(n => {
-    onNotice(n);
-    if (n === 'voiceLost') void swapToMock();
-  });
-  return {
-    get live() { return inner.live; },
-    get humanLink() { return inner.humanLink; },
-    async start(o) {
-      opts = o;
-      try {
-        await inner.start(o);
-        if (stopped) await inner.stop();
-      } catch (e) {
-        if (!stopped) console.info('[station] voice server unavailable, using demo voice:', (e as Error).message);
-        if (inner.live) await swapToMock(); // a socket-authorization failure may already have swapped
-      }
-    },
-    stop() { stopped = true; return inner.stop(); },
-    sendText: text => inner.sendText(text),
-    setLanguage(l) { language = l; inner.setLanguage(l); },
-    startTalking: () => inner.startTalking(),
-    stopTalking: () => inner.stopTalking(),
-    onMessage(cb) {
-      const entry: [(m: ChatMessage) => void, () => void] = [cb, inner.onMessage(cb)];
-      subs.push(entry);
-      return () => { entry[1](); subs.splice(subs.indexOf(entry), 1); };
-    },
-  };
 }
