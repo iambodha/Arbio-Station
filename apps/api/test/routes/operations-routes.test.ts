@@ -7,6 +7,7 @@ import {
   CaseWorkspaceSchema,
   ChangeNoticeFrameSchema,
   DomainEventFrameSchema,
+  EvidenceSourceSchema,
   OperationsRowPageSchema,
   ProblemSchema,
   ResolutionSchema,
@@ -15,6 +16,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { caseHistory, caseSnapshots } from '../../src/cases/schema.js';
+import { sources } from '../../src/db/evidence-schema.js';
 import { action, context, NOW, nextEvent, worker } from '../cases/fixtures.js';
 import { OTHER_TENANT, readFrames, routeTestApp, TENANT } from './support.js';
 
@@ -117,11 +119,52 @@ describe('/v1 operations routes', () => {
         await (await s.call('GET', `/v1/cases?propertyId=${property}&q=oven`, s.member)).json(),
       );
       expect(byText.data.map((r) => r.caseId)).toEqual(['cas_00000102']);
-      // Another team's member does not see these cases.
+      // Staff of another team see the tenant's cases too (team is an optional filter)...
       const outsider = OperationsRowPageSchema.parse(
         await (await s.call('GET', `/v1/cases?propertyId=${property}`, s.outsider)).json(),
       );
-      expect(outsider.data).toEqual([]);
+      expect(outsider.data).toHaveLength(3);
+      const byTeam = (team: string) =>
+        s
+          .call('GET', `/v1/cases?propertyId=${property}&team=${team}`, s.outsider)
+          .then((r) => r.json())
+          .then((j) => OperationsRowPageSchema.parse(j).data);
+      expect(await byTeam('guest_comm_de_at')).toEqual([]);
+      expect(await byTeam('property_management_de')).toHaveLength(3);
+      // ...but never another tenant's.
+      const foreign = OperationsRowPageSchema.parse(
+        await (await s.call('GET', `/v1/cases?propertyId=${property}`, s.foreigner)).json(),
+      );
+      expect(foreign.data).toEqual([]);
+      // Opening another team's case stays a 403 (case-level access rule is unchanged).
+      expect((await s.call('GET', '/v1/cases/cas_00000101', s.outsider)).status).toBe(403);
+    });
+
+    it('listCases: contract params propertyIds / assigneeIds / aiState filter server-side', async () => {
+      const ids = async (query: string) =>
+        OperationsRowPageSchema.parse(
+          await (await s.call('GET', `/v1/cases?${query}`, s.member)).json(),
+        )
+          .data.map((r) => r.caseId)
+          .sort();
+      const all = ['cas_00000101', 'cas_00000102', 'cas_00000103'];
+      expect(await ids(`propertyIds=${property}&propertyIds=prp-otherprop01`)).toEqual(all);
+      expect(await ids('propertyIds=prp-otherprop01')).toEqual([]);
+      expect(await ids(`propertyIds=${property}&assigneeIds=sophie.wendt`)).toEqual(all);
+      expect(await ids(`propertyIds=${property}&assigneeIds=nobody`)).toEqual([]);
+      expect(await ids(`propertyIds=${property}&assigneeIds=unassigned`)).toEqual([]);
+      expect(
+        await ids(`propertyIds=${property}&assigneeIds=unassigned&assigneeIds=sophie.wendt`),
+      ).toEqual(all);
+      // Fixture cases are `new` with an autonomous agent → idle.
+      expect(await ids(`propertyIds=${property}&aiState=idle&aiState=working`)).toEqual(all);
+      expect(await ids(`propertyIds=${property}&aiState=needs_human`)).toEqual([]);
+      await expectProblem(
+        await s.call('GET', `/v1/cases?propertyId=${property}&propertyIds=${property}`, s.member),
+        400,
+        'validation_failed',
+        'listCases',
+      );
     });
 
     it('listCases: validation, cursor and auth errors are problem+json', async () => {
@@ -832,6 +875,67 @@ describe('/v1 operations routes', () => {
         400,
         'validation_failed',
         'batchApproveApprovals',
+      );
+    });
+  });
+  describe('getSource', () => {
+    const SRC = 'src_routetest01';
+    beforeAll(async () => {
+      const lineage = {
+        sourceSystem: 'station' as const,
+        sourceFile: null,
+        sourceRecordId: null,
+        sourcePath: null,
+        snapshotAt: null,
+        importBatchId: null,
+        contentSha256: '0'.repeat(64),
+      };
+      const row = (id: string, visibility: string) => ({
+        tenantId: TENANT,
+        sourceLineage: lineage,
+        id,
+        sourceType: 'knowledge_article',
+        system: 'station',
+        title: `Source ${id}`,
+        visibility,
+        capturedAt: new Date(NOW),
+        contentHash: `sha256:${'a'.repeat(64)}`,
+        recordTable: 'test',
+        recordId: id,
+        content: { format: 'text' as const, text: 'Hello' },
+      });
+      await s.t.deps.db
+        .insert(sources)
+        .values([row(SRC, 'staff'), row('src_routerestr01', 'restricted')]);
+    });
+
+    it('returns the record with provenance; unknown, restricted and other-tenant look the same (404)', async () => {
+      const ok = await s.call('GET', `/v1/sources/${SRC}`, s.member);
+      expect(ok.status).toBe(200);
+      expect(EvidenceSourceSchema.parse(await ok.json())).toMatchObject({
+        source: { id: SRC },
+        provenance: { system: 'station', version: 1 },
+        content: { format: 'text', text: 'Hello' },
+      });
+      for (const [id, cookie] of [
+        ['src_missing0001', s.member],
+        ['src_routerestr01', s.member],
+        [SRC, s.foreigner],
+      ] as const)
+        await expectProblem(
+          await s.call('GET', `/v1/sources/${id}`, cookie),
+          404,
+          'not_found',
+          'getSource',
+        );
+    });
+
+    it('401 without a session', async () => {
+      await expectProblem(
+        await s.call('GET', `/v1/sources/${SRC}`, undefined),
+        401,
+        'unauthenticated',
+        'getSource',
       );
     });
   });
