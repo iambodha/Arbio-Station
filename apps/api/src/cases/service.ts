@@ -68,6 +68,15 @@ export type CaseServiceCommand =
       readonly type: 'verify_problem';
       readonly problemId: string;
       readonly claim: VerificationClaim;
+    }
+  /**
+   * Reopen with the staff member's reason: the transition to investigating and the reason note
+   * are decided together and committed in ONE compare-and-swap write (both or neither).
+   */
+  | {
+      readonly type: 'reopen';
+      readonly nextEvent: Extract<OperationsCommand, { type: 'transition' }>['nextEvent'];
+      readonly note: Extract<OperationsCommand, { type: 'add_note' }>['note'];
     };
 export interface OperationsQuery {
   readonly view?:
@@ -244,7 +253,20 @@ export class CaseService {
     if (command.type === 'open') checkAccess(ctx, command.case);
     const now = this.#now();
     let internal: OperationsCommand;
-    if (command.type === 'authorize_action') {
+    /** Decided after `internal` on its after-image, written in the same transaction. */
+    const followUps: OperationsCommand[] = [];
+    if (command.type === 'reopen') {
+      internal = {
+        type: 'transition',
+        to: 'investigating',
+        reason: 'reopened_by_staff',
+        nextEvent: command.nextEvent,
+        waitingOn: null,
+        escalation: null,
+        cancellation: null,
+      };
+      followUps.push({ type: 'add_note', note: command.note });
+    } else if (command.type === 'authorize_action') {
       const a = previous?.actions.find((a) => a.id === command.actionId);
       if (!a || !previous) throw new OperationsError('not_found', 'Action not found');
       const tool = this.options.tool?.(a.toolId);
@@ -341,11 +363,17 @@ export class CaseService {
         );
       return value;
     };
-    const records = decideCase(previous, caseId, clean(internal) as OperationsCommand, {
-      request: ctx,
-      now,
-      eventId: this.#eventId,
-    });
+    const records: OperationsEvent[] = [];
+    let state = previous;
+    for (const step of [internal, ...followUps]) {
+      const emitted = decideCase(state, caseId, clean(step) as OperationsCommand, {
+        request: ctx,
+        now,
+        eventId: this.#eventId,
+      });
+      records.push(...emitted);
+      state = emitted.at(-1)?.snapshot ?? state;
+    }
     const final = records.at(-1)?.snapshot;
     if (!final) throw new OperationsError('validation_failed', 'Command produced no state');
     const c = final.case;

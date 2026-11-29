@@ -299,33 +299,17 @@ export const casesRoutes = (deps: AppDeps): Router => {
         dueAt: new Date(Date.parse(ops.now()) + HOUR_MS).toISOString(),
         followupId: null,
       };
-      const reopened = await cases.execute(
+      // The transition carries a reason code; the staff member's words go on the record as a
+      // note — in the same command, so both commit under one compare-and-swap (or neither).
+      const result = await cases.execute(
         ctx,
         caseId,
-        {
-          type: 'transition',
-          to: 'investigating',
-          reason: 'reopened_by_staff',
-          nextEvent,
-          waitingOn: null,
-          escalation: null,
-          cancellation: null,
-        },
+        { type: 'reopen', nextEvent, note: noteOf(ctx, caseId, `Reopened: ${body.reason}`) },
         { ifMatch: expectVersion(ifMatch, s.case.version) },
       );
-      // The transition carries a reason code; the staff member's words go on the record as a note.
-      const noted = await cases.execute(
-        ctx,
-        caseId,
-        { type: 'add_note', note: noteOf(ctx, caseId, `Reopened: ${body.reason}`) },
-        { ifMatch: fullCase(reopened.case).version },
-      );
-      const updated = fullCase(noted.case);
+      const updated = fullCase(result.case);
       setEtag(res, updated.version);
-      return contractOf(CaseCommandResultSchema, {
-        case: updated,
-        eventIds: [...reopened.eventIds, ...noted.eventIds],
-      });
+      return contractOf(CaseCommandResultSchema, { case: updated, eventIds: result.eventIds });
     }),
   );
 

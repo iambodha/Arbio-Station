@@ -1,6 +1,7 @@
 import {
   ApprovalCardSchema,
   ApprovalDecisionResultSchema,
+  actorRefOf,
   CaseCommandResultSchema,
   CaseNoteSchema,
   CaseWorkspaceSchema,
@@ -14,7 +15,7 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { caseHistory, caseSnapshots } from '../../src/cases/schema.js';
-import { action, context, nextEvent, worker } from '../cases/fixtures.js';
+import { action, context, NOW, nextEvent, worker } from '../cases/fixtures.js';
 import { OTHER_TENANT, readFrames, routeTestApp, TENANT } from './support.js';
 
 type Json = Record<string, unknown>;
@@ -598,6 +599,126 @@ describe('/v1 operations routes', () => {
       expect((notes.data as Json[]).map((n) => n.text)).toEqual([
         'Reopened: Guest says it broke again',
       ]);
+    });
+  });
+
+  describe('reopenCase atomicity', () => {
+    /** A resolved case (investigating → fix reported → human override confirmed). */
+    const resolved = async (n: number) => {
+      let c = await s.seed(n);
+      c = (
+        await s.ops.cases.execute(
+          context(),
+          c.id,
+          { type: 'transition', to: 'investigating', reason: 'investigate', nextEvent },
+          { ifMatch: c.version },
+        )
+      ).case as typeof c;
+      c = (
+        await s.ops.cases.execute(
+          context(),
+          c.id,
+          {
+            type: 'report_fix',
+            problemId: c.primaryProblemId,
+            nextEvent: { ...nextEvent, kind: 'verification' },
+          },
+          { ifMatch: c.version },
+        )
+      ).case as typeof c;
+      const ok = await s.call('POST', `/v1/cases/${c.id}/confirm-fix`, s.member, {
+        method: 'human_override',
+        summary: 'Checked: it works',
+      });
+      expect(ok.status).toBe(200);
+      return c.id;
+    };
+    const stateOf = async (caseId: string) =>
+      (await s.ops.cases.snapshot(worker(), caseId)).case.state;
+    const reasonNotes = async (caseId: string) =>
+      (await s.ops.cases.snapshot(worker(), caseId)).notes.filter((n) =>
+        n.text.startsWith('Reopened:'),
+      );
+
+    it('the transition and the reason note are one case write (one execute, one version step of 2 events)', async () => {
+      const caseId = await resolved(150);
+      const before = (await s.ops.cases.snapshot(worker(), caseId)).case.version;
+      const execute = s.ops.cases.execute;
+      let writes = 0;
+      s.ops.cases.execute = ((...args: Parameters<typeof execute>) => {
+        writes++;
+        return execute(...args);
+      }) as typeof execute;
+      try {
+        const res = await s.call('POST', `/v1/cases/${caseId}/reopen`, s.member, {
+          reason: 'Broke again',
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('etag')).toBe(`"${before + 2}"`);
+        expect(CaseCommandResultSchema.parse(await res.json()).eventIds).toHaveLength(2);
+      } finally {
+        s.ops.cases.execute = execute;
+      }
+      expect(writes).toBe(1);
+    });
+
+    it('a command committed right after the reopen write cannot strip the reason (deterministic interleaving)', async () => {
+      const caseId = await resolved(155);
+      const execute = s.ops.cases.execute;
+      let injected = false;
+      // Another staff member's note lands right after the route's (first) case write commits.
+      s.ops.cases.execute = (async (...args: Parameters<typeof execute>) => {
+        const result = await execute(...args);
+        if (!injected) {
+          injected = true;
+          const v = (await s.ops.cases.snapshot(worker(), caseId)).case.version;
+          await execute(
+            context(),
+            caseId,
+            {
+              type: 'add_note',
+              note: {
+                id: 'nte_00000000000000000000000000000155',
+                caseId,
+                author: actorRefOf(context().actor),
+                text: 'Interleaved note',
+                createdAt: NOW,
+              },
+            },
+            { ifMatch: v },
+          );
+        }
+        return result;
+      }) as typeof execute;
+      try {
+        const res = await s.call('POST', `/v1/cases/${caseId}/reopen`, s.member, {
+          reason: 'Interleaved',
+        });
+        expect(res.status).toBe(200);
+      } finally {
+        s.ops.cases.execute = execute;
+      }
+      expect(await stateOf(caseId)).toBe('investigating');
+      expect((await reasonNotes(caseId)).map((x) => x.text)).toEqual(['Reopened: Interleaved']);
+    });
+
+    it('a concurrent command never leaves a reopened case without its reason (both or neither)', async () => {
+      for (const n of [151, 152, 153, 154]) {
+        const caseId = await resolved(n);
+        const [reopen] = await Promise.all([
+          s.call('POST', `/v1/cases/${caseId}/reopen`, s.member, { reason: `Again ${n}` }),
+          s.call('POST', `/v1/cases/${caseId}/notes`, s.lead, { text: 'Concurrent note' }),
+        ]);
+        expect([200, 412]).toContain(reopen.status);
+        const reasons = await reasonNotes(caseId);
+        if (reopen.status === 200) {
+          expect(await stateOf(caseId)).toBe('investigating');
+          expect(reasons.map((x) => x.text)).toEqual([`Reopened: Again ${n}`]);
+        } else {
+          expect(await stateOf(caseId)).toBe('resolved');
+          expect(reasons).toEqual([]);
+        }
+      }
     });
   });
 
