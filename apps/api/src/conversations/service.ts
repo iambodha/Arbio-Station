@@ -1117,6 +1117,14 @@ export class ConversationService {
       });
       return;
     }
+    // The planner (or its guard) wants a person: the case moves to needs_human with its reason.
+    const plan = result.plan?.plan;
+    if (plan?.humanReason)
+      await this.#escalate(ctx, caseId, plan.humanReason, this.#deps.now(), {
+        code: 'agent_requested_human',
+        description: 'The agent handed this case to a person',
+        detail: plan.humanReasonDetail ?? `The agent asked for a person (${plan.humanReason}).`,
+      });
     const proposed = new Set<string>(result.run.outcome.proposedActionIds);
     let snapshot: Awaited<ReturnType<CaseService['snapshot']>> | null = null;
     try {
@@ -1341,7 +1349,17 @@ export class ConversationService {
   }
 
   /** The case goes to a human (escalation with the handoff reason), if its state allows it. */
-  async #escalate(ctx: RequestContext, caseId: string, reason: Handoff['reason'], at: string) {
+  async #escalate(
+    ctx: RequestContext,
+    caseId: string,
+    reason: Handoff['reason'],
+    at: string,
+    why: { readonly code: string; readonly description: string; readonly detail: string } = {
+      code: 'guest_requested_human',
+      description: 'The guest asked for a person',
+      detail: 'The guest asked for a person during a conversation.',
+    },
+  ) {
     const worker = workerContext(ctx);
     try {
       const s = await this.#deps.cases.snapshot(worker, caseId);
@@ -1353,17 +1371,17 @@ export class ConversationService {
         {
           type: 'transition',
           to: 'needs_human',
-          reason: 'guest_requested_human',
+          reason: why.code,
           nextEvent: {
             kind: 'human_action',
-            description: 'The guest asked for a person',
+            description: why.description,
             dueAt: new Date(Date.parse(at) + 15 * 60_000).toISOString(),
             followupId: null,
           },
           waitingOn: null,
           escalation: {
             reason,
-            detail: 'The guest asked for a person during a conversation.',
+            detail: why.detail,
             raisedBy: actorRefOf(ctx.actor),
             raisedAt: at,
             routeToTeam: s.case.owner.team,
