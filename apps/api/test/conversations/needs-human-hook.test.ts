@@ -74,8 +74,10 @@ describe('needs_human hook (runs → case)', () => {
     await svc.idle();
     const [caseId] = ack.caseIds;
     if (!caseId) throw new Error('no case opened');
+    lastAck = ack;
     return core.cases.snapshot(workerContext(guest), caseId);
   };
+  let lastAck: { caseIds: readonly string[] } = { caseIds: [] };
 
   beforeAll(async () => {
     imported = await importedDatabase();
@@ -107,6 +109,23 @@ describe('needs_human hook (runs → case)', () => {
     expect(guestTitleOf('  hello   world...  ')).toBe('Hello world');
     expect(guestTitleOf('x'.repeat(300))?.length).toBe(120);
     expect(guestTitleOf('  ... ')).toBeNull();
+  }, 120_000);
+
+  it('a guest request about heating is its own case, never attached to the open repair', async () => {
+    const core = composeCaseCore({
+      db: imported.database.db,
+      cipher: TEST_CIPHER,
+      gateway: noLlm(),
+    });
+    const repair = await say(core, HEATING);
+    const request = await say(core, 'Could you turn the heating up a little?');
+    expect(lastAck.caseIds).toEqual([request.case.id]);
+    expect(request.case.id).not.toBe(repair.case.id);
+    expect(request.problems[0]?.id).not.toBe(repair.problems[0]?.id);
+    // The repair case is untouched by the request.
+    const after = await core.cases.snapshot(workerContext(guest), repair.case.id);
+    expect(after.problems).toHaveLength(1);
+    expect(after.case.version).toBe(repair.case.version);
   }, 120_000);
 
   it('a plan with humanReason moves the case to needs_human with that reason', async () => {

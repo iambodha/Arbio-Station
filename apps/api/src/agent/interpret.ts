@@ -69,7 +69,11 @@ const fingerprintOf = (
   observedAt: string,
 ): ProblemFingerprint => ({
   category: m.category,
-  object: { kind: m.object.kind, ref: null, label: m.object.label },
+  // A guest request ("turn the heating up") is never the same problem as a repair of that object.
+  object:
+    m.status === 'requested'
+      ? { kind: 'service', ref: null, label: `request: ${m.object.label ?? m.category}` }
+      : { kind: m.object.kind, ref: null, label: m.object.label },
   location: {
     unitId: s.stay?.unitId ?? null,
     buildingId: s.stay?.buildingId ?? null,
