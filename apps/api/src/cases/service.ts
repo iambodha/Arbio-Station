@@ -131,6 +131,12 @@ const checkAccess = (ctx: RequestContext, c: ContractCase): void => {
     throw new OperationsError('forbidden', 'Case belongs to another team');
 };
 
+/** The snapshot JSON lists searchable by item: a fixed allow-list of static SQL fragments. */
+const SNAPSHOT_LISTS = {
+  approvals: sql`${caseSnapshots.snapshot}->'approvals'`,
+  resolutions: sql`${caseSnapshots.snapshot}->'resolutions'`,
+} as const satisfies Record<string, SQL>;
+
 const canAccess = (ctx: RequestContext, c: ContractCase): boolean => {
   try {
     checkAccess(ctx, c);
@@ -822,7 +828,7 @@ export class CaseService {
 
   async #caseContaining(
     ctx: RequestContext,
-    list: 'approvals' | 'resolutions',
+    list: keyof typeof SNAPSHOT_LISTS,
     item: Record<string, string>,
   ): Promise<string | null> {
     const [row] = await this.options.db
@@ -831,7 +837,7 @@ export class CaseService {
       .where(
         and(
           eq(caseSnapshots.tenantId, ctx.tenantId),
-          sql`${caseSnapshots.snapshot}->${sql.raw(`'${list}'`)} @> ${JSON.stringify([item])}::jsonb`,
+          sql`${SNAPSHOT_LISTS[list]} @> ${JSON.stringify([item])}::jsonb`,
         ),
       )
       .limit(1);
