@@ -4,8 +4,11 @@ import { createAuth } from './auth/better-auth.js';
 import { checkOutLookupFrom, createGuestTokens } from './auth/guest-token.js';
 import { createDatabase, type Database } from './db/client.js';
 import type { Env } from './env.js';
+import { serviceVerifier } from './intake/hmac.js';
+import { executionOf } from './jobs/runtime.js';
 import { createLogger, type Logger } from './logging/logger.js';
 import { DEFAULT_DATA_DIR } from './paths.js';
+import { scopesFor } from './policy/service.js';
 import { createStationHolder } from './station/runtime.js';
 import { createEventBus } from './stream/bus.js';
 
@@ -57,5 +60,35 @@ export const createRuntime = async (
       checkOutOf: (reservationId) => checkOutLookupFrom(station.current().data)(reservationId),
     }),
   };
-  return { database, deps };
+  const execution = executionOf(deps);
+  return {
+    database,
+    deps: {
+      ...deps,
+      authorization: {
+        verifyService: serviceVerifier(database.db, execution.clients, () =>
+          clock.now().toISOString(),
+        ),
+        scopesFor: (principal) =>
+          principal.kind === 'staff'
+            ? scopesFor({
+                kind: 'staff',
+                ...principal.actor,
+                sessionId: 'session',
+                mfaVerified: true,
+              })
+            : principal.kind === 'service'
+              ? (execution.clients.find((c) => c.clientId === principal.clientId)?.scopes ?? [])
+              : principal.kind === 'guest'
+                ? scopesFor({
+                    kind: 'guest',
+                    guestId: null,
+                    reservationId: principal.actor.reservationId,
+                    sessionId: 'session',
+                    verification: 'guest_link',
+                  })
+                : [],
+      },
+    },
+  };
 };

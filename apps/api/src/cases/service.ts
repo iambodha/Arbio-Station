@@ -190,7 +190,7 @@ export class CaseService {
           ? 'actions:operate'
           : command.type === 'decide_approval'
             ? 'approvals:decide'
-            : command.type === 'propose_action'
+            : command.type === 'propose_action' || command.type === 'authorize_action'
               ? 'actions:propose'
               : command.type === 'confirm_action' && command.proof.kind === 'human_assertion'
                 ? 'actions:assert'

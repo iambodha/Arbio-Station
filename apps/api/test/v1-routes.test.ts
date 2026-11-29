@@ -203,7 +203,9 @@ describe('/v1 = docs/api/openapi.yaml', () => {
 
   it('every operation answers as itself: 501 problem+json { type: not_implemented, operationId }', async () => {
     const wrong: string[] = [];
-    for (const o of skeletonOps) {
+    for (const o of skeletonOps.filter(
+      (o) => !['tools', 'jobs', 'integrations', 'intake'].includes(o.operation.module),
+    )) {
       const res = await send(o, credentialsFor(o));
       const body = (await res.json()) as Json;
       const ok =

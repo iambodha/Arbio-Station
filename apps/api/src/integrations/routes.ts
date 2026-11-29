@@ -1,16 +1,37 @@
 import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
-import { notImplemented, op, v1Router } from '../v1/kit.js';
+import { ProblemError } from '../errors.js';
+import { handle, paramOf } from '../http/index.js';
+import { executionOf } from '../jobs/runtime.js';
+import { toolPage } from '../tools/page.js';
+import { op, v1Router } from '../v1/kit.js';
 
-/**
- * v1 routes of the `integrations` module (x-module: integrations in docs/api/openapi.yaml).
- * Owner: W3 operations (adapters & registry). See docs/architecture/ownership.md.
- * Paths are relative to /v1. Keep op('<operationId>') first; replace notImplemented with the
- * handler. Adding/removing a route = changing packages/contracts/src/api/operations.ts first.
- */
-export const integrationsRoutes = (_deps: AppDeps): Router => {
+export const integrationsRoutes = (deps: AppDeps): Router => {
   const r = v1Router();
-  r.get('/integrations', op('listIntegrations'), notImplemented);
-  r.get('/integrations/:adapterId', op('getIntegration'), notImplemented);
+  const runtime = executionOf(deps);
+  r.get(
+    '/integrations',
+    op('listIntegrations'),
+    handle((req, res) =>
+      toolPage(
+        req,
+        runtime.adapters(runtime.context(res).tenantId).statuses(),
+        (a) => a.adapterId,
+        runtime.context(res).tenantId,
+      ),
+    ),
+  );
+  r.get(
+    '/integrations/:adapterId',
+    op('getIntegration'),
+    handle((req, res) => {
+      const s = runtime
+        .adapters(runtime.context(res).tenantId)
+        .statuses()
+        .find((a) => a.adapterId === paramOf(req, 'adapterId'));
+      if (!s) throw new ProblemError('not_found', 404, 'Adapter not found');
+      return s;
+    }),
+  );
   return r;
 };

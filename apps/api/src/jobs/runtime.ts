@@ -1,0 +1,413 @@
+import {
+  type Actor,
+  CaseSchema,
+  ProblemSchema,
+  type RequestContext,
+  RuntimeModeSchema,
+  TenantIdSchema,
+} from '@arbio-station/contracts';
+import { and, eq, sql } from 'drizzle-orm';
+import type { Response } from 'express';
+import type { AppDeps } from '../app.js';
+import { CaseService } from '../cases/service.js';
+import { CorrelationService, type InterpretedProblemSignal } from '../correlation/service.js';
+import { ProblemError } from '../errors.js';
+import { intakeClients } from '../intake/hmac.js';
+import { IntakeService } from '../intake/service.js';
+import { type AdapterRegistry, simulators } from '../integrations/registry.js';
+import { scopesFor } from '../policy/service.js';
+import { stableId, toolOf } from '../tools/registry.js';
+import { ToolService } from '../tools/service.js';
+import { enqueue, type Job } from './queue.js';
+import { JobRunner, workerContext } from './runner.js';
+import { adapterEffects, intakeEvents, jobs } from './schema.js';
+
+export const executionTenant = () =>
+  TenantIdSchema.parse(process.env.ARBIO_TENANT_ID ?? 'ten_00000001');
+export class ExecutionRuntime {
+  readonly cases: CaseService;
+  readonly tools: ToolService;
+  readonly intake: IntakeService;
+  readonly runner: JobRunner;
+  readonly clients = intakeClients();
+  readonly registries = new Map<string, AdapterRegistry>();
+  readonly now: () => string;
+  readonly mode = RuntimeModeSchema.parse(process.env.ARBIO_RUNTIME_MODE ?? 'simulation');
+  constructor(readonly deps: AppDeps) {
+    this.now = () => (deps.station?.demoClock() ?? deps.clock).now().toISOString();
+    if (deps.env.demoMode && this.mode !== 'simulation')
+      throw new Error('Demo requires simulation runtime');
+    if (this.mode !== 'simulation')
+      throw new Error('Provider adapters unconfigured: only explicit simulation is available');
+    this.cases = new CaseService({
+      db: deps.db,
+      now: this.now,
+      tool: toolOf,
+      policyFacts: async (_ctx, c) => ({ regionTeam: c.owner.team }),
+    });
+    this.tools = new ToolService(this.cases, this.now);
+    this.intake = new IntakeService(deps.db, this.now);
+    this.runner = new JobRunner(
+      deps.db,
+      this.cases,
+      {
+        adapters: (tenantId) => this.adapters(tenantId),
+        intake: (job) => this.processIntake(job),
+        callback: (job) => this.callback(job),
+        detectors: (tenantId) => this.detect(tenantId),
+        timers: async () => {
+          await this.deps.station?.current().tick();
+        },
+      },
+      this.now,
+    );
+  }
+  adapters(tenantId: string) {
+    let registry = this.registries.get(tenantId);
+    if (!registry) {
+      if (!this.deps.pack)
+        throw new ProblemError('adapter_unavailable', 503, 'Operational data source unavailable');
+      registry = simulators(this.deps.db, tenantId, this.deps.pack, this.now);
+      this.registries.set(tenantId, registry);
+    }
+    return registry;
+  }
+  context(res: Response): RequestContext {
+    const p = res.locals.principal;
+    if (p?.kind !== 'staff')
+      throw new ProblemError('unauthenticated', 401, 'Staff session required');
+    const actor: Actor = {
+      kind: 'staff',
+      staffId: p.actor.staffId,
+      team: p.actor.team,
+      roles: p.actor.roles,
+      sessionId: res.locals.requestId ?? 'staff',
+      mfaVerified: true,
+    };
+    return {
+      tenantId: executionTenant(),
+      actor,
+      scopes: scopesFor(actor),
+      correlationId: stableId('cor', res.locals.requestId ?? this.now()),
+    };
+  }
+  async callback(job: Job) {
+    const adapterId = String(job.payload.adapterId);
+    const providerRef = String(job.payload.providerRef);
+    await this.intake.accept({ tenantId: job.tenantId }, 'simulator', 'provider_callback', {
+      schemaVersion: 1,
+      callbackId: `sim:${providerRef}`,
+      adapterId,
+      providerRef,
+      status: job.payload.status,
+      occurredAt: job.nextRunAt,
+      detail:
+        job.payload.outcome === 'declined'
+          ? 'Simulated vendor declined'
+          : 'Simulated provider accepted; ETA attached',
+      payload: { outcome: job.payload.outcome ?? 'accepted', etaAt: job.payload.etaAt ?? null },
+    });
+  }
+  async processIntake(job: Job) {
+    const [row] = await this.deps.db
+      .select()
+      .from(intakeEvents)
+      .where(
+        and(
+          eq(intakeEvents.tenantId, job.tenantId),
+          eq(intakeEvents.id, String(job.payload.intakeId)),
+        ),
+      );
+    if (!row) throw new Error('intake_missing');
+    const p = row.payload;
+    const ctx = workerContext(job.tenantId);
+    if (row.kind === 'provider_callback') {
+      const effects = await this.deps.db
+        .select()
+        .from(adapterEffects)
+        .where(eq(adapterEffects.tenantId, job.tenantId));
+      const effect = effects.find(
+        (e) => e.receipt.providerRef === p.providerRef && e.receipt.adapterId === p.adapterId,
+      );
+      if (!effect) throw new Error('provider_reference_unknown');
+      // Only a simulator callback can change the simulated provider ledger.
+      if (row.clientId !== 'simulator') throw new Error('simulator_callback_source_mismatch');
+      if (effect.receipt.result?.status === 'cancelled') return;
+      if (['completed', 'failed', 'cancelled'].includes(String(p.status))) {
+        const receipt = {
+          ...effect.receipt,
+          receivedAt: String(p.occurredAt),
+          status: p.status === 'completed' ? ('completed' as const) : ('rejected' as const),
+          result: { ...effect.receipt.result, status: String(p.status) },
+        };
+        await this.deps.db
+          .update(adapterEffects)
+          .set({ receipt })
+          .where(
+            and(eq(adapterEffects.tenantId, job.tenantId), eq(adapterEffects.key, effect.key)),
+          );
+        const rows = await this.deps.db.execute(
+          sql`SELECT case_id, snapshot FROM case_snapshots WHERE tenant_id = ${job.tenantId}`,
+        );
+        const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as {
+          case_id: string;
+          snapshot: { actions: { id: string; idempotencyKey: string; state: string }[] };
+        }[];
+        for (const c of list)
+          for (const a of c.snapshot.actions)
+            if (a.idempotencyKey === effect.key && a.state === 'unknown')
+              await enqueue(
+                this.deps.db,
+                job.tenantId,
+                'reconcile_action',
+                `callback:${row.id}:${a.id}`,
+                { caseId: c.case_id, actionId: a.id },
+                this.now(),
+              );
+      }
+      return;
+    }
+    const refs = (p.refs ?? {}) as Record<string, unknown>;
+    const reservationId = (p.reservationId ?? refs.reservationId ?? p.reservationHint ?? null) as
+      | string
+      | null;
+    const unitId = String(
+      p.unitId ??
+        refs.unitId ??
+        (reservationId ? this.deps.pack?.reservation(reservationId)?.unitResourceId : '') ??
+        '',
+    );
+    const observed = String(p.observedAt ?? p.occurredAt ?? p.receivedAt ?? row.receivedAt);
+    if (
+      row.kind === 'device' &&
+      (Date.parse(observed) > Date.parse(this.now()) + 60000 ||
+        Date.parse(this.now()) - Date.parse(observed) > 24 * 3600000)
+    )
+      throw new Error('stale_device_event');
+    if (row.kind === 'device' && !this.deps.pack?.smartLock(String(p.deviceId)))
+      throw new Error('unknown_device');
+    if (
+      row.kind === 'device' &&
+      unitId &&
+      !this.deps.pack?.unitIdsForLock(String(p.deviceId)).includes(unitId)
+    )
+      throw new Error('device_unit_mismatch');
+    if (unitId && !this.deps.pack?.unit(unitId)) throw new Error('unknown_unit');
+    // Ordinary PMS updates, normal readings and free text are observations. W2 must interpret
+    // ambiguous text before it can establish a concrete new problem fingerprint.
+    const fingerprintKnown =
+      (row.kind === 'device' && !['online', 'reading'].includes(String(p.kind))) ||
+      (row.clientId === 'detector' &&
+        ['double_booking', 'cleaning_conflict'].includes(String(p.kind)));
+    const signal: InterpretedProblemSignal = {
+      intent: 'report_problem',
+      reservationId,
+      caseId: (refs.caseId as string) ?? null,
+      problemId: null,
+      evidenceIds: [],
+      fingerprint:
+        unitId && fingerprintKnown
+          ? {
+              category:
+                row.kind === 'device'
+                  ? 'access'
+                  : p.kind === 'double_booking'
+                    ? 'double_booking'
+                    : p.kind === 'cleaning_conflict'
+                      ? 'cleaning'
+                      : 'other',
+              object: {
+                kind: row.kind === 'device' ? 'device' : 'service',
+                ref: String(p.deviceId ?? refs.providerRef ?? p.kind),
+                label: String(p.deviceId ?? p.kind),
+              },
+              location: {
+                unitId,
+                buildingId: this.deps.pack?.buildingIdOf(unitId) ?? null,
+                room: null,
+              },
+              symptom: p.kind === 'battery_low' ? 'lock battery low' : String(p.kind),
+              observedFrom: observed,
+              observedUntil: null,
+              key: null,
+            }
+          : null,
+    };
+    const correlation = new CorrelationService(
+      {
+        problems: (c, r) => this.cases.problems(c, r),
+        incidents: async () => [],
+        saveIncident: async () => {
+          throw new Error('incident_repository_unconfigured');
+        },
+      },
+      this.now,
+      (prefix) => stableId(prefix, row.id),
+    );
+    // Serialize producers for one tenant so concurrent alerts cannot allocate duplicate cases.
+    {
+      const result = await correlation.correlate(ctx, signal);
+      if (
+        (result.decision === 'new_problem' || result.decision === 'related') &&
+        result.caseId &&
+        result.problemId &&
+        signal.fingerprint
+      ) {
+        const now = this.now();
+        const propertyId = this.deps.pack?.propertyIdOf(unitId) ?? null;
+        const problem = ProblemSchema.parse({
+          id: result.problemId,
+          tenantId: job.tenantId,
+          caseId: result.caseId,
+          status: 'active',
+          title: `${p.kind}: ${unitId}`,
+          fingerprint: signal.fingerprint,
+          facts: {
+            summary: 'Intake signal requires operational review',
+            symptoms: [String(p.kind)],
+            selfHelpTried: [],
+            guestImpact: null,
+            vulnerableGuests: false,
+            safetyRisk: false,
+          },
+          reservationId,
+          unitId,
+          propertyId,
+          incidentId: result.incidentId,
+          duplicateOfProblemId: null,
+          verifierId: `${signal.fingerprint.category}@1`,
+          resolutionId: null,
+          reportCount: 1,
+          firstReportedAt: now,
+          lastReportedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        });
+        const c = CaseSchema.parse({
+          id: result.caseId,
+          tenantId: job.tenantId,
+          title: problem.title,
+          state: 'new',
+          priority: 'medium',
+          category: signal.fingerprint.category,
+          primaryProblemId: problem.id,
+          problemIds: [problem.id],
+          incidentId: result.incidentId,
+          scope: {
+            reservationIds: reservationId ? [reservationId] : [],
+            unitIds: [unitId],
+            propertyId,
+            buildingId: signal.fingerprint.location.buildingId,
+          },
+          owner: {
+            team:
+              this.deps.pack?.resolveUnit(unitId)?.region.propertyManagementTeam ??
+              'property_management_de',
+            assigneeStaffId: null,
+          },
+          pendingHandover: null,
+          agentMode: 'autonomous',
+          waitingOn: null,
+          escalation: null,
+          nextEvent: {
+            kind: 'agent_step',
+            description: 'Review intake signal',
+            dueAt: new Date(Date.parse(now) + 300000).toISOString(),
+            followupId: null,
+          },
+          sla: { dueAt: new Date(Date.parse(now) + 3600000).toISOString(), risk: 'on_track' },
+          conversationIds: [],
+          cancellation: null,
+          resolutionId: null,
+          legacyTicketId: null,
+          createdAt: now,
+          updatedAt: now,
+          version: 1,
+        });
+        await this.cases.execute(ctx, c.id, { type: 'open', case: c, problem }, { ifMatch: 0 });
+      }
+      await this.deps.db
+        .update(jobs)
+        .set({ payload: { ...job.payload, correlation: result } })
+        .where(and(eq(jobs.tenantId, job.tenantId), eq(jobs.id, job.id)));
+    }
+  }
+  async detect(tenantId: string) {
+    const data = this.deps.pack;
+    if (!data) throw new Error('detector_data_unavailable');
+    const bucket = Math.floor(Date.parse(this.now()) / 60000);
+    const observedAt = new Date(bucket * 60000).toISOString();
+    for (const lock of data.smartLocks())
+      if (lock.batteryLevel !== null && lock.batteryLevel < 20) {
+        for (const unitId of data.unitIdsForLock(lock.resourceId))
+          await this.intake.accept({ tenantId }, 'detector', 'device', {
+            eventId: `${lock.resourceId}:battery:${bucket}:${lock.batteryLevel}`,
+            schemaVersion: 1,
+            deviceId: lock.resourceId,
+            deviceKind: 'smart_lock',
+            kind: 'battery_low',
+            observedAt,
+            unitId,
+            batteryLevel: lock.batteryLevel,
+          });
+      }
+    for (const unit of data.units()) {
+      const stays = data.activeAndUpcoming(
+        { unitId: unit.resourceId },
+        new Date(this.now()),
+        new Date(Date.parse(this.now()) + 86400000),
+      );
+      const localDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: data.resolveUnit(unit.resourceId)?.timeZone ?? 'Europe/Berlin',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(this.now()));
+      const arrivals = data.arrivalsOn(unit.resourceId, localDate);
+      const pendingCleaning = data
+        .jobsForUnit(unit.resourceId)
+        .filter(
+          (j) =>
+            j.department === 'housekeeping' &&
+            j.status !== 'finished' &&
+            j.scheduledDate !== null &&
+            j.scheduledDate <= localDate,
+        );
+      for (const arrival of arrivals)
+        if (
+          pendingCleaning.length &&
+          data.reservationTimes(arrival).checkInAt.getTime() - Date.parse(this.now()) <= 2 * 3600000
+        )
+          await this.intake.accept({ tenantId }, 'detector', 'external', {
+            eventId: `cleaning:${arrival.resourceId}:${bucket}`,
+            kind: 'cleaning_conflict',
+            occurredAt: observedAt,
+            refs: { unitId: unit.resourceId, reservationId: arrival.resourceId },
+            text: 'Arrival is near and scheduled cleaning is unfinished',
+          });
+      for (let i = 0; i < stays.length; i++)
+        for (let j = i + 1; j < stays.length; j++) {
+          const a = stays[i],
+            b = stays[j];
+          if (!a || !b) continue;
+          if (a.times.checkInAt < b.times.checkOutAt && b.times.checkInAt < a.times.checkOutAt)
+            await this.intake.accept({ tenantId }, 'detector', 'external', {
+              eventId: `overlap:${a.reservation.resourceId}:${b.reservation.resourceId}:${bucket}`,
+              kind: 'double_booking',
+              occurredAt: observedAt,
+              refs: { unitId: unit.resourceId },
+              text: 'Overlapping reservations require review',
+            });
+        }
+    }
+  }
+}
+const runtimes = new WeakMap<object, ExecutionRuntime>();
+export const executionOf = (deps: AppDeps): ExecutionRuntime => {
+  let runtime = runtimes.get(deps.db);
+  if (!runtime) {
+    runtime = new ExecutionRuntime(deps);
+    runtimes.set(deps.db, runtime);
+  }
+  return runtime;
+};

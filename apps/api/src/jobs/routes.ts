@@ -1,17 +1,134 @@
+import {
+  actorRefOf,
+  FollowupSchema,
+  ScheduleFollowupRequestSchema,
+} from '@arbio-station/contracts';
+import { and, eq } from 'drizzle-orm';
 import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
-import { notImplemented, op, v1Router } from '../v1/kit.js';
+import { ProblemError } from '../errors.js';
+import { handle, paramOf, parseBody, requireIdempotencyKeyOf } from '../http/index.js';
+import { canonicalJson } from '../store/canonical-json.js';
+import { toolPage } from '../tools/page.js';
+import { stableId } from '../tools/registry.js';
+import { op, v1Router } from '../v1/kit.js';
+import { enqueue } from './queue.js';
+import { executionOf } from './runtime.js';
+import { jobs } from './schema.js';
 
-/**
- * v1 routes of the `jobs` module (x-module: jobs in docs/api/openapi.yaml).
- * Owner: W3 operations (durable jobs, follow-ups). See docs/architecture/ownership.md.
- * Paths are relative to /v1. Keep op('<operationId>') first; replace notImplemented with the
- * handler. Adding/removing a route = changing packages/contracts/src/api/operations.ts first.
- */
-export const jobsRoutes = (_deps: AppDeps): Router => {
+export const jobsRoutes = (deps: AppDeps): Router => {
   const r = v1Router();
-  r.get('/cases/:caseId/followups', op('listCaseFollowups'), notImplemented);
-  r.post('/cases/:caseId/followups', op('scheduleFollowup'), notImplemented);
-  r.post('/cases/:caseId/followups/:followupId/cancel', op('cancelFollowup'), notImplemented);
+  const runtime = executionOf(deps);
+  r.get(
+    '/cases/:caseId/followups',
+    op('listCaseFollowups'),
+    handle(async (req, res) => {
+      const ctx = runtime.context(res);
+      const caseId = paramOf(req, 'caseId');
+      await runtime.cases.snapshot(ctx, caseId);
+      const rows = await deps.db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.kind, 'followup_due')));
+      const data = rows
+        .filter((j) => j.payload.caseId === caseId)
+        .map((j) => ({
+          ...FollowupSchema.parse(j.payload.followup),
+          status:
+            j.status === 'cancelled'
+              ? 'cancelled'
+              : j.status === 'completed'
+                ? 'fired'
+                : 'scheduled',
+          firedAt: j.status === 'completed' ? (j.payload.finishedAt ?? null) : null,
+        }));
+      return toolPage(req, data, (f) => f.id, ctx.tenantId);
+    }),
+  );
+  r.post(
+    '/cases/:caseId/followups',
+    op('scheduleFollowup'),
+    handle(async (req, res) => {
+      const ctx = runtime.context(res);
+      const caseId = paramOf(req, 'caseId');
+      const s = await runtime.cases.snapshot(ctx, caseId);
+      if (['resolved', 'failed', 'cancelled'].includes(s.case.state))
+        throw new ProblemError('invalid_transition', 409, 'Cannot schedule terminal case');
+      const body = parseBody(req, ScheduleFollowupRequestSchema);
+      const key = `followup:${caseId}:${requireIdempotencyKeyOf(req)}`;
+      const [existing] = await deps.db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.idempotencyKey, key)));
+      if (existing) {
+        const f = FollowupSchema.parse(existing.payload.followup);
+        if (
+          canonicalJson({ kind: f.kind, dueAt: f.dueAt, description: f.description }) !==
+          canonicalJson(body)
+        )
+          throw new ProblemError(
+            'idempotency_key_reused',
+            409,
+            'Followup key reused with different content',
+          );
+        return {
+          ...f,
+          status:
+            existing.status === 'cancelled'
+              ? 'cancelled'
+              : existing.status === 'completed'
+                ? 'fired'
+                : 'scheduled',
+        };
+      }
+      if (Date.parse(body.dueAt) <= Date.parse(runtime.now()))
+        throw new ProblemError('validation_failed', 400, 'Followup must be in the future');
+      const id = stableId('fup', `${ctx.tenantId}:${key}`);
+      const jobId = stableId('job', `${ctx.tenantId}:${key}`);
+      const followup = FollowupSchema.parse({
+        ...body,
+        id,
+        caseId,
+        status: 'scheduled',
+        createdBy: actorRefOf(ctx.actor),
+        createdAt: runtime.now(),
+        firedAt: null,
+        jobId,
+      });
+      await enqueue(deps.db, ctx.tenantId, 'followup_due', key, { caseId, followup }, body.dueAt);
+      return followup;
+    }, 201),
+  );
+  r.post(
+    '/cases/:caseId/followups/:followupId/cancel',
+    op('cancelFollowup'),
+    handle(async (req, res) => {
+      const ctx = runtime.context(res);
+      const caseId = paramOf(req, 'caseId');
+      await runtime.cases.snapshot(ctx, caseId);
+      const rows = await deps.db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.kind, 'followup_due')));
+      const job = rows.find(
+        (j) =>
+          j.payload.caseId === caseId &&
+          (j.payload.followup as { id?: string })?.id === paramOf(req, 'followupId'),
+      );
+      if (!job) throw new ProblemError('not_found', 404, 'Followup not found');
+      if (job.status !== 'pending' && job.status !== 'cancelled')
+        throw new ProblemError('invalid_transition', 409, 'Followup already fired');
+      const changed = await deps.db
+        .update(jobs)
+        .set({ status: 'cancelled' })
+        .where(
+          and(eq(jobs.tenantId, ctx.tenantId), eq(jobs.id, job.id), eq(jobs.status, 'pending')),
+        )
+        .returning();
+      if (!changed.length && job.status !== 'cancelled')
+        throw new ProblemError('invalid_transition', 409, 'Followup was already claimed');
+      return { ...(job.payload.followup as object), status: 'cancelled' };
+    }),
+  );
   return r;
 };
