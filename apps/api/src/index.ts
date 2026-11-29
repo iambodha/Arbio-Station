@@ -14,6 +14,8 @@ import { EnvError, loadEnv } from './env.js';
 import { enqueue } from './jobs/queue.js';
 import { executionOf, executionTenant } from './jobs/runtime.js';
 import { redactString } from './logging/redact.js';
+import { DEFAULT_DATA_DIR } from './paths.js';
+import { seedPackIfEmpty } from './platform/demo-seed.js';
 
 /**
  * Entry point. Aikido Zen must be the very first import so it can instrument everything
@@ -23,6 +25,14 @@ const main = async (): Promise<void> => {
   const env = loadEnv();
   const { database, deps } = await createRuntime(env);
   const { logger } = deps;
+
+  // Dev/demo: an empty database gets the data pack (idempotent; production needs ARBIO_SEED_PACK=true).
+  await seedPackIfEmpty({
+    db: database.db,
+    logger,
+    dataDir: env.arbioDataDir ?? DEFAULT_DATA_DIR,
+    isProduction: env.isProduction,
+  });
 
   // Demo convenience: an in-memory database starts empty, so seed demo staff and print the
   // credentials once to stdout (never to logs).

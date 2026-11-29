@@ -136,6 +136,8 @@ const SERVICE_HEADER = 'x-test-service';
  * every other operation still answers 501.
  */
 const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
+  // platform
+  getMe: 200,
   // cases
   listCases: 200,
   getCaseWorkspace: 404,
@@ -529,8 +531,9 @@ describe('/v1 authorize(operation): scopes', () => {
         operationId: 'listCases',
       });
       // me:read is granted → the skeleton answers.
-      expect((await jsonRequest(t, 'GET', '/v1/me', undefined, cookie)).status).toBe(501);
-      expect(seen).toEqual(['staff', 'staff']);
+      expect((await jsonRequest(t, 'GET', '/v1/me', undefined, cookie)).status).toBe(200);
+      // authorize(listCases), authorize(getMe), and getMe's own scope listing.
+      expect(seen).toEqual(['staff', 'staff', 'staff']);
     } finally {
       await t.close();
     }

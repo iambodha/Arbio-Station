@@ -1,6 +1,10 @@
+import { MeSchema, type RuntimeMode } from '@arbio-station/contracts';
+import { eq } from 'drizzle-orm';
 import type { Router } from 'express';
 import type { AppDeps } from '../app.js';
 import { type AuthRoutePath, betterAuthHandler } from '../auth/routes.js';
+import { actorOfPrincipal, policyScopesFor } from '../composition/context.js';
+import { tenants } from '../db/evidence-schema.js';
 import { createClientIpResolver } from '../security/client-ip.js';
 import { notImplemented, op, v1Router } from '../v1/kit.js';
 
@@ -28,7 +32,26 @@ export const platformRoutes = (deps: AppDeps): Router => {
   r.get('/auth/get-session', op('getAuthSession'), auth('/get-session'));
   r.post('/auth/sign-out', op('signOut'), auth('/sign-out'));
   r.post('/guest-links', op('issueGuestLink'), notImplemented);
-  r.get('/me', op('getMe'), notImplemented);
+  // Same actor as legacy GET /me (staff session cookie, MFA enforced by authenticate/op());
+  // adds tenant, granted scopes and runtime mode.
+  r.get('/me', op('getMe'), async (_req, res) => {
+    const principal = res.locals.principal;
+    const actor = principal && actorOfPrincipal(principal);
+    if (principal?.kind !== 'staff' || !actor) throw new Error('getMe: staff principal expected');
+    const [row] = await deps.db
+      .select({ name: tenants.name, mode: tenants.runtimeMode })
+      .from(tenants)
+      .where(eq(tenants.id, principal.tenantId));
+    const scopes = await (deps.authorization?.scopesFor ?? policyScopesFor)(principal);
+    res.json(
+      MeSchema.parse({
+        actor,
+        tenant: { id: principal.tenantId, name: row?.name ?? principal.tenantId },
+        scopes: [...scopes],
+        runtime: { mode: (row?.mode ?? 'simulation') as RuntimeMode, demo: deps.env.demoMode },
+      }),
+    );
+  });
   r.get('/audit/chain', op('verifyAuditChain'), notImplemented);
   r.get('/audit/events', op('listAuditEvents'), notImplemented);
   r.get('/audit/people/:staffId', op('listAuditEventsByStaff'), notImplemented);
