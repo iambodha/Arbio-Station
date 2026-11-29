@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -10,12 +11,18 @@ import {
 } from '@arbio-station/contracts';
 import { systemClock } from '@arbio-station/tickets';
 import type { Express } from 'express';
+import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { createGuestTokens } from '../src/auth/guest-token.js';
+import {
+  createGuestTokens,
+  GUEST_TOKEN_AUDIENCE,
+  GUEST_TOKEN_ISSUER,
+} from '../src/auth/guest-token.js';
 import { totp } from '../src/auth/totp.js';
 import { loadEnv } from '../src/env.js';
 import { requiresIdempotencyKey } from '../src/http/idempotency.js';
+import { PASS_THROUGH_SCOPES_FOR } from '../src/v1/authorize.js';
 import {
   createTestApp,
   jsonRequest,
@@ -23,6 +30,7 @@ import {
   ORIGIN,
   provision,
   signInWithTotp,
+  staffSpec,
   type TestApp,
 } from './helpers/app.js';
 import { testEnvVars } from './helpers/env.js';
@@ -121,6 +129,56 @@ const routesOf = (app: Express): string[] => {
 
 const SERVICE_HEADER = 'x-test-service';
 
+/**
+ * Operations with a real handler (W-routes-a) and what each answers to the smoke request below
+ * (sample ids that do not exist, body `{}`): 200 lists/streams, 404 for the unknown resource,
+ * 400 validation_failed for the empty body. Pinned so a broken live handler (5xx) fails here;
+ * every other operation still answers 501.
+ */
+const LIVE_STATUS: Readonly<Record<string, 200 | 400 | 404>> = {
+  // cases
+  listCases: 200,
+  getCaseWorkspace: 404,
+  listCaseTimeline: 404,
+  streamCaseEvents: 404,
+  streamStaffEvents: 200,
+  escalateCase: 400,
+  cancelCase: 400,
+  reopenCase: 400,
+  addCaseNote: 400,
+  listCaseNotes: 404,
+  listSavedViews: 200,
+  // correlation
+  listCaseProblems: 404,
+  listProblems: 200,
+  getProblem: 404,
+  // verification
+  confirmFix: 400,
+  listCaseResolutions: 404,
+  getResolution: 404,
+  // policy
+  listApprovals: 200,
+  getApproval: 404,
+  approveApproval: 404,
+  rejectApproval: 400,
+  takeOverApproval: 404,
+  batchApproveApprovals: 400,
+  // agent
+  startAgentRun: 400,
+  listAgentRuns: 200,
+  getAgentRun: 404,
+  streamAgentRunEvents: 404,
+  cancelAgentRun: 404,
+  postCopilotMessage: 400,
+  listCopilotMessages: 404,
+  streamCopilotEvents: 404,
+};
+const LIVE_OPERATIONS = new Set(Object.keys(LIVE_STATUS));
+const PROBLEM_OF_STATUS: Readonly<Record<number, string>> = {
+  400: 'validation_failed',
+  404: 'not_found',
+};
+
 /** Names of the cookies a response sets (cleared ones, Max-Age=0, excluded). */
 const setCookieNames = (res: Response): string[] =>
   res.headers
@@ -141,8 +199,10 @@ describe('/v1 = docs/api/openapi.yaml', () => {
         clock: systemClock,
         checkOutOf: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       }),
-      // Stand-in for the intakeHmac v1 verifier (not written yet).
+      // Stand-in for the intakeHmac v1 verifier (not written yet). The route-set checks below
+      // admit every scope; the real role → scope matrix is tested in its own describe.
       authorization: {
+        scopesFor: PASS_THROUGH_SCOPES_FOR,
         verifyService: async (req) => (req.headers[SERVICE_HEADER] === 'yes' ? 'test' : null),
       },
     });
@@ -167,8 +227,16 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     }
   };
 
-  const send = (o: (typeof specOps)[number], headers: Record<string, string>) => {
-    const init: RequestInit = { method: o.method, headers: { origin: ORIGIN, ...headers } };
+  const send = (
+    o: (typeof specOps)[number],
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+  ) => {
+    const init: RequestInit = {
+      method: o.method,
+      headers: { origin: ORIGIN, ...headers },
+      ...(signal ? { signal } : {}),
+    };
     if (o.method !== 'GET') {
       init.headers = {
         ...init.headers,
@@ -201,21 +269,48 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(extra).toEqual([]);
   });
 
-  it('every operation answers as itself: 501 problem+json { type: not_implemented, operationId }', async () => {
+  it('every operation answers as itself: live ones with their pinned status (never 5xx), the rest 501 problem+json { type: not_implemented, operationId }', async () => {
     const wrong: string[] = [];
     for (const o of skeletonOps) {
-      const res = await send(o, credentialsFor(o));
+      const expected = LIVE_STATUS[o.operationId];
+      const abort = new AbortController();
+      const res = await send(o, credentialsFor(o), abort.signal);
+      const type = res.headers.get('content-type') ?? '';
+      if (res.status >= 500 && res.status !== 501) {
+        abort.abort();
+        wrong.push(`${o.method} ${o.path} → ${res.status} (server error)`);
+        continue;
+      }
+      if (expected !== undefined && type.startsWith('text/event-stream')) {
+        abort.abort();
+        if (res.status !== expected) wrong.push(`${o.method} ${o.path} → stream ${res.status}`);
+        continue;
+      }
       const body = (await res.json()) as Json;
+      const problem = type.startsWith('application/problem+json');
       const ok =
-        res.status === 501 &&
-        (res.headers.get('content-type') ?? '').startsWith('application/problem+json') &&
-        body.type === 'not_implemented' &&
-        body.status === 501 &&
-        body.operationId === o.operationId &&
-        typeof body.requestId === 'string';
+        expected !== undefined
+          ? res.status === expected &&
+            (expected === 200
+              ? !problem
+              : problem &&
+                body.type === PROBLEM_OF_STATUS[expected] &&
+                body.operationId === o.operationId &&
+                typeof body.requestId === 'string')
+          : res.status === 501 &&
+            problem &&
+            body.type === 'not_implemented' &&
+            body.status === 501 &&
+            body.operationId === o.operationId &&
+            typeof body.requestId === 'string';
       if (!ok) wrong.push(`${o.method} ${o.path} → ${res.status} ${JSON.stringify(body)}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('lists only real operations as live', () => {
+    const known = new Set(specOps.map((o) => o.operationId));
+    expect([...LIVE_OPERATIONS].filter((id) => !known.has(id))).toEqual([]);
   });
 
   it('denies every non-public operation without a credential (authorize: default deny)', async () => {
@@ -252,6 +347,24 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     expect(await asStaff.json()).toMatchObject({ type: 'guest_token_invalid' });
   });
 
+  it('refuses a guest token without a tenant claim (tenant from the credential, fail closed)', async () => {
+    const guestOp = skeletonOps.find((o) => o.operationId === 'getGuestStay');
+    if (!guestOp) throw new Error('spec changed');
+    const legacy = await new SignJWT({ scope: 'guest' })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(GUEST_TOKEN_ISSUER)
+      .setAudience(GUEST_TOKEN_AUDIENCE)
+      .setSubject('rsv-3eeb36b503f1')
+      .setJti(randomUUID())
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+      .sign(new TextEncoder().encode(t.deps.env.guestTokenSecret));
+    const refused = await send(guestOp, { authorization: `Bearer ${legacy}` });
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toMatchObject({ type: 'guest_token_invalid' });
+    // The same token with its tenant claim is admitted.
+    expect((await send(guestOp, { authorization: `Bearer ${guestToken}` })).status).not.toBe(401);
+  });
+
   it('requires an Idempotency-Key on mutations (400 problem+json)', async () => {
     const claim = `/v1/cases/${SAMPLE.caseId}/claim`;
     const headers = { origin: ORIGIN, cookie: staffCookie, 'content-type': 'application/json' };
@@ -268,7 +381,7 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     });
     expect(malformed.status).toBe(400);
     // GETs need none.
-    expect((await t.request('/v1/cases', { headers })).status).toBe(501);
+    expect((await t.request('/v1/cases', { headers })).status).toBe(200);
   });
 
   it('takes the Idempotency-Key requirement from the contract allow-list (IDEMPOTENCY_EXEMPTIONS)', async () => {
@@ -371,7 +484,7 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     const cookie = mergeCookies(challenge, verify);
     // The v1 session is the staff session everywhere.
     expect((await jsonRequest(t, 'GET', '/me', undefined, cookie)).status).toBe(200);
-    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie)).status).toBe(501);
+    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie)).status).toBe(200);
     const session = await jsonRequest(t, 'GET', '/v1/auth/get-session', undefined, cookie);
     const body = (await session.json()) as { session: Json };
     expect(body.session.mfaVerified).toBe(true);
@@ -410,6 +523,39 @@ describe('/v1 authorize(operation): scopes', () => {
       // me:read is granted → the skeleton answers.
       expect((await jsonRequest(t, 'GET', '/v1/me', undefined, cookie)).status).toBe(501);
       expect(seen).toEqual(['staff', 'staff']);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("enforces the policy engine's role → scope matrix by default (policy.scopesFor)", async () => {
+    const t = await createTestApp();
+    try {
+      const member = await signInWithTotp(t, await provision(t));
+      const lead = await signInWithTotp(t, await provision(t, staffSpec({ role: 'lead' })));
+      const open = (cookie: string) =>
+        jsonRequest(t, 'POST', '/v1/incidents', {}, cookie, { 'idempotency-key': 'incident-0001' });
+      // incidents:write is a lead scope.
+      const denied = await open(member);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        type: 'insufficient_scope',
+        detail: 'Missing scope: incidents:write',
+        operationId: 'openIncident',
+      });
+      expect((await open(lead)).status).toBe(501);
+      // A member reads cases.
+      expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, member)).status).toBe(200);
+      // learning:manage is a manager scope: even a lead is refused.
+      const learning = await jsonRequest(
+        t,
+        'POST',
+        '/v1/learning/suggestions/sug_01jdq7m3k2a9x8c7v6b5n4m3k2/approve',
+        {},
+        lead,
+        { 'idempotency-key': 'learning-0001' },
+      );
+      expect(learning.status).toBe(403);
     } finally {
       await t.close();
     }

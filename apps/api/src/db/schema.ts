@@ -269,6 +269,8 @@ export const user = pgTable(
       .default('member'),
     senior: boolean('senior').notNull().default(false),
     staffId: text('staff_id').unique('auth_user_staff_id_unique'),
+    /** The staff member's tenant (workspace); every /v1 request of theirs runs in it. */
+    tenantId: text('tenant_id'),
   },
   (t) => [check('auth_user_role_check', sql`${t.role} in ('member', 'lead')`)],
 );

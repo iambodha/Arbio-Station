@@ -361,6 +361,19 @@ describe('staff auth: mandatory TOTP 2FA', () => {
     expect(await errorCode(res)).toBe('NOT_STAFF');
   });
 
+  it('a staff record without a tenant is not staff (fail closed: NOT_STAFF, /v1 refused)', async () => {
+    const account = await provision(t);
+    await t.database.db
+      .update(user)
+      .set({ tenantId: null })
+      .where(eq(user.email, account.spec.email));
+    const cookie = await signInWithTotp(t, account);
+    const res = await jsonRequest(t, 'GET', '/me', undefined, cookie);
+    expect(res.status).toBe(403);
+    expect(await errorCode(res)).toBe('NOT_STAFF');
+    expect((await jsonRequest(t, 'GET', '/v1/cases', undefined, cookie)).status).toBe(403);
+  });
+
   it('maps lead + senior flags to Actor roles', async () => {
     const [account] = await provisionStaffAccounts(
       { db: t.deps.db, env: t.deps.env, logger: t.deps.logger },

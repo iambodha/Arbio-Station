@@ -11,7 +11,9 @@ export const v1Router = (): Router => Router({ caseSensitive: true, strict: true
  * (docs/api/openapi.yaml) as res.locals.operation, then runs the single authorization hook
  * (authorize(operation), v1/authorize.ts: audience + x-required-scopes → res.locals.principal,
  * and res.locals.staffActor / guestActor) and requires an Idempotency-Key on mutations
- * (ADR 0005). Handlers read the operation instead of re-declaring scopes per route.
+ * (ADR 0005) with its semantics: reserve (tenant + principal + operation + key → request hash),
+ * replay the stored response, 422 idempotency_key_reused / 409 idempotency_in_progress
+ * (http/idempotency-store.ts). Handlers read the operation instead of re-declaring scopes.
  * Throws at startup for an operationId that is not in the contract.
  */
 export const op = (operationId: string): RequestHandler => {
@@ -22,7 +24,13 @@ export const op = (operationId: string): RequestHandler => {
     // Fail closed: an op() outside createV1Router has nobody to admit the caller.
     if (!authorize) throw new Error(`op(${operationId}) is mounted outside createV1Router`);
     res.locals.principal = await authorize(operation, req, res);
-    if (requiresIdempotencyKey(operation)) requireIdempotencyKeyOf(req);
+    if (requiresIdempotencyKey(operation)) {
+      const key = requireIdempotencyKeyOf(req);
+      const idempotency = res.locals.idempotency;
+      if (!idempotency) throw new Error(`op(${operationId}): no idempotency store installed`);
+      // A replay was answered from the stored response: the handler does not run again.
+      if ((await idempotency.begin(operation, key, req, res)) === 'replayed') return;
+    }
     next();
   };
 };

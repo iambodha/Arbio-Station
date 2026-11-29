@@ -12,6 +12,7 @@ import {
   ownReservationParam,
   requireGuest,
 } from '../src/auth/guest-token.js';
+import { PACK_TENANT_ID } from '../src/auth/tenant.js';
 import { guestActorOf } from '../src/context.js';
 import { createErrorHandler } from '../src/errors.js';
 import { silentLogger } from '../src/logging/logger.js';
@@ -148,6 +149,31 @@ describe('guest tokens (jose HS256, one reservation, until check-out + 24 h)', (
     for (const token of [otherKey, wrongAudience, unsigned]) {
       await expect(tokens.verify(token)).rejects.toMatchObject({ code: 'GUEST_TOKEN_INVALID' });
     }
+  });
+
+  it('carries the tenant as a signed claim (default: the data pack tenant); legacy tokens have none', async () => {
+    const clock = new SimulatedClock(data.snapshotAt);
+    const issued = await tokensAt(clock).issue(stay.reservationId);
+    expect(issued.tenantId).toBe(PACK_TENANT_ID);
+    expect((await tokensAt(clock).verify(issued.token)).tenantId).toBe(PACK_TENANT_ID);
+    const other = createGuestTokens({
+      secret: SECRET,
+      clock,
+      checkOutOf: checkOutLookupFrom(data),
+      tenantId: 'ten_00000002',
+    });
+    expect((await other.verify((await other.issue(stay.reservationId)).token)).tenantId).toBe(
+      'ten_00000002',
+    );
+    const legacy = await new SignJWT({ scope: 'guest' })
+      .setSubject(stay.reservationId)
+      .setJti('0123456789abcdef0123')
+      .setIssuer(GUEST_TOKEN_ISSUER)
+      .setAudience(GUEST_TOKEN_AUDIENCE)
+      .setExpirationTime(Math.floor(stay.checkOutAt.getTime() / 1000))
+      .setProtectedHeader({ alg: 'HS256' })
+      .sign(new TextEncoder().encode(SECRET));
+    expect((await tokensAt(clock).verify(legacy)).tenantId).toBeNull();
   });
 
   it('rejects any request for another reservation (403)', async () => {

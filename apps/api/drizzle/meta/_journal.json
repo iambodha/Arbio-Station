@@ -78,6 +78,27 @@
       "when": 1795913700648,
       "tag": "0010_case_tenant_fks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795916120964,
+      "tag": "0011_agent_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795916787130,
+      "tag": "0012_staff_tenant",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795917363491,
+      "tag": "0013_idempotency_keys",
+      "breakpoints": true
     }
   ]
 }

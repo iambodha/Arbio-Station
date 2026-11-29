@@ -13,6 +13,7 @@ import type { Auth } from './auth/better-auth.js';
 import { checkInLookupFrom, type GuestTokens, requireGuest } from './auth/guest-token.js';
 import { authRoutes } from './auth/routes.js';
 import { requireStaff, requireStaffRole, staffIdentityOf } from './auth/staff.js';
+import type { OperationsOptions } from './composition/operations.js';
 import { staffActorOf } from './context.js';
 import type { Db } from './db/client.js';
 import { recordIntake } from './db/intake-log.js';
@@ -73,13 +74,16 @@ export interface AppDeps {
   readonly maxStreamConnections?: number;
   readonly clientIp?: ClientIpResolver;
   /**
-   * The /v1 authorize(operation) hook (v1/authorize.ts): the role → scope matrix (policy, W3a;
-   * default: pass-through) and the intakeHmac v1 verifier (none yet: intake ops are refused).
+   * The /v1 authorize(operation) hook (v1/authorize.ts): the role → scope matrix (default:
+   * policy.scopesFor via composition/context.ts) and the intakeHmac v1 verifier (none yet:
+   * intake ops are refused).
    */
   readonly authorization?: {
     readonly scopesFor?: ScopesFor;
     readonly verifyService?: ServiceVerifier;
   };
+  /** Overrides of the /v1 operations composition (composition/operations.ts: tenant, LLM, ports). */
+  readonly operations?: OperationsOptions;
   /** Integration mount point: add routes behind the guards (see RouteKit). */
   readonly extend?: (app: Express, kit: RouteKit) => void;
 }

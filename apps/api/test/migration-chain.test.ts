@@ -31,7 +31,7 @@ const tables = async (client: PGlite) =>
 const tmp = mkdtempSync(join(tmpdir(), 'arbio-migrations-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-describe('Drizzle migration chain (W3a cases + W1 evidence)', () => {
+describe('Drizzle migration chain (W3a cases + W1 evidence + live routes)', () => {
   it('is one ordered chain: files, journal idx/when and snapshot prevIds agree', () => {
     const files = readdirSync(MIGRATIONS_FOLDER).filter((f) => f.endsWith('.sql'));
     expect(files).toEqual(journal.entries.map((e) => `${e.tag}.sql`));
@@ -48,6 +48,9 @@ describe('Drizzle migration chain (W3a cases + W1 evidence)', () => {
       '0008_evidence_scope_refs',
       '0009_access_secret_writer',
       '0010_case_tenant_fks',
+      '0011_agent_runs',
+      '0012_staff_tenant',
+      '0013_idempotency_keys',
     ]);
   });
 
@@ -89,6 +92,32 @@ describe('Drizzle migration chain (W3a cases + W1 evidence)', () => {
     }
   });
 
+  it('upgrades main through 0010 and backfills existing staff without discarding W1 tables', async () => {
+    const old = join(tmp, 'main-0010');
+    cpSync(MIGRATIONS_FOLDER, old, { recursive: true });
+    writeFileSync(
+      join(old, 'meta', '_journal.json'),
+      JSON.stringify({ ...journal, entries: journal.entries.slice(0, 11) }),
+    );
+    const client = new PGlite();
+    try {
+      const db = drizzle({ client });
+      await migrate(db, { migrationsFolder: old });
+      await client.exec(`insert into auth_user (id, name, email, staff_id)
+        values ('legacy-staff', 'Legacy staff', 'legacy@example.test', 'legacy.staff')`);
+      await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+      const staff = await client.query<{ tenant_id: string }>(
+        "select tenant_id from auth_user where id = 'legacy-staff'",
+      );
+      expect(staff.rows[0]?.tenant_id).toBe('ten_7f3c2a105b8e4c619d2f0a1b2c3d4e5f');
+      expect(await tables(client)).toEqual(
+        expect.arrayContaining(['evidence', 'access_secrets', 'agent_runs', 'idempotency_keys']),
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
   it('the production migrate entry point applies the whole chain to a fresh database, idempotently', async () => {
     const { createDatabase } = await import('../src/db/client.js');
     const dir = join(tmp, 'fresh');
@@ -106,6 +135,17 @@ describe('Drizzle migration chain (W3a cases + W1 evidence)', () => {
         'select count(*)::int as n from drizzle.__drizzle_migrations',
       );
       expect(applied.rows[0]?.n).toBe(journal.entries.length);
+      expect(await tables(client)).toEqual(
+        expect.arrayContaining([
+          'tenants',
+          'evidence',
+          'agent_runs',
+          'agent_run_steps',
+          'agent_run_frames',
+          'agent_copilot_turns',
+          'idempotency_keys',
+        ]),
+      );
     } finally {
       await client.close();
     }

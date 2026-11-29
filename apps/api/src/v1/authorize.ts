@@ -3,6 +3,7 @@ import {
   SCOPES,
   type Scope,
   STAFF_SESSION_COOKIE,
+  type TenantId,
 } from '@arbio-station/contracts';
 import type { StaffActor } from '@arbio-station/tickets';
 import type { Request, Response } from 'express';
@@ -10,14 +11,18 @@ import type { Auth } from '../auth/better-auth.js';
 import { authenticateGuest, type GuestTokens, guestBearerOf } from '../auth/guest-token.js';
 import { authenticateStaff } from '../auth/staff.js';
 import type { GuestActor } from '../context.js';
-import { ProblemError } from '../errors.js';
+import { ApiError, ProblemError } from '../errors.js';
 import { headerOf } from '../http/request.js';
 
-/** Who is calling a /v1 operation, once authorize() admitted them. */
+/**
+ * Who is calling a /v1 operation, once authorize() admitted them. Staff and guest principals
+ * carry the tenant of their credential (staff record / guest token claim): the only source of
+ * a request's tenant (ADR 0005).
+ */
 export type Principal =
   | { readonly kind: 'anonymous' }
-  | { readonly kind: 'staff'; readonly actor: StaffActor }
-  | { readonly kind: 'guest'; readonly actor: GuestActor }
+  | { readonly kind: 'staff'; readonly actor: StaffActor; readonly tenantId: TenantId }
+  | { readonly kind: 'guest'; readonly actor: GuestActor; readonly tenantId: TenantId }
   /** A Station server or external system authenticated by the intake HMAC (v1). */
   | { readonly kind: 'service'; readonly clientId: string };
 
@@ -66,6 +71,18 @@ const hasSessionCookie = (cookie: string): boolean =>
     return eq > 0 && SESSION_COOKIE_NAMES.has(pair.slice(0, eq).trim());
   });
 
+const staff = async (deps: AuthorizeDeps, req: Request, res: Response): Promise<Principal> => ({
+  kind: 'staff',
+  ...(await authenticateStaff(req, res, deps.auth)),
+});
+
+/** A guest token without a tenant claim (issued before it existed) is refused: fail closed. */
+const guest = async (deps: AuthorizeDeps, req: Request, res: Response): Promise<Principal> => {
+  const { actor, tenantId } = await authenticateGuest(req, res, deps.guestTokens);
+  if (!tenantId) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest link has no tenant');
+  return { kind: 'guest', actor, tenantId };
+};
+
 const service = async (deps: AuthorizeDeps, req: Request, operation: OperationDef) => {
   const clientId = (await deps.verifyService?.(req, operation)) ?? null;
   return clientId === null ? null : ({ kind: 'service', clientId } as const);
@@ -85,16 +102,12 @@ const authenticate = async (
       // The 2FA bootstrap steps (x-mfa-required: false) are checked by Better Auth itself:
       // verifyTotp accepts the twoFactorChallenge cookie OR the pre-enrolment staffSession.
       if (operation.mfaRequired === false) return { kind: 'anonymous' };
-      return { kind: 'staff', actor: await authenticateStaff(req, res, deps.auth) };
+      return staff(deps, req, res);
     case 'guest':
-      return { kind: 'guest', actor: await authenticateGuest(req, res, deps.guestTokens) };
+      return guest(deps, req, res);
     case 'participant': {
-      if (guestBearerOf(req)) {
-        return { kind: 'guest', actor: await authenticateGuest(req, res, deps.guestTokens) };
-      }
-      if (hasSessionCookie(headerOf(req, 'cookie') ?? '')) {
-        return { kind: 'staff', actor: await authenticateStaff(req, res, deps.auth) };
-      }
+      if (guestBearerOf(req)) return guest(deps, req, res);
+      if (hasSessionCookie(headerOf(req, 'cookie') ?? '')) return staff(deps, req, res);
       const caller = await service(deps, req, operation);
       if (caller) return caller;
       throw new ProblemError('unauthenticated', 401, 'Sign in, a guest token or a signed request');

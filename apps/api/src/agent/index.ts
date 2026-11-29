@@ -47,6 +47,15 @@ export {
   TurnInterpretationOutputSchema,
 } from './interpretation.js';
 export {
+  type CopilotTurnStore,
+  createPostgresCopilotTurns,
+  createPostgresRunStore,
+  type DurableRunStore,
+  type InterruptedRun,
+  type RunFrameFilter,
+  runMatches,
+} from './pg-store.js';
+export {
   type Claim,
   ClaimSchema,
   type GuardOptions,

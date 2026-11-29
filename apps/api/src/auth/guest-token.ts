@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { TenantId } from '@arbio-station/contracts';
 import { type ArbioDataSource, type Clock, ReservationIdSchema } from '@arbio-station/tickets';
 import type { Request, RequestHandler, Response } from 'express';
 import { errors, jwtVerify, SignJWT } from 'jose';
@@ -6,6 +7,7 @@ import { z } from 'zod';
 import type { GuestActor } from '../context.js';
 import { ApiError } from '../errors.js';
 import { headerOf, paramOf } from '../http/request.js';
+import { PACK_TENANT_ID, tenantIdOf } from './tenant.js';
 
 /** The core's reservation id schema (rsv- + 12 hex), re-exported for API callers. */
 export { ReservationIdSchema };
@@ -45,12 +47,16 @@ export interface GuestTokenConfig {
   readonly checkOutOf: CheckOutLookup;
   /** Revocation hook for stolen links (e.g. a table of revoked jtis). Default: none revoked. */
   readonly isRevoked?: (jti: string) => boolean | Promise<boolean>;
+  /** Tenant of the reservations this issuer serves (claim `ten`). Default: the data pack's. */
+  readonly tenantId?: TenantId;
 }
 
 export interface GuestClaims {
   readonly reservationId: string;
   readonly jti: string;
   readonly expiresAt: Date;
+  /** The `ten` claim; null for tokens issued before it existed (refused by /v1: fail closed). */
+  readonly tenantId: TenantId | null;
 }
 
 export interface IssuedGuestToken extends GuestClaims {
@@ -79,10 +85,12 @@ const ClaimsSchema = z.object({
   jti: z.string().min(16),
   exp: z.number().int(),
   scope: z.literal('guest'),
+  ten: z.unknown().optional(),
 });
 
 export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
   const key = new TextEncoder().encode(config.secret);
+  const tenantId = config.tenantId ?? PACK_TENANT_ID;
   return {
     issue: async (reservationId, options = {}) => {
       const id = ReservationIdSchema.safeParse(reservationId);
@@ -107,7 +115,7 @@ export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
           : Math.min(stayEnd, now.getTime() + options.maxTtlMs),
       );
       const jti = randomUUID();
-      const token = await new SignJWT({ scope: 'guest' })
+      const token = await new SignJWT({ scope: 'guest', ten: tenantId })
         .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
         .setIssuer(GUEST_TOKEN_ISSUER)
         .setAudience(GUEST_TOKEN_AUDIENCE)
@@ -116,7 +124,7 @@ export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
         .setIssuedAt(Math.floor(now.getTime() / 1000))
         .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
         .sign(key);
-      return { token, reservationId: id.data, jti, expiresAt };
+      return { token, reservationId: id.data, jti, expiresAt, tenantId };
     },
     verify: async (token) => {
       let payload: unknown;
@@ -143,6 +151,7 @@ export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
         reservationId: claims.data.sub,
         jti: claims.data.jti,
         expiresAt: new Date(claims.data.exp * 1000),
+        tenantId: tenantIdOf(claims.data.ten),
       };
     },
   };
@@ -152,12 +161,15 @@ export const createGuestTokens = (config: GuestTokenConfig): GuestTokens => {
 export const guestBearerOf = (req: Request): string | undefined =>
   /^Bearer ([A-Za-z0-9._-]{20,4096})$/.exec(headerOf(req, 'authorization') ?? '')?.[1];
 
-/** The guest of the request's bearer token (sets res.locals.guestActor), or throws 401. */
+/**
+ * The guest of the request's bearer token and the token's tenant claim (sets
+ * res.locals.guestActor), or throws 401.
+ */
 export const authenticateGuest = async (
   req: Request,
   res: Response,
   tokens: GuestTokens,
-): Promise<GuestActor> => {
+): Promise<{ readonly actor: GuestActor; readonly tenantId: TenantId | null }> => {
   const token = guestBearerOf(req);
   if (!token) throw new ApiError(401, 'GUEST_TOKEN_INVALID', 'Guest token required');
   const claims = await tokens.verify(token);
@@ -167,7 +179,7 @@ export const authenticateGuest = async (
     sessionId: claims.jti,
   };
   res.locals.guestActor = actor;
-  return actor;
+  return { actor, tenantId: claims.tenantId };
 };
 
 /**

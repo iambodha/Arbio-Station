@@ -2,6 +2,7 @@ import type { Case, RequestContext } from '@arbio-station/contracts';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TurnInterpretationOutput } from '../src/agent/index.js';
+import { operationsOf } from '../src/composition/operations.js';
 import {
   type Composition,
   composeCaseCore,
@@ -13,6 +14,7 @@ import { type FakeResponder, fakeError } from '../src/llm/index.js';
 import { scopesFor } from '../src/policy/index.js';
 import { dataOf, fakeGateway, planJson } from './agent/plans.js';
 import { type ImportedDb, importedDatabase, TENANT, TEST_CIPHER } from './evidence/fixture.js';
+import { createTestApp } from './helpers/app.js';
 
 /**
  * End-to-end through the real services: W1 pack import → W2 interpretation (FakeProvider) →
@@ -198,6 +200,35 @@ describe('composition: evidence → intelligence → operations', () => {
     const outcomes = await core.intake.intake(staff, snapshot, interpretation);
     return { snapshot, interpretation, outcomes, turnId };
   };
+
+  it('the /v1 composition retrieves W1 stay, evidence and history with its default ports', async () => {
+    const app = await createTestApp(
+      {
+        clock: { now: () => new Date(NOW) },
+        operations: { runRecovery: { intervalMs: 0 } },
+      },
+      {},
+      { database: imported.database },
+    );
+    try {
+      const request = {
+        reservationId: S01_RESERVATION as never,
+        role: 'agent' as const,
+        purpose: 'plan' as const,
+        query: 'heating',
+      };
+      const expected = await core.intelligence.assembleContext(staff, request);
+      const actual = await operationsOf(app.deps).intelligence.assembleContext(staff, request);
+      expect(actual.stay).toEqual(expected.stay);
+      expect(actual.stay?.reservationId).toBe(S01_RESERVATION);
+      expect(actual.evidence.length).toBeGreaterThan(0);
+      expect(actual.evidence).toEqual(expected.evidence);
+      expect(actual.history.length).toBeGreaterThan(0);
+      expect(actual.history).toEqual(expected.history);
+    } finally {
+      await app.close();
+    }
+  }, 120_000);
 
   it('one turn with two problems → two cases, guarded proposals, policy verdicts, both in the operations table', async () => {
     const { snapshot, interpretation, outcomes, turnId } = await guestTurn(
