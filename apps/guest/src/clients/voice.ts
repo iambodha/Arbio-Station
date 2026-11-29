@@ -47,10 +47,12 @@ export interface StationSessionOptions {
 
 const START_TIMEOUT_MS = 8_000;
 const LOST_AFTER_MS = 15_000;
-// 80 ms of 16 kHz PCM16 silence. Gemini ends a turn after ~700 ms of silence, so a released
-// push-to-talk button pads with ~1 s of it.
+// 80 ms of 16 kHz PCM16 silence. A released push-to-talk button sends no more mic audio, so
+// Gemini Live only ends the turn on trailing silence (END_SENSITIVITY_LOW + 850 ms window in
+// apps/voice). ~1 s was not enough in practice: the question was transcribed but never
+// answered. 2 s ends the turn reliably.
 const SILENCE = new Uint8Array(2560);
-const SILENCE_FRAMES = 12;
+const SILENCE_FRAMES = 25;
 
 const defaultMedia = (socket: () => SocketLike | null): Media => ({
   playback: new PlaybackController({
