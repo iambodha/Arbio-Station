@@ -2,7 +2,12 @@ import type { RequestContext } from '@arbio-station/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomIds } from '../../src/agent/index.js';
 import { createGuestTokens } from '../../src/auth/guest-token.js';
-import { type Composition, composeCaseCore, workerContext } from '../../src/composition.js';
+import {
+  type Composition,
+  composeCaseCore,
+  guestTitleOf,
+  workerContext,
+} from '../../src/composition.js';
 import { ConversationService } from '../../src/conversations/index.js';
 import { scopesFor } from '../../src/policy/index.js';
 import { fakeGateway, noLlm, planJson } from '../agent/plans.js';
@@ -89,6 +94,19 @@ describe('needs_human hook (runs → case)', () => {
     expect(s.actions.map((a) => a.toolId)).toContain('maintenance.create_work_order');
     expect(s.case.priority).toMatch(/high|urgent/);
     expect(s.case.state).not.toBe('new');
+  }, 120_000);
+
+  it('the case title is the guest first sentence, not label: symptom', async () => {
+    const core = composeCaseCore({
+      db: imported.database.db,
+      cipher: TEST_CIPHER,
+      gateway: noLlm(),
+    });
+    const s = await say(core, `${HEATING}. Please send someone today!`);
+    expect(s.case.title).toBe('The heating in my apartment is not working');
+    expect(guestTitleOf('  hello   world...  ')).toBe('Hello world');
+    expect(guestTitleOf('x'.repeat(300))?.length).toBe(120);
+    expect(guestTitleOf('  ... ')).toBeNull();
   }, 120_000);
 
   it('a plan with humanReason moves the case to needs_human with that reason', async () => {

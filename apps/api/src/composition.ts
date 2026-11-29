@@ -534,6 +534,17 @@ export const createTurnIntake = (o: TurnIntakeOptions) => ({
   },
 });
 
+/** The guest's own first sentence (trimmed, ≤120 chars, no trailing clutter), if the quote has one. */
+export const guestTitleOf = (quote: string): string | null => {
+  const first = quote.trim().split(/(?<=[.!?])\s|\n/)[0] ?? '';
+  const clean = first
+    .replace(/\s+/g, ' ')
+    .slice(0, 120)
+    .replace(/[\s.,;:!?\-–—…]+$/u, '')
+    .trim();
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : null;
+};
+
 const openCommand = (
   o: TurnIntakeOptions,
   ctx: RequestContext,
@@ -545,7 +556,8 @@ const openCommand = (
   const now = o.now();
   const caseId = r.caseId as CaseId;
   const stay = snapshot.stay;
-  const title = `${m.object.label ?? m.category}: ${m.symptom}`.slice(0, 200);
+  const title =
+    guestTitleOf(m.quote) ?? `${m.object.label ?? m.category}: ${m.symptom}`.slice(0, 200);
   const reservationId = snapshot.subject.reservationId ?? stay?.reservationId ?? null;
   const problem = ProblemSchema.parse({
     id: r.problemId,
