@@ -293,6 +293,18 @@ export const guardPlan = (
       `Sources disagree on: ${snapshot.contradictions.map((c) => c.key).join(', ')}.`,
     );
   }
+  // Never silent: if every proposed action was dropped (bad input, forbidden...) a person must
+  // look. Already-open/duplicate drops are fine: the work exists.
+  if (
+    raw.proposedActions.length > 0 &&
+    accepted.length === 0 &&
+    dropped.some((d) => !/already open|duplicate/.test(d.reason))
+  ) {
+    escalate(
+      'low_confidence',
+      `All proposed actions were dropped by the guard (${dropped.map((d) => d.toolId).join(', ')}); a person must act.`,
+    );
+  }
   if (raw.confidence < (opts.confidenceThreshold ?? 0.4)) {
     escalate('low_confidence', `Planner confidence ${raw.confidence.toFixed(2)} is below policy.`);
   }

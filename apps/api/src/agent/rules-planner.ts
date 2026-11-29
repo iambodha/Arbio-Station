@@ -104,10 +104,6 @@ export const planWithRules = (input: RulesPlanInput): PlannerOutput => {
     humanReasonDetail = detail;
   };
 
-  const caseScope = {
-    ...(snapshot.case ? { caseId: snapshot.case.id } : {}),
-    ...(snapshot.subject.problemId ? { problemId: snapshot.subject.problemId } : {}),
-  };
   const priority = PRIORITY_OF[interpretation?.urgency ?? 'low'];
   const active = problems.filter((p) => p.status === 'reported' || p.status === 'still_broken');
   const safety = problems.some((p) => p.safetyRisk) || snapshot.problems.some((p) => p.safetyRisk);
@@ -116,19 +112,16 @@ export const planWithRules = (input: RulesPlanInput): PlannerOutput => {
     handOff('safety', 'Safety risk reported (rules@1): a human must take ownership immediately.');
   }
   const repairs = active.filter((p) => REPAIR.has(p.category));
-  if (repairs.length > 0) {
+  const reservationId = snapshot.stay?.reservationId;
+  const unitId = snapshot.stay?.unitId;
+  if (repairs.length > 0 && reservationId && unitId) {
     actions.push({
       toolId: 'maintenance.create_work_order',
+      // Must satisfy the registered strict schema {reservationId, unitId, description}.
       input: {
-        ...caseScope,
-        ...(snapshot.stay?.unitId ? { unitId: snapshot.stay.unitId } : {}),
-        priority: priority ?? 'medium',
-        problems: repairs.map((p) => ({
-          category: p.category,
-          objectLabel: p.object.label,
-          symptom: p.symptom,
-          room: p.room,
-        })),
+        reservationId,
+        unitId,
+        description: repairs.map(describe).join('; ').slice(0, 1000),
       },
       rationale: `Guest reports ${repairs.map(describe).join('; ')}.`,
       evidenceIds: evidence,
@@ -139,15 +132,16 @@ export const planWithRules = (input: RulesPlanInput): PlannerOutput => {
       dueInMinutes: safety ? 15 : 30,
       description: 'Check the work order was accepted and the guest was updated.',
     });
+  } else if (repairs.length > 0) {
+    // Never drop silently: no stay/unit means no valid work order, so a person must act.
+    handOff(
+      'low_confidence',
+      `Repair reported (${repairs.map(describe).join('; ')}) but the case has no ${reservationId ? 'unit' : 'reservation'}; a person must open the work order.`,
+    );
   }
-  if (active.some((p) => p.category === 'access') && snapshot.stay?.unitId) {
-    actions.push({
-      toolId: 'locks.get_lock_status',
-      input: { unitId: snapshot.stay.unitId },
-      rationale: 'Guest reports an access problem; check the lock state first (read-only).',
-      evidenceIds: evidence,
-      expectedOutcome: 'Current lock / battery state is known.',
-    });
+  if (active.some((p) => p.category === 'access')) {
+    // locks.get_lock_status needs a lockId the snapshot does not carry; a human handles access.
+    unhandled.push('access problem');
   }
   for (const p of problems.filter((x) => x.status === 'resolved')) {
     followups.push({
