@@ -1,4 +1,4 @@
-import type { OperationDef } from '@arbio-station/contracts';
+import type { OperationDef, TenantId } from '@arbio-station/contracts';
 import type { Actor, StaffActor } from '@arbio-station/tickets';
 import type { Response } from 'express';
 import { ApiError } from './errors.js';
@@ -13,9 +13,15 @@ export type StaffIdentity =
   | { readonly status: 'mfa_required'; readonly userId: string }
   /** Signed in, TOTP not set up yet: only the 2FA setup/verify routes work. */
   | { readonly status: 'mfa_setup_required'; readonly userId: string }
-  /** 2FA-verified, but the account has no valid team / staffId (not provisioned as staff). */
+  /** 2FA-verified, but the account has no valid team / staffId / tenant (not provisioned as staff). */
   | { readonly status: 'not_staff'; readonly userId: string }
-  | { readonly status: 'ok'; readonly userId: string; readonly actor: StaffActor };
+  | {
+      readonly status: 'ok';
+      readonly userId: string;
+      readonly actor: StaffActor;
+      /** From the staff record (auth_user.tenant_id): the tenant of every /v1 request. */
+      readonly tenantId: TenantId;
+    };
 
 /** Request-scoped variables set by middleware (Express `res.locals`). */
 export interface AppLocals {

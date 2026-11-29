@@ -167,6 +167,51 @@ describe('/v1 agent routes', () => {
     expect(list.data.map((r) => r.runId)).toContain(runId);
   });
 
+  it("staff of another tenant (same team, senior) see none of this tenant's runs (404)", async () => {
+    const res = await s.call('POST', `/v1/cases/${caseId}/agent-runs`, s.member, {
+      purpose: 'plan',
+    });
+    const { runId } = AgentRunAcceptedSchema.parse(await res.json()).run;
+    const page = AgentRunSummaryPageSchema.parse(
+      await (await s.call('GET', '/v1/agent-runs', s.foreigner)).json(),
+    );
+    expect(page.data.map((r) => r.runId)).not.toContain(runId);
+    await expectProblem(
+      await s.call('GET', `/v1/agent-runs/${runId}`, s.foreigner),
+      404,
+      'not_found',
+      'getAgentRun',
+    );
+    await expectProblem(
+      await s.call('GET', `/v1/agent-runs/${runId}/events`, s.foreigner),
+      404,
+      'not_found',
+      'streamAgentRunEvents',
+    );
+    await expectProblem(
+      await s.call('POST', `/v1/agent-runs/${runId}/cancel`, s.foreigner, {}),
+      404,
+      'not_found',
+      'cancelAgentRun',
+    );
+    // The case does not exist in their tenant: no run, no copilot turn on it.
+    await expectProblem(
+      await s.call('POST', `/v1/cases/${caseId}/agent-runs`, s.foreigner, { purpose: 'plan' }),
+      404,
+      'not_found',
+      'startAgentRun',
+    );
+    await expectProblem(
+      await s.call('POST', `/v1/cases/${caseId}/copilot/messages`, s.foreigner, {
+        clientMessageId: 'trn_00000077',
+        text: 'Hi',
+      }),
+      404,
+      'not_found',
+      'postCopilotMessage',
+    );
+  });
+
   it('postCopilotMessage → 202; copilot frames stream; the transcript lists both turns; replay is idempotent', async () => {
     const abort = new AbortController();
     const events = await stream(`/v1/cases/${caseId}/copilot/events`, s.member, abort.signal);

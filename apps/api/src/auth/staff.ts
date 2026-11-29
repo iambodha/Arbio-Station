@@ -1,3 +1,4 @@
+import type { TenantId } from '@arbio-station/contracts';
 import { type StaffActor, type StaffRole, TeamIdSchema } from '@arbio-station/tickets';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request, RequestHandler, Response } from 'express';
@@ -5,6 +6,7 @@ import { z } from 'zod';
 import type { StaffIdentity } from '../context.js';
 import { ApiError } from '../errors.js';
 import type { Auth } from './better-auth.js';
+import { tenantIdOf } from './tenant.js';
 
 /** staffId slugs as in STAFF_DIRECTORY, e.g. "lena.hartmann". */
 export const StaffIdSchema = z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/);
@@ -23,6 +25,7 @@ const SessionResultSchema = z.object({
     role: z.string().nullish(),
     senior: z.boolean().nullish(),
     staffId: z.string().nullish(),
+    tenantId: z.string().nullish(),
   }),
 });
 type SessionResult = z.infer<typeof SessionResultSchema>;
@@ -69,7 +72,11 @@ export const resolveStaffIdentity = async (
       : { status: 'mfa_setup_required', userId };
   }
   const actor = staffActorFromSession(result);
-  return actor ? { status: 'ok', userId, actor } : { status: 'not_staff', userId };
+  // Fail closed: a staff record without a valid tenant is not provisioned staff.
+  const tenantId = tenantIdOf(result.user.tenantId);
+  return actor && tenantId
+    ? { status: 'ok', userId, actor, tenantId }
+    : { status: 'not_staff', userId };
 };
 
 /** Resolves the staff identity once per request (identify middleware or the first guard). */
@@ -109,19 +116,22 @@ export const staffDenial = (identity: StaffIdentity): ApiError | null => {
   }
 };
 
-/** The 2FA-verified staff actor of the request (sets res.locals.staffActor), or throws. */
+/**
+ * The 2FA-verified staff actor of the request and their tenant (from the staff record; sets
+ * res.locals.staffActor), or throws.
+ */
 export const authenticateStaff = async (
   req: Request,
   res: Response,
   auth: Auth,
-): Promise<StaffActor> => {
+): Promise<{ readonly actor: StaffActor; readonly tenantId: TenantId }> => {
   const identity = await staffIdentityOf(req, res, auth);
   const denied = staffDenial(identity);
   if (denied || identity.status !== 'ok') {
     throw denied ?? new ApiError(401, 'UNAUTHENTICATED', 'Staff sign-in required');
   }
   res.locals.staffActor = identity.actor;
-  return identity.actor;
+  return { actor: identity.actor, tenantId: identity.tenantId };
 };
 
 /**

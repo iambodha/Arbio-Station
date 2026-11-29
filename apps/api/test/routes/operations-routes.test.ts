@@ -13,7 +13,7 @@ import {
 } from '@arbio-station/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { action, context, nextEvent, worker } from '../cases/fixtures.js';
-import { readFrames, routeTestApp } from './support.js';
+import { OTHER_TENANT, readFrames, routeTestApp, TENANT } from './support.js';
 
 type Json = Record<string, unknown>;
 type Setup = Awaited<ReturnType<typeof routeTestApp>>;
@@ -373,6 +373,76 @@ describe('/v1 operations routes', () => {
       );
       expect(notice.data).toMatchObject({ eventType: 'case.note_added', caseId: c.id });
       expect(JSON.stringify(notice)).not.toContain('Firehose note');
+    });
+  });
+
+  describe('tenant isolation (tenant from the credential)', () => {
+    it('a senior lead of the same team in another tenant reaches only their own tenant, even with matching ids', async () => {
+      await s.seed(140, (x) => {
+        x.case.title = 'Tenant one boiler';
+      });
+      await s.seedIn(OTHER_TENANT, 140, (x) => {
+        x.case.title = 'Tenant two boiler';
+      });
+      const one = await s.seed(141);
+      // The same case id resolves in each caller's own tenant.
+      const mine = CaseWorkspaceSchema.parse(
+        await (await s.call('GET', '/v1/cases/cas_00000140', s.member)).json(),
+      );
+      expect(mine.case).toMatchObject({ title: 'Tenant one boiler', tenantId: TENANT });
+      const theirs = CaseWorkspaceSchema.parse(
+        await (await s.call('GET', '/v1/cases/cas_00000140', s.foreigner)).json(),
+      );
+      expect(theirs.case).toMatchObject({ title: 'Tenant two boiler', tenantId: OTHER_TENANT });
+      // Lists hold only their own tenant's cases.
+      const list = OperationsRowPageSchema.parse(
+        await (await s.call('GET', '/v1/cases?limit=100', s.foreigner)).json(),
+      );
+      expect(list.data.map((r) => r.caseId)).toEqual(['cas_00000140']);
+      // Tenant one's case does not exist for them: reads, commands, notes, stream, problems.
+      const path = `/v1/cases/${one.id}`;
+      await expectProblem(
+        await s.call('GET', path, s.foreigner),
+        404,
+        'not_found',
+        'getCaseWorkspace',
+      );
+      await expectProblem(
+        await s.call('GET', `${path}/timeline`, s.foreigner),
+        404,
+        'not_found',
+        'listCaseTimeline',
+      );
+      await expectProblem(
+        await s.call('POST', `${path}/notes`, s.foreigner, { text: 'Hello from tenant two' }),
+        404,
+        'not_found',
+        'addCaseNote',
+      );
+      await expectProblem(
+        await s.call('POST', `${path}/escalate`, s.foreigner, {
+          reason: 'guest_request',
+          detail: 'x',
+        }),
+        404,
+        'not_found',
+        'escalateCase',
+      );
+      await expectProblem(
+        await s.call('GET', `${path}/events`, s.foreigner),
+        404,
+        'not_found',
+        'streamCaseEvents',
+      );
+      await expectProblem(
+        await s.call('GET', `/v1/problems/${one.primaryProblemId}`, s.foreigner),
+        404,
+        'not_found',
+        'getProblem',
+      );
+      // Nothing was written into tenant one.
+      const notes = await json(await s.call('GET', `${path}/notes`, s.member));
+      expect(notes.data).toEqual([]);
     });
   });
 

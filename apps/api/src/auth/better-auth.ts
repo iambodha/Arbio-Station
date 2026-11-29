@@ -63,6 +63,7 @@ export const createAuth = ({ db, env, logger, allowSignUp = false }: AuthOptions
         role: { type: 'string', required: false, defaultValue: 'member', input: false },
         senior: { type: 'boolean', required: false, defaultValue: false, input: false },
         staffId: { type: 'string', required: false, input: false },
+        tenantId: { type: 'string', required: false, input: false },
       },
     },
     session: {

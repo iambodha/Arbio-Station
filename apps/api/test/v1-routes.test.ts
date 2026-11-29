@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -10,9 +11,14 @@ import {
 } from '@arbio-station/contracts';
 import { systemClock } from '@arbio-station/tickets';
 import type { Express } from 'express';
+import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { createGuestTokens } from '../src/auth/guest-token.js';
+import {
+  createGuestTokens,
+  GUEST_TOKEN_AUDIENCE,
+  GUEST_TOKEN_ISSUER,
+} from '../src/auth/guest-token.js';
 import { totp } from '../src/auth/totp.js';
 import { loadEnv } from '../src/env.js';
 import { requiresIdempotencyKey } from '../src/http/idempotency.js';
@@ -318,6 +324,24 @@ describe('/v1 = docs/api/openapi.yaml', () => {
     const asStaff = await send(guestOp, { cookie: staffCookie });
     expect(asStaff.status).toBe(401);
     expect(await asStaff.json()).toMatchObject({ type: 'guest_token_invalid' });
+  });
+
+  it('refuses a guest token without a tenant claim (tenant from the credential, fail closed)', async () => {
+    const guestOp = skeletonOps.find((o) => o.operationId === 'getGuestStay');
+    if (!guestOp) throw new Error('spec changed');
+    const legacy = await new SignJWT({ scope: 'guest' })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(GUEST_TOKEN_ISSUER)
+      .setAudience(GUEST_TOKEN_AUDIENCE)
+      .setSubject('rsv-3eeb36b503f1')
+      .setJti(randomUUID())
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+      .sign(new TextEncoder().encode(t.deps.env.guestTokenSecret));
+    const refused = await send(guestOp, { authorization: `Bearer ${legacy}` });
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toMatchObject({ type: 'guest_token_invalid' });
+    // The same token with its tenant claim is admitted.
+    expect((await send(guestOp, { authorization: `Bearer ${guestToken}` })).status).not.toBe(401);
   });
 
   it('requires an Idempotency-Key on mutations (400 problem+json)', async () => {

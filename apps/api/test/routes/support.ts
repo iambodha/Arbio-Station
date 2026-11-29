@@ -61,10 +61,12 @@ export const readFrames = async (
 };
 
 export const TENANT = 'ten_00000001';
+export const OTHER_TENANT = 'ten_00000002';
 
 /**
  * A test app on the fixtures' tenant, plus signed-in staff: `member` and `lead` of the
- * fixtures' case team (property_management_de) and `outsider` of another team.
+ * fixtures' case team (property_management_de), `outsider` of another team, and `foreigner`, a
+ * senior lead of the same team in another tenant.
  */
 export const routeTestApp = async () => {
   const env = loadEnv(testEnvVars());
@@ -76,19 +78,35 @@ export const routeTestApp = async () => {
       checkOutOf: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     }),
     operations: {
-      tenantId: TENANT,
+      systemTenantId: TENANT,
       tool: (id) => tool(id, id === 'maintenance.test_change' ? 'approval' : 'safe_auto'),
     },
   });
   const member = await signInWithTotp(
     t,
-    await provision(t, staffSpec({ team: 'property_management_de' })),
+    await provision(t, staffSpec({ team: 'property_management_de', tenantId: TENANT })),
   );
   const lead = await signInWithTotp(
     t,
-    await provision(t, staffSpec({ team: 'property_management_de', role: 'lead' })),
+    await provision(
+      t,
+      staffSpec({ team: 'property_management_de', role: 'lead', tenantId: TENANT }),
+    ),
   );
-  const outsider = await signInWithTotp(t, await provision(t));
+  const outsider = await signInWithTotp(t, await provision(t, staffSpec({ tenantId: TENANT })));
+  // Same team, senior lead (sees every team's cases) — but of another tenant.
+  const foreigner = await signInWithTotp(
+    t,
+    await provision(
+      t,
+      staffSpec({
+        team: 'property_management_de',
+        role: 'lead',
+        senior: true,
+        tenantId: OTHER_TENANT,
+      }),
+    ),
+  );
   const ops = operationsOf(t.deps);
   let key = 0;
   /** A /v1 call with the staff cookie (mutations get a fresh Idempotency-Key). */
@@ -115,5 +133,18 @@ export const routeTestApp = async () => {
     );
     return opened.case as OperationsSnapshot['case'];
   };
-  return { t, ops, member, lead, outsider, call, seed };
+  /** Opens fixture case `n` in another tenant (same ids as the fixtures' tenant may use). */
+  const seedIn = async (tenantId: string, n: number, edit: (s: OperationsSnapshot) => void) => {
+    const s = fixture(n);
+    s.case.tenantId = tenantId;
+    for (const p of s.problems) p.tenantId = tenantId;
+    edit(s);
+    await ops.cases.execute(
+      { ...context(), tenantId },
+      s.case.id,
+      { type: 'open', case: s.case, problem: problemOf(s) },
+      { ifMatch: 0 },
+    );
+  };
+  return { t, ops, member, lead, outsider, foreigner, call, seed, seedIn };
 };

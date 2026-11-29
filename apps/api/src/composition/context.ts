@@ -55,20 +55,36 @@ export const policyScopesFor: ScopesFor = (principal): readonly Scope[] => {
 };
 
 /**
- * The RequestContext of a /v1 request behind op(): tenant (single-tenant deployment, see
- * composition/operations.ts), actor from the credential, scopes from the same matrix the
- * authorize hook used (`scopes`), correlation id = request id.
+ * The tenant of an admitted principal, from its credential only (ADR 0005): the staff record's
+ * tenant, the guest token's claim. Service clients (Station's own servers and workers; the
+ * intakeHmac verifier carries no tenant yet) run as system jobs in `systemTenantId`.
+ */
+export const tenantOfPrincipal = (principal: Principal, systemTenantId: TenantId): TenantId => {
+  switch (principal.kind) {
+    case 'staff':
+    case 'guest':
+      return principal.tenantId;
+    case 'service':
+      return systemTenantId;
+    case 'anonymous':
+      throw new Error('tenantOfPrincipal: anonymous callers have no tenant');
+  }
+};
+
+/**
+ * The RequestContext of a /v1 request behind op(): tenant and actor from the credential,
+ * scopes from the same matrix the authorize hook used (`scopes`), correlation id = request id.
  */
 export const requestContextOf = async (
   res: Response,
-  tenantId: TenantId,
+  systemTenantId: TenantId,
   scopes: ScopesFor = policyScopesFor,
 ): Promise<RequestContext> => {
   const principal = res.locals.principal;
   const actor = principal ? actorOfPrincipal(principal) : null;
   if (!principal || !actor) throw new Error('requestContextOf: the route admitted no actor');
   return {
-    tenantId,
+    tenantId: tenantOfPrincipal(principal, systemTenantId),
     actor,
     scopes: [...(await scopes(principal))],
     correlationId: res.locals.requestId ?? randomUUID(),

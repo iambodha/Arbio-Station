@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { TenantIdSchema } from '@arbio-station/contracts';
 import {
   STAFF_DIRECTORY,
   type StaffMember,
@@ -13,14 +14,15 @@ import type { Env } from '../env.js';
 import type { Logger } from '../logging/logger.js';
 import { createAuth } from './better-auth.js';
 import { StaffIdSchema } from './staff.js';
+import { PACK_TENANT_ID } from './tenant.js';
 import { secretFromOtpauthUri, totp } from './totp.js';
 
 /**
  * Staff provisioning (seed script, tests). Accounts are created server-side with a separate
- * Better Auth instance that may sign up; team / role / senior / staffId are written directly to
- * the database (they are input: false, so no HTTP request can set them). TOTP enrolment runs
- * through Better Auth's own enable + verify endpoints, so the stored secret is encrypted the
- * same way as for a self-enrolled user.
+ * Better Auth instance that may sign up; team / role / senior / staffId / tenantId are written
+ * directly to the database (they are input: false, so no HTTP request can set them). TOTP
+ * enrolment runs through Better Auth's own enable + verify endpoints, so the stored secret is
+ * encrypted the same way as for a self-enrolled user.
  */
 
 export const StaffAccountSpecSchema = z.object({
@@ -30,6 +32,8 @@ export const StaffAccountSpecSchema = z.object({
   team: TeamIdSchema,
   role: z.enum(['member', 'lead']),
   senior: z.boolean(),
+  /** The staff member's tenant. Default: the data pack's tenant (demo/dev seeds). */
+  tenantId: TenantIdSchema.optional(),
 });
 export type StaffAccountSpec = z.infer<typeof StaffAccountSpecSchema>;
 
@@ -82,7 +86,13 @@ export const provisionStaffAccounts = async (
     );
     await deps.db
       .update(user)
-      .set({ team: spec.team, role: spec.role, senior: spec.senior, staffId: spec.staffId })
+      .set({
+        team: spec.team,
+        role: spec.role,
+        senior: spec.senior,
+        staffId: spec.staffId,
+        tenantId: spec.tenantId ?? PACK_TENANT_ID,
+      })
       .where(eq(user.email, spec.email));
 
     let totpSecret: string | null = null;

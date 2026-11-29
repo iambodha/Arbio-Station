@@ -25,6 +25,7 @@ import {
   type IntelligenceService,
 } from '../agent/index.js';
 import type { AppDeps } from '../app.js';
+import { PACK_TENANT_ID } from '../auth/tenant.js';
 import { CaseService, type CaseServiceCommand, type CaseServiceOptions } from '../cases/index.js';
 import { createLlmGateway, createLlmGatewayFromEnv, type LlmGateway } from '../llm/index.js';
 import { type CaseEventHub, createCaseEventHub } from './case-events.js';
@@ -32,15 +33,15 @@ import { policyScopesFor, requestContextOf } from './context.js';
 import { createRunFrameLog, type RunFrameLog } from './run-frames.js';
 
 /**
- * Single-tenant deployment: W1's tenant decision is `ten_` + the 32 hex digits of the data
- * pack's organisationId (data/import/ids.ts tenantIdFromOrganisationId).
- * TODO(W1): resolve the tenant from the credential / tenants table once W1 is integrated.
+ * The tenant of system jobs and service clients (requests take theirs from the credential:
+ * composition/context.ts tenantOfPrincipal): the data pack's tenant, W1's scheme.
  */
-export const DEFAULT_TENANT_ID: TenantId = 'ten_7f3c2a105b8e4c619d2f0a1b2c3d4e5f';
+export const DEFAULT_TENANT_ID: TenantId = PACK_TENANT_ID;
 
 /** Overrides for the /v1 operations composition (tests, later the real W1/W3b ports). */
 export interface OperationsOptions {
-  readonly tenantId?: TenantId;
+  /** Tenant of system jobs / service clients only. Default: DEFAULT_TENANT_ID. */
+  readonly systemTenantId?: TenantId;
   /** Default: from the process environment; in NODE_ENV=test always "no LLM" (never a paid call). */
   readonly gateway?: LlmGateway;
   readonly ids?: IdGen;
@@ -68,7 +69,8 @@ export interface CopilotTranscripts extends CopilotTurnStore {
 }
 
 export interface OperationsServices {
-  readonly tenantId: TenantId;
+  /** Tenant of system jobs / service clients (never of a staff or guest request). */
+  readonly systemTenantId: TenantId;
   readonly cases: CaseService;
   readonly events: CaseEventHub;
   readonly intelligence: IntelligenceService;
@@ -126,7 +128,7 @@ const createTranscripts = (turns: CopilotTurnStore): CopilotTranscripts => ({
 
 const build = (deps: AppDeps): OperationsServices => {
   const o = deps.operations ?? {};
-  const tenantId = o.tenantId ?? DEFAULT_TENANT_ID;
+  const systemTenantId = o.systemTenantId ?? DEFAULT_TENANT_ID;
   const now = () => deps.clock.now().toISOString();
   const events = createCaseEventHub();
   const cases = publishingCases(
@@ -193,14 +195,14 @@ const build = (deps: AppDeps): OperationsServices => {
   });
   const scopes = deps.authorization?.scopesFor ?? policyScopesFor;
   return {
-    tenantId,
+    systemTenantId,
     cases,
     events,
     intelligence,
     runs,
     copilot,
     now,
-    context: (res) => requestContextOf(res, tenantId, scopes),
+    context: (res) => requestContextOf(res, systemTenantId, scopes),
   };
 };
 

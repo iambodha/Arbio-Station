@@ -87,7 +87,7 @@ describe('/v1 agent runs survive a restart', () => {
     before = await createTestApp(
       {
         operations: {
-          tenantId: TENANT,
+          systemTenantId: TENANT,
           context: stalling,
           runStore: crashable(createPostgresRunStore(database.db)),
           runRecovery: { intervalMs: 0 },
@@ -98,7 +98,7 @@ describe('/v1 agent runs survive a restart', () => {
     );
     cookie = await signInWithTotp(
       before,
-      await provision(before, staffSpec({ team: 'property_management_de' })),
+      await provision(before, staffSpec({ team: 'property_management_de', tenantId: TENANT })),
     );
     const s = fixture(301);
     await operationsOf(before.deps).cases.execute(
@@ -165,7 +165,7 @@ describe('/v1 agent runs survive a restart', () => {
     after = await createTestApp(
       {
         clock: { now: () => new Date(Date.now() + skewMs) },
-        operations: { tenantId: TENANT, runRecovery: { intervalMs: 0 } },
+        operations: { systemTenantId: TENANT, runRecovery: { intervalMs: 0 } },
       },
       secrets,
       { database },
