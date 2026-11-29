@@ -562,21 +562,28 @@ export const interpretTurnRules = (
   });
   if (intents.length === 0) add(text.trim().length > 0 ? 'provide_info' : 'other', null, text);
 
+  // ponytail: tiny explicit list (en + a few de); ceiling = no negation/context handling
+  // ("not freezing"). The LLM interpreter or a real classifier replaces it when that bites.
+  const URGENT_WORDS =
+    /\b(freezing|no heating|no hot water|locked out|water leak|leaking|flood(?:ing|ed)?|gas smell|smell of gas|smoke|fire)\b|(?:baby|child|kind)\b.*\b(?:sick|ill|unwell|krank)|kein(?:e)? (?:heizung|warmwasser)|ausgesperrt/i;
+  const hasActive = problems.some((p) => p.status === 'reported' || p.status === 'still_broken');
   const urgency: Urgency = problems.some((p) => p.safetyRisk)
     ? 'emergency'
-    : problems.some(
-          (p) =>
-            p.status !== 'resolved' &&
-            p.status !== 'requested' &&
-            (p.symptom === 'locked out' ||
-              p.category === 'pests' ||
-              (p.vulnerableGuests &&
-                ['heating_hot_water', 'mould_damp', 'power', 'water'].includes(p.category))),
-        )
+    : hasActive && URGENT_WORDS.test(text)
       ? 'high'
-      : problems.some((p) => p.status === 'reported' || p.status === 'still_broken')
-        ? 'normal'
-        : 'low';
+      : problems.some(
+            (p) =>
+              p.status !== 'resolved' &&
+              p.status !== 'requested' &&
+              (p.symptom === 'locked out' ||
+                p.category === 'pests' ||
+                (p.vulnerableGuests &&
+                  ['heating_hot_water', 'mould_damp', 'power', 'water'].includes(p.category))),
+          )
+        ? 'high'
+        : problems.some((p) => p.status === 'reported' || p.status === 'still_broken')
+          ? 'normal'
+          : 'low';
   return TurnInterpretationOutputSchema.parse({
     problems,
     intents,
