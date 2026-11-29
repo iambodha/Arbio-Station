@@ -1,3 +1,4 @@
+import type { Category } from '../domain/enums.js';
 import type { Reason, SourceRef } from '../domain/priority.js';
 import { type TimeZone, toLocal } from '../shared/time.js';
 
@@ -37,3 +38,38 @@ export const reason = (code: string, text: string, sources: readonly SourceRef[]
 });
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Why a problem matters to a guest, one sentence (used by the priority reasons). */
+export const SEVERITY_SENTENCE: Readonly<Record<Category, string>> = {
+  heating_hot_water: 'No heating or hot water',
+  water: 'No water',
+  power: 'No power',
+  access: 'Not getting into the flat',
+  cleaning: 'A flat that is not clean',
+  equipment: 'Broken equipment',
+  internet: 'No wifi',
+  safety: 'A safety problem',
+  pests: 'Pests in the flat',
+  mould_damp: 'Mould or damp',
+  noise: 'Noise',
+  double_booking: 'A double booking',
+  stay_change: 'A booking change',
+  compensation: 'A compensation request',
+  relocation: 'A move',
+  parking: 'A parking problem',
+  item_request: 'A missing item',
+  other: 'This problem',
+};
+
+const SEVERITY_WORD = { minor: 'a small', major: 'a real', severe: 'a severe' } as const;
+
+/** "No heating or hot water is a severe problem for a guest." */
+export const severitySentence = (
+  category: Category,
+  severity: 'minor' | 'major' | 'severe',
+  asReported: boolean,
+): string =>
+  `${SEVERITY_SENTENCE[category]} is ${SEVERITY_WORD[severity]} problem for a guest${
+    asReported ? ', as the guest described it' : ''
+  }.`;
+

@@ -10,7 +10,14 @@ import { replacementTierOf, sleepingPlaces } from '../relocation/replacement.js'
 import { findRelocationOptions, type RelocationOption } from '../relocation/window.js';
 import { addMinutes, iso, maxDate, type TimeZone, toLocal } from '../shared/time.js';
 import { checkRepair, type Severity, severityOf } from './repair.js';
-import { formatLocal, formatLocalDate, plural, reason, source } from './text.js';
+import {
+  formatLocal,
+  formatLocalDate,
+  plural,
+  reason,
+  severitySentence,
+  source,
+} from './text.js';
 
 export interface AssessPriorityOptions {
   readonly jobs?: readonly Job[];
@@ -79,17 +86,11 @@ interface Ctx {
 
 const severityReason = (ticket: Case, ctx: Ctx): Reason => {
   const s = severityOf(ticket, ctx.config);
-  return reason(
-    'severity',
-    `${ticket.category.replaceAll('_', ' ')} in ${ctx.unitName} is a ${s.severity} problem${
-      s.from === 'impact' ? ' (as reported)' : ''
-    }.`,
-    [
-      s.from === 'impact'
-        ? source('event', ticket.id, 'facts.impact.severity')
-        : source('config', `priority.severityByCategory.${ticket.category}`, s.severity),
-    ],
-  );
+  return reason('severity', severitySentence(ticket.category, s.severity, s.from === 'impact'), [
+    s.from === 'impact'
+      ? source('event', ticket.id, 'facts.impact.severity')
+      : source('config', `priority.severityByCategory.${ticket.category}`, s.severity),
+  ]);
 };
 
 const inFlatReason = (stay: StayInWindow, nightsLeft: number, ctx: Ctx): Reason =>
@@ -143,9 +144,9 @@ const freeUnitReasons = (
       `${c.name} (${TIER_TEXT[c.tier]}) fits ${plural(guests, 'guest')} and is free from ${formatLocal(
         from,
         ctx.tz,
-      )}${after} until check-out ${formatLocal(new Date(c.to), ctx.tz)}: propose moving the ${
-        isArrival ? 'arriving booking' : 'guest'
-      }, so the repair can wait (low).`,
+      )}${after} until check-out ${formatLocal(new Date(c.to), ctx.tz)}, so the ${
+        isArrival ? 'arriving guest' : 'guest'
+      } can move there and the repair can wait.`,
       [
         source('units.json', c.unitId, c.name),
         ...option.blockingReservationIds.map((id) =>
@@ -262,12 +263,12 @@ const noFreeUnitReason = (
   );
   const consequence = inFlat
     ? 'the repair is urgent because the guest is in the flat now'
-    : 'the repair is high: it must be done before the arrival';
+    : 'the repair has to be done before the guest arrives';
   return reason(
     'no_free_unit',
-    `No suitable free unit in the same building or property for the rest of the stay${
+    `No other flat in the building is free for the rest of the stay${
       text ? ` (${text})` : ''
-    }: ${consequence}.`,
+    }, so ${consequence}.`,
     [...sources, source('HOW_WE_WORK.md', '§10.3', 'same building, then nearby')],
   );
 };
@@ -290,7 +291,7 @@ const withSafetyFloor = (
   return {
     priority: floored,
     reasons: [
-      reason('safety_floor', `Safety problem: never below ${floor}.`, [
+      reason('safety_floor', `It is a safety problem, so it is never lower than ${floor}.`, [
         source('config', 'priorityFloors.safety', floor),
       ]),
       ...reasons,
@@ -327,7 +328,7 @@ export const assessPriority = (
       reasons: [
         reason(
           'not_a_repair',
-          `Not a repair in one flat (${check.repair ? 'unknown unit' : check.why}): priority unchanged.`,
+          `Not a repair in one flat (${check.repair ? 'unknown unit' : check.why}), so the priority stays the same.`,
           [],
         ),
       ],
@@ -364,7 +365,7 @@ export const assessPriority = (
       [
         reason(
           'flat_empty',
-          `Nobody is in the flat and nobody arrives within ${config.priority.arrivalSoonHours} h: the repair can wait (${priority}).`,
+          `Nobody is in the flat and nobody arrives within ${config.priority.arrivalSoonHours} h, so the repair can wait.`,
           [
             source('HOW_WE_WORK.md', '§7.2', 'less urgent means after the guest leaves'),
             source('units.json', check.unitId, resolved.unit.profile.name),

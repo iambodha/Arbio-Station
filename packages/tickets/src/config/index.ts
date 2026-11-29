@@ -208,7 +208,8 @@ export const defaultConfig: CoreConfig = {
   learning: {
     ruleSuggestionThreshold: 3,
     autonomyAcceptanceThreshold: 0.9,
-    autonomyMinDecisions: 20,
+    // Low on purpose so the loop is visible in a short demo; raise for production.
+    autonomyMinDecisions: 3,
   },
   priority: {
     severityByCategory: {

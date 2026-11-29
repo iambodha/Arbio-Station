@@ -22,6 +22,7 @@ import { reason, source } from '../priority/text.js';
 import type { IdGenerator } from '../shared/ids.js';
 import { err, ok, type Result } from '../shared/result.js';
 import { stepProblem } from './guard.js';
+import { cleanText, type PlainContext, plainAction, plainProposal } from './plain.js';
 import { guestNamesOf, redactText } from './redact.js';
 import { stepsToCommands } from './steps.js';
 
@@ -87,15 +88,24 @@ const unitNameOf = (ticket: Case, data: ArbioDataSource) => {
 const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
-/** Line 1: priority, flat and ticket; line 2: what the card is about. Never more than two lines. */
+/** Line 1: flat and ticket; line 2: why, in plain words. Never more than two lines. */
 const twoLines = (ctx: Ctx, second: string): string =>
-  `${ctx.ticket.priority} · ${unitNameOf(ctx.ticket, ctx.data)} · ${clip(
+  `${unitNameOf(ctx.ticket, ctx.data)}: ${clip(
     redactText(ctx.ticket.title, ctx.names),
     80,
-  )}\n${clip(redactText(second, ctx.names).replaceAll('\n', ' '), 200)}`;
+  )}\n${clip(capFirst(cleanText(redactText(second, ctx.names)).replaceAll('\n', ' ')), 200)}`;
+
+const capFirst = (s: string) => (s.length === 0 ? s : `${s[0]?.toUpperCase() ?? ''}${s.slice(1)}`);
+
+const plainCtx = (ctx: Ctx): PlainContext => ({
+  ticket: ctx.ticket,
+  data: ctx.data,
+  now: ctx.now,
+  config: ctx.config,
+});
 
 const safeReasons = (reasons: readonly Reason[], names: readonly string[]): Reason[] =>
-  reasons.map((r) => ({ ...r, text: redactText(r.text, names) }));
+  reasons.map((r) => ({ ...r, text: cleanText(redactText(r.text, names)) }));
 
 type ActionStep = Extract<ProposalStep, { kind: 'propose_action' }>;
 
@@ -206,13 +216,15 @@ export const actionCardId = (actionId: string) => `card:${actionId}`;
 const proposalCard = (p: Proposal, ctx: Ctx): DecisionCard => {
   const recommended = option('recommended', labelOf(p.steps), p.steps, ctx);
   const { approver } = stepsPolicy(p.steps, ctx);
+  const plain = plainProposal(p, plainCtx(ctx), (t) => redactText(t, ctx.names));
   return DecisionCardSchema.parse({
+    ...plain,
     id: proposalCardId(p.id),
     subject: { kind: 'proposal', proposalId: p.id },
     ticketId: ctx.ticket.id,
     buildingId: ctx.ticket.refs.buildingId,
     title: clip(redactText(p.title, ctx.names), 200),
-    summary: twoLines(ctx, p.summary),
+    summary: twoLines(ctx, plain.why),
     recommended,
     alternatives: p.alternatives.map((a) =>
       option(a.id, redactText(a.label, ctx.names), a.steps, ctx),
@@ -236,17 +248,19 @@ const actionCard = (a: Action, ctx: Ctx): DecisionCard => {
       : []),
     ...(a.type === 'relocate_guest'
       ? [
-          'Hold the unit before telling the guest; one option; any downgrade said clearly (HOW_WE_WORK §10.4–10.5).',
+          'Hold the flat before telling the guest, offer this one option, and say any downgrade clearly.',
         ]
       : []),
   ];
+  const plain = plainAction(a, plainCtx(ctx));
   return DecisionCardSchema.parse({
+    ...plain,
     id: actionCardId(a.id),
     subject: { kind: 'action', actionId: a.id },
     ticketId: ctx.ticket.id,
     buildingId: ctx.ticket.refs.buildingId,
     title: `${ACTION_LABEL[a.type]}${money} · ${unitNameOf(ctx.ticket, ctx.data)}`,
-    summary: twoLines(ctx, a.reason),
+    summary: twoLines(ctx, plain.why),
     recommended: { id: 'approve', label: `Approve${money}`, tier: a.tier, steps: [], consequences },
     alternatives: [
       {
