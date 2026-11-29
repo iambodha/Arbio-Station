@@ -3,6 +3,21 @@ import { API_URL } from '../clients/api/config';
 
 export const staff: StaffClient = createStaffClient({ baseUrl: API_URL });
 
+export async function signOutStaff(fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)): Promise<void> {
+  const base = API_URL.replace(/\/$/, '');
+  try {
+    const res = await fetchImpl(`${base}/v1/auth/sign-out`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (res.status === 404 || res.status === 501) await staff.auth.signOut();
+  } catch {
+    await staff.auth.signOut().catch(() => undefined);
+  }
+}
+
 export const errorText = (e: unknown): string =>
   e instanceof ApiClientError ? e.message || e.code : e instanceof Error ? e.message : String(e);
 export const errorCode = (e: unknown): string | null => (e instanceof ApiClientError ? e.code : null);

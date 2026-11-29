@@ -9,14 +9,24 @@ function harness(overrides: Record<string, (init: RequestInit, url: URL) => Resp
   const fetcher = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), 'https://api.test');
     const route = Object.values(C.OPERATIONS).find(o => o.method.toUpperCase() === (init.method ?? 'GET') && new RegExp('^' + o.path.replace(/\{[^}]+\}/g, '[^/]+') + '$').test(url.pathname));
-    if (!route) throw new Error(`Unexpected request ${url.pathname}`);
+    if (!route) {
+      if (init.method === 'POST' && /^\/v1\/cases\/[^/]+\/(actions|verify)$/.test(url.pathname)) {
+        return F.json({ type: 'not_found', title: 'Not found', status: 404 }, 404);
+      }
+      throw new Error(`Unexpected request ${url.pathname}`);
+    }
     const custom = overrides[route.operationId];
     if (custom) return custom(init, url);
     const bodies: Record<string, unknown> = { getMe: F.me, listCases: F.page([F.row]), getCaseWorkspace: F.workspace, listCopilotMessages: F.page([F.turn]), getSource: F.source,
       approveApproval: F.decision, modifyApproval: F.decision, rejectApproval: F.decision, takeOverApproval: F.decision,
-      claimCase: F.commandResult, releaseCase: F.commandResult, escalateCase: F.commandResult, setCaseAgentMode: F.commandResult };
+      claimCase: F.commandResult, releaseCase: F.commandResult, escalateCase: F.commandResult, setCaseAgentMode: F.commandResult,
+      cancelCase: F.commandResult, reopenCase: F.commandResult,
+      addCaseNote: { id: 'nte_00000001', caseId: F.caseId, author: F.actor, text: 'Note', createdAt: F.at },
+      proposeAction: F.action,
+      searchHistoricalResolutions: F.page([]) };
     if (!(route.operationId in bodies)) throw new Error(`Unmocked ${route.operationId}`);
-    return F.json(bodies[route.operationId], 200, { ETag: '"case-v3-exact"' });
+    const status = route.operationId === 'addCaseNote' || route.operationId === 'proposeAction' ? 201 : 200;
+    return F.json(bodies[route.operationId], status, { ETag: '"case-v3-exact"' });
   });
   const client = createApiClient({ baseUrl: 'https://api.test', fetch: fetcher, retryMs: 1 });
   const last = () => { const [url, init] = fetcher.mock.calls.at(-1)!; return { url: String(url), init: init!, headers: new Headers(init?.headers), body: init?.body ? JSON.parse(String(init.body)) : undefined }; };
@@ -149,5 +159,66 @@ describe('staff API request and response boundary', () => {
     disposed.dispose?.();
     await expect(pending).rejects.toThrow('Aborted');
     expect(fetcher.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+  });
+  it('orders same-timestamp timeline events deterministically (case.opened -> problem.opened -> turn)', async () => {
+    const sameAt = '2026-11-28T09:00:00.000Z';
+    const turnEvent = { ...F.timeline, id: 'trn_00000001.1', at: sameAt, kind: 'message' as const, title: 'Guest (web chat)', refs: { ...F.timeline.refs, turnId: F.turn.id, eventType: null } };
+    const problemOpened = { ...F.timeline, id: 'evt_problem', at: sameAt, kind: 'link' as const, title: 'problem.opened', refs: { ...F.timeline.refs, eventType: 'problem.opened' } };
+    const caseOpened = { ...F.timeline, id: 'evt_case', at: sameAt, kind: 'state_change' as const, title: 'case.opened', refs: { ...F.timeline.refs, eventType: 'case.opened' } };
+    const { client } = harness({
+      getCaseWorkspace: () => F.json({ ...F.workspace, timeline: F.page([turnEvent, problemOpened, caseOpened]) }, 200, { ETag: '"3"' }),
+    });
+    const ws = await client.getWorkspace(F.caseId);
+    expect(ws.timeline.map(e => e.label)).toEqual(['case.opened', 'problem.opened', 'Guest (web chat)']);
+  });
+  it('hydrates empty workspace evidence via listCaseEvidence and fetches historical resolutions', async () => {
+    const hit = C.HistoricalResolutionHitSchema.parse({
+      sourceId: F.evidence.sourceId,
+      resolutionId: 'res_00000001',
+      signature: { category: 'heating_hot_water', objectLabel: 'Boiler', symptom: 'Fault F.28' },
+      propertyId: null,
+      unitId: null,
+      summary: 'Reset failed; replacing ignition electrode solved F.28.',
+      attemptedActions: ['Reset boiler', 'Replace electrode'],
+      outcome: 'resolved',
+      verified: true,
+      occurredAt: F.at,
+      timeToResolveMinutes: 55,
+      cost: { amountMinor: 18000, currency: 'EUR' },
+      score: 0.91,
+      relevanceReason: 'Same boiler fault code',
+    });
+    const { client } = harness({
+      getCaseWorkspace: () => F.json({ ...F.workspace, approvals: [], evidence: F.page([]) }, 200, { ETag: '"3"' }),
+      listCaseEvidence: () => F.json(F.page([F.evidence])),
+      searchHistoricalResolutions: () => F.json(F.page([hit])),
+    });
+    const ws = await client.getWorkspace(F.caseId);
+    expect(ws.evidence).toHaveLength(1);
+    expect(ws.historicalResolutions).toHaveLength(1);
+    expect(ws.historicalResolutions?.[0]).toMatchObject({ summary: hit.summary, verified: true, cost: '€180.00' });
+  });
+  it('sends internal notes with If-Match and Idempotency-Key, lifecycle commands, and Copilot guest reply actions', async () => {
+    const { client, fetcher } = harness();
+    await client.getWorkspace(F.caseId);
+
+    await client.addNote!(F.caseId, 'Checked breaker panel on site', 'note-key-1');
+    const noteCall = fetcher.mock.calls.find(([url]) => String(url).endsWith(`/v1/cases/${F.caseId}/notes`))!;
+    expect(new Headers(noteCall[1]?.headers).get('If-Match')).toBe('"case-v3-exact"');
+    expect(new Headers(noteCall[1]?.headers).get('Idempotency-Key')).toBe('note-key-1');
+    expect(JSON.parse(String(noteCall[1]?.body))).toEqual({ text: 'Checked breaker panel on site' });
+
+    await client.command(F.caseId, 'cancel', 'cancel-key-1', { reason: 'guest_withdrew', note: 'Solved by guest' });
+    const cancelCall = fetcher.mock.calls.find(([url]) => String(url).endsWith(`/v1/cases/${F.caseId}/cancel`))!;
+    expect(JSON.parse(String(cancelCall[1]?.body))).toEqual({ reason: 'guest_withdrew', note: 'Solved by guest' });
+
+    await client.sendGuestReply!(F.caseId, { text: 'Technician arrives at 16:00.' }, 'reply-key-1');
+    const actionCall = fetcher.mock.calls.find(([url]) => String(url).endsWith('/v1/actions'))!;
+    expect(new Headers(actionCall[1]?.headers).get('Idempotency-Key')).toBe('reply-key-1');
+    expect(JSON.parse(String(actionCall[1]?.body))).toMatchObject({
+      caseId: F.caseId,
+      toolId: 'comms.send_guest_message',
+      input: { text: 'Technician arrives at 16:00.' },
+    });
   });
 });

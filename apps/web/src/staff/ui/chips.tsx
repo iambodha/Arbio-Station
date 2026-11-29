@@ -43,16 +43,30 @@ export function SimBadge({ mode }: { mode: RuntimeMode }) {
 
 export type SlaTone = 'none' | 'amber' | 'red';
 const pad = (n: number) => String(n).padStart(2, '0');
-export function formatSla(dueAt: string | null, now: Date): { text: string; tone: SlaTone } {
+const DEMO_EPOCH_DRIFT_MS = 24 * 3_600_000;
+const absDateFmt = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Berlin',
+});
+export function formatShortTimestamp(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : absDateFmt.format(d).replace(',', '');
+}
+export function formatSla(dueAt: string | null, now: Date, opts?: { demo?: boolean; slaRisk?: string }): { text: string; tone: SlaTone } {
   if (!dueAt) return { text: '—', tone: 'none' };
   const ms = Date.parse(dueAt) - now.getTime();
+  if (Number.isNaN(ms)) return { text: dueAt, tone: 'none' };
+  if (opts?.demo || Math.abs(ms) > DEMO_EPOCH_DRIFT_MS) {
+    const tone: SlaTone = opts?.slaRisk === 'breached' ? 'red' : opts?.slaRisk === 'at_risk' ? 'amber' : 'none';
+    return { text: formatShortTimestamp(dueAt), tone };
+  }
   const mins = Math.floor(Math.abs(ms) / 60_000);
   const text = `${ms < 0 ? '-' : ''}${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
-  return { text, tone: ms < 45 * 60_000 ? 'red' : ms < 2 * 3_600_000 ? 'amber' : 'none' };
+  const tone: SlaTone = opts?.slaRisk === 'on_track' ? 'none' : ms < 45 * 60_000 ? 'red' : ms < 2 * 3_600_000 ? 'amber' : 'none';
+  return { text, tone };
 }
 const SLA_COLOR: Record<SlaTone, string> = { none: '', amber: 'text-[var(--ark-amber)]', red: 'text-[var(--ark-red)]' };
-export function SlaCell({ dueAt, now }: { dueAt: string | null; now: Date }) {
-  const { text, tone } = formatSla(dueAt, now);
+export function SlaCell({ dueAt, now, demo, slaRisk }: { dueAt: string | null; now: Date; demo?: boolean; slaRisk?: string }) {
+  const { text, tone } = formatSla(dueAt, now, { demo, slaRisk });
   return <span className={`font-mono tabular-nums ${SLA_COLOR[tone]}`}>{text}</span>;
 }
 

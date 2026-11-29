@@ -12,7 +12,9 @@ export const COMMAND_LABELS: Record<CopilotCommand, string> = {
 
 type Props = {
   correctionTargets?: CorrectionTarget[]; caseId: string; messages: CopilotMessage[]; streaming: CopilotMessage | null; paused: boolean; evidenceIds: ReadonlySet<string>; error?: string;
+  sendingDraft?: boolean; draftError?: string;
   onAsk(input: { text: string } | { command: CopilotCommand }): void; onHandBack?(): void;
+  onSendDraft?(draft: string, message: CopilotMessage): void;
 };
 
 const CHIP = 'ark-focusable ark-t-display-12 cursor-pointer rounded-full border border-[var(--ark-divider-strong)] bg-transparent px-2.5 py-1 text-xs hover:bg-[var(--ark-background-tint)] disabled:cursor-not-allowed disabled:opacity-50';
@@ -35,7 +37,20 @@ function Steps({ steps }: { steps: CopilotMessage['steps'] }) {
   );
 }
 
-function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }) {
+function Message({
+  m, known, onSendDraft, sendingDraft = false,
+}: {
+  m: CopilotMessage; known: ReadonlySet<string>;
+  onSendDraft?(draft: string, message: CopilotMessage): void; sendingDraft?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draftValue, setDraftValue] = useState(m.draft ?? '');
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    if (!editing && m.draft !== null) setDraftValue(m.draft);
+  }, [m.draft, editing]);
+
   if (m.role === 'system') return <div className="self-center text-center font-mono text-[11px] uppercase text-[var(--ark-text-subtle)]">{m.text}</div>;
   if (m.role === 'staff') return <div className="ark-t-display-14 max-w-[85%] self-end rounded-[12px_12px_2px_12px] bg-[var(--ark-background-inverse)] px-[11px] py-[7px] text-[var(--ark-text-inverse)]">{m.text}</div>;
   return (
@@ -47,11 +62,41 @@ function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }
       {!!m.proposedActionIds?.length && <p>Proposed actions: {m.proposedActionIds.join(', ')}</p>}
       {m.draft && (
         <div className="mt-1.5">
-          <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Draft, not sent</span>
-          <div className="mt-0.5 rounded-[10px] bg-[var(--ark-background-tint)] px-2.5 py-1.5">{m.draft}</div>
+          <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">{sent ? 'Queued for guest delivery' : 'Draft, not sent'}</span>
+          {editing ? (
+            <textarea
+              aria-label="Edit guest reply draft"
+              rows={3}
+              maxLength={4000}
+              value={draftValue}
+              onChange={e => setDraftValue(e.target.value)}
+              className="mt-1 w-full rounded-[10px] border border-[var(--ark-divider-strong)] bg-[var(--ark-background)] px-2.5 py-1.5 text-[13px] text-[var(--ark-text-default)]"
+            />
+          ) : (
+            <div className="mt-0.5 rounded-[10px] bg-[var(--ark-background-tint)] px-2.5 py-1.5">{draftValue}</div>
+          )}
           <div className="mt-1.5 flex gap-1.5">
-            <Button disabled title="Wired later" className={SM}>Send to guest</Button>
-            <Button variant="outline" disabled title="Wired later" className={SM}>Edit</Button>
+            <Button
+              disabled={!onSendDraft || sendingDraft || !draftValue.trim()}
+              aria-busy={sendingDraft}
+              onClick={() => {
+                if (!onSendDraft || !draftValue.trim()) return;
+                setEditing(false);
+                setSent(true);
+                onSendDraft(draftValue.trim(), m);
+              }}
+              className={SM}
+            >
+              Send to guest
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!onSendDraft || sendingDraft}
+              onClick={() => setEditing(v => !v)}
+              className={SM}
+            >
+              {editing ? 'Done' : 'Edit'}
+            </Button>
           </div>
         </div>
       )}
@@ -59,7 +104,7 @@ function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }
   );
 }
 
-export function CopilotPanel({ correctionTargets, caseId, messages, streaming, paused, evidenceIds, error, onAsk, onHandBack }: Props) {
+export function CopilotPanel({ correctionTargets, caseId, messages, streaming, paused, evidenceIds, error, sendingDraft, draftError, onAsk, onHandBack, onSendDraft }: Props) {
   const [text, setText] = useState('');
   const [correcting, setCorrecting] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -79,8 +124,8 @@ export function CopilotPanel({ correctionTargets, caseId, messages, streaming, p
         <span className="ark-t-display-12 rounded-full border border-[var(--ark-divider-medium)] px-2 text-[var(--ark-text-subtle)]">same agent as voice</span>
       </div>
       <div aria-live="polite" className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-3.5 py-3">
-        {messages.map(m => <Message key={m.id} m={m} known={evidenceIds} />)}
-        {streaming && <Message m={streaming} known={evidenceIds} />}
+        {messages.map(m => <Message key={m.id} m={m} known={evidenceIds} onSendDraft={onSendDraft} sendingDraft={sendingDraft} />)}
+        {streaming && <Message m={streaming} known={evidenceIds} onSendDraft={onSendDraft} sendingDraft={sendingDraft} />}
         <div ref={end} />
       </div>
       <div className="flex flex-wrap gap-1.5 border-t border-[var(--ark-divider)] px-3.5 py-2">
@@ -89,7 +134,7 @@ export function CopilotPanel({ correctionTargets, caseId, messages, streaming, p
           <button key={c} type="button" disabled={!!streaming} onClick={() => onAsk({ command: c })} className={CHIP}>{COMMAND_LABELS[c]}</button>
         ))}
       </div>
-      {error && <p role="alert" className="m-0 px-3.5 pt-2 ark-t-display-12 text-[var(--ark-red)]">{error}</p>}
+      {(error || draftError) && <p role="alert" className="m-0 px-3.5 pt-2 ark-t-display-12 text-[var(--ark-red)]">{error ?? draftError}</p>}
       <form onSubmit={submit} className="flex gap-2 px-3.5 pb-3.5 pt-2.5">
         <input
           aria-label="Ask Station about this case" placeholder="Ask Station about this case…" value={text} onChange={e => setText(e.target.value)}

@@ -109,9 +109,24 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
     });
   }
 
-  function command(caseId: string, cmd: CaseCommand, idem: string) {
+  function command(caseId: string, cmd: CaseCommand, idem: string, body?: import('../types').CaseCommandBody) {
     return mutate(idem, caseId, w => {
       const r = w.row;
+      if (cmd === 'confirmFix') {
+        r.caseState = 'resolved'; r.aiState = 'done'; r.nextAction = 'Closed'; r.waitingOn = null;
+        log(w, 'receipt', 'ok', 'Fix confirmed', ME.initials, body?.summary ?? null);
+        return;
+      }
+      if (cmd === 'cancel') {
+        r.caseState = 'cancelled'; r.aiState = 'done'; r.nextAction = 'Cancelled'; r.waitingOn = null;
+        log(w, 'state', 'warn', `Cancelled (${body?.reason ?? 'other'})`, ME.initials, body?.note ?? null);
+        return;
+      }
+      if (cmd === 'reopen') {
+        r.caseState = 'investigating'; r.aiState = 'investigating'; r.nextAction = 'Re-investigating';
+        log(w, 'state', 'neutral', 'Reopened', ME.initials, body?.reason ?? null);
+        return;
+      }
       if (!w.allowedCommands.includes(cmd)) throw problem(409, 'Command not allowed');
       switch (cmd) {
         case 'claim': r.assignee = ME; log(w, 'note', 'neutral', `Claimed by ${ME.initials}`, ME.initials); break;
@@ -183,6 +198,8 @@ export function createMockClient(opts: { latencyMs?: number; now?: () => Date; f
     },
     decide,
     command,
+    addNote: (caseId, text, idem) => mutate(idem, caseId, w => log(w, 'note', 'neutral', 'Internal note', ME.initials, text.trim())),
+    sendGuestReply: (caseId, body, idem) => mutate(idem, caseId, w => log(w, 'tool', 'ok', 'comms.send_guest_message', ME.initials, body.text.trim())),
     askCopilot,
     sendFeedback: (caseId, f, idem) => mutate(idem, caseId, w => log(w, 'note', 'neutral', `Correction sent: ${f.kind.replaceAll('_', ' ')}`, ME.initials, f.shouldHave)),
     subscribe(on, onLive) {

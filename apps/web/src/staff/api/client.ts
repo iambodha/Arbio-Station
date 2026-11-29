@@ -3,13 +3,43 @@ import type { z } from 'zod';
 import type { StaffWorkspaceClient } from '../client';
 import type * as U from '../types';
 import { Http, problem, type ApiOptions } from './http';
-import { mapCopilotTurn, mapFeedbackRequest, mapMe, mapOperationsRow, mapSourceRecord, mapWorkspace } from './map';
+import { mapCopilotTurn, mapFeedbackRequest, mapHistoricalResolution, mapMe, mapOperationsRow, mapSourceRecord, mapWorkspace } from './map';
 import { toOperationsParams } from './query';
 import { stream } from './sse';
+
+function timelineEventRank(item: C.TimelineItem): number {
+  const eventType = item.refs.eventType ?? item.title;
+  if (eventType === 'case.opened' || eventType === 'case.created') return 10;
+  if (eventType === 'problem.opened' || eventType.startsWith('problem.') || item.kind === 'link') return 20;
+  if (item.refs.turnId !== null || item.kind === 'message') return 30;
+  if (item.kind === 'state_change') return 40;
+  if (item.kind === 'plan') return 50;
+  if (item.kind === 'action') return 60;
+  if (item.kind === 'approval') return 70;
+  if (item.kind === 'receipt') return 80;
+  if (item.kind === 'verification') return 90;
+  return 100;
+}
+
+export function compareTimelineItems(a: C.TimelineItem, b: C.TimelineItem): number {
+  const ta = Date.parse(a.at);
+  const tb = Date.parse(b.at);
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return ta - tb;
+  if ((Number.isNaN(ta) || Number.isNaN(tb)) && a.at !== b.at) return a.at.localeCompare(b.at);
+  const rankDiff = timelineEventRank(a) - timelineEventRank(b);
+  if (rankDiff !== 0) return rankDiff;
+  return a.id.localeCompare(b.id);
+}
+
+const COMMS_CHANNELS = ['sms', 'whatsapp', 'email', 'ota_message'] as const;
+type CommsChannel = (typeof COMMS_CHANNELS)[number];
+const isCommsChannel = (c: string | null | undefined): c is CommsChannel =>
+  !!c && (COMMS_CHANNELS as readonly string[]).includes(c);
 
 export function createApiClient(options: ApiOptions = {}): StaffWorkspaceClient {
   const http = new Http(options);
   const etags = new Map<string, string>();
+  const caseSnapshots = new Map<string, C.CaseWorkspace>();
   const approvals = new Map<string, C.ApprovalCard>();
   const listeners = new Set<{ on: (e: U.WorkspaceEvent) => void; live?: (s: U.LiveState) => void; error?: (p: U.Problem) => void }>();
   const active = new Set<AbortController>();
@@ -44,7 +74,7 @@ export function createApiClient(options: ApiOptions = {}): StaffWorkspaceClient 
   function dispose() {
     http.reset(); queued.clear(); health = 'reconnecting';
     subscription?.abort(); subscription = undefined;
-    active.forEach(c => c.abort()); active.clear(); listeners.clear(); etags.clear(); approvals.clear(); finalMessages.clear(); finalCases.clear(); runResults.clear(); openCases.clear(); workspaceSeq.clear(); session = undefined;
+    active.forEach(c => c.abort()); active.clear(); listeners.clear(); etags.clear(); caseSnapshots.clear(); approvals.clear(); finalMessages.clear(); finalCases.clear(); runResults.clear(); openCases.clear(); workspaceSeq.clear(); session = undefined;
   }
   async function all<T extends z.ZodType>(id: string, schema: T, params: Record<string, string>, initial?: z.infer<T>): Promise<z.infer<T>> {
     const page = initial ?? (await http.request(id, schema, { params })).data;
@@ -73,16 +103,29 @@ export function createApiClient(options: ApiOptions = {}): StaffWorkspaceClient 
       openCases.add(caseId);
       const seq = (workspaceSeq.get(caseId) ?? 0) + 1; workspaceSeq.set(caseId, seq);
       const { data: ws, etag } = await http.request('getCaseWorkspace', C.CaseWorkspaceSchema, { params });
-      if (workspaceSeq.get(caseId) === seq) { if (etag) etags.set(caseId, etag); else etags.delete(caseId); }
-      const [evidence, timeline, messages] = await Promise.all([
-        all('listCaseEvidence', C.EvidenceItemPageSchema, params, ws.evidence),
+      if (workspaceSeq.get(caseId) === seq) {
+        caseSnapshots.set(caseId, ws);
+        if (etag) etags.set(caseId, etag);
+        else if (ws.case.version) etags.set(caseId, `"${ws.case.version}"`);
+        else etags.delete(caseId);
+      }
+      const historyQuery = new URLSearchParams({ category: ws.case.category });
+      if (C.CaseIdSchema.safeParse(caseId).success) historyQuery.set('similarToCaseId', caseId);
+      if (ws.case.scope.propertyId) historyQuery.set('propertyId', ws.case.scope.propertyId);
+      const [evidence, timeline, messages, historicalResolutions] = await Promise.all([
+        ws.evidence.data.length === 0 && !ws.evidence.meta.nextCursor
+          ? all('listCaseEvidence', C.EvidenceItemPageSchema, params).catch(() => ws.evidence)
+          : all('listCaseEvidence', C.EvidenceItemPageSchema, params, ws.evidence),
         all('listCaseTimeline', C.TimelineItemPageSchema, params, ws.timeline),
         all('listCopilotMessages', C.ConversationTurnPageSchema, params),
+        http.request('searchHistoricalResolutions', C.HistoricalResolutionHitPageSchema, { query: historyQuery })
+          .then(r => r.data.data.map(mapHistoricalResolution), () => []),
       ]);
       ws.evidence = { ...evidence, data: [...new Map(evidence.data.map(e => [e.evidenceId, e])).values()] };
-      ws.timeline = { ...timeline, data: [...new Map(timeline.data.map(e => [e.id, e])).values()].sort((a, b) => a.at.localeCompare(b.at)) };
+      ws.timeline = { ...timeline, data: [...new Map(timeline.data.map(e => [e.id, e])).values()].sort(compareTimelineItems) };
       if (workspaceSeq.get(caseId) === seq) ws.approvals.forEach(a => approvals.set(a.approvalId, a));
       const mapped = mapWorkspace(ws, runtime, [...new Map(messages.data.map(t => [t.id, t])).values()]);
+      if (historicalResolutions.length > 0) mapped.historicalResolutions = historicalResolutions;
       mapped.copilot = mapped.copilot.map(m => finalMessages.get(m.id) ?? m);
       for (const m of finalMessages.values()) if (finalCases.get(m.id) === caseId && !mapped.copilot.some(t => t.id === m.id)) mapped.copilot.push(m);
       mapped.copilot.push(...(runResults.get(caseId) ?? []));
@@ -112,13 +155,133 @@ export function createApiClient(options: ApiOptions = {}): StaffWorkspaceClient 
       const { data } = await http.request('takeOverApproval', C.ApprovalDecisionResultSchema, { params: { approvalId }, key, body: {} });
       emit({ type: 'case.updated', caseId: data.approval.caseId }); emit({ type: 'rows.changed' });
     },
-    async command(caseId, cmd, key, body) {
-      const id = ({ claim: 'claimCase', release: 'releaseCase', escalate: 'escalateCase', takeOver: 'setCaseAgentMode', handBack: 'setCaseAgentMode' } as const)[cmd];
-      const payload = cmd === 'takeOver' ? { mode: 'paused' } : cmd === 'handBack' ? { mode: body?.mode } : body ?? {};
+    async addNote(caseId, text, key) {
       try {
-        const { etag } = await http.request(id, C.CaseCommandResultSchema, { params: { caseId }, key, body: payload, etag: etags.get(caseId) });
-        // A response without a fresh ETag must be refreshed before another command.
-        if (etag) etags.set(caseId, etag); else etags.delete(caseId);
+        const { etag } = await http.request('addCaseNote', C.CaseNoteSchema, {
+          params: { caseId }, key, body: { text: text.trim() }, etag: etags.get(caseId),
+        });
+        if (etag) etags.set(caseId, etag);
+      } catch (e) {
+        if ((e as U.Problem).status === 412 || (e as U.Problem).status === 409) { etags.delete(caseId); emit({ type: 'case.updated', caseId }); }
+        throw e;
+      }
+      emit({ type: 'case.updated', caseId }); emit({ type: 'rows.changed' });
+    },
+    async sendGuestReply(caseId, body, key) {
+      const snap = caseSnapshots.get(caseId);
+      const reservationId = snap?.stay?.reservation.id ?? snap?.case.scope.reservationIds[0] ?? snap?.operationsRow?.guest?.reservationId ?? 'rsv_unknown';
+      const conv = snap?.conversations.find(c => isCommsChannel(c.channel));
+      const channel: CommsChannel = body.channel ?? (conv && isCommsChannel(conv.channel) ? conv.channel : 'email');
+      const problemId = snap?.case.primaryProblemId;
+      const actionPayload = {
+        caseId,
+        ...(problemId && C.ProblemIdSchema.safeParse(problemId).success ? { problemId } : {}),
+        toolId: 'comms.send_guest_message',
+        input: {
+          reservationId,
+          channel,
+          text: body.text.trim(),
+          ...(conv ? { conversationId: conv.id } : {}),
+        },
+        rationale: body.rationale ?? 'Staff sent Copilot guest reply draft',
+      };
+      const headers = new Headers({
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': key,
+      });
+      const currentEtag = etags.get(caseId);
+      if (currentEtag) headers.set('If-Match', currentEtag);
+      let handledByCaseEndpoint = false;
+      try {
+        const res = await http.fetcher(`${http.base}/v1/cases/${encodeURIComponent(caseId)}/actions`, {
+          method: 'POST', credentials: 'include', headers, body: JSON.stringify(actionPayload),
+        });
+        if (res.ok) {
+          const nextEtag = res.headers.get('ETag');
+          if (nextEtag) etags.set(caseId, nextEtag);
+          handledByCaseEndpoint = true;
+        } else if (res.status !== 404 && res.status !== 501) {
+          await http.check(res, 'proposeAction');
+        }
+      } catch (e) {
+        if (typeof (e as U.Problem)?.status === 'number') throw e;
+      }
+      if (!handledByCaseEndpoint) {
+        await http.request('proposeAction', C.ActionSchema, { key, body: actionPayload });
+      }
+      emit({ type: 'case.updated', caseId }); emit({ type: 'rows.changed' });
+    },
+    async command(caseId, cmd, key, body) {
+      try {
+        if (cmd === 'confirmFix') {
+          const snap = caseSnapshots.get(caseId);
+          if (snap && snap.case.state !== 'verifying') {
+            const headers = new Headers({
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              'Idempotency-Key': `${key}-verify`.slice(0, 128),
+            });
+            const currentEtag = etags.get(caseId);
+            if (currentEtag) headers.set('If-Match', currentEtag);
+            try {
+              const verifyRes = await http.fetcher(`${http.base}/v1/cases/${encodeURIComponent(caseId)}/verify`, {
+                method: 'POST', credentials: 'include', headers, body: '{}',
+              });
+              if (verifyRes.ok) {
+                const verifyEtag = verifyRes.headers.get('ETag');
+                if (verifyEtag) etags.set(caseId, verifyEtag);
+                else {
+                  try {
+                    const parsed = await verifyRes.json() as { case?: { version?: number } };
+                    if (parsed?.case?.version) etags.set(caseId, `"${parsed.case.version}"`);
+                  } catch { /* ignore */ }
+                }
+              } else if (verifyRes.status !== 404 && verifyRes.status !== 501) {
+                await http.check(verifyRes, 'confirmFix');
+              }
+            } catch (e) {
+              if (typeof (e as U.Problem)?.status === 'number') throw e;
+            }
+          }
+          const { etag } = await http.request('confirmFix', C.VerificationResultSchema, {
+            params: { caseId },
+            key,
+            etag: etags.get(caseId),
+            body: {
+              ...(body?.problemId ? { problemId: body.problemId } : {}),
+              method: body?.method ?? 'human_override',
+              summary: (body?.summary ?? 'Fix verified by staff').trim(),
+            },
+          });
+          if (etag) etags.set(caseId, etag); else etags.delete(caseId);
+        } else if (cmd === 'cancel') {
+          const { etag } = await http.request('cancelCase', C.CaseCommandResultSchema, {
+            params: { caseId },
+            key,
+            etag: etags.get(caseId),
+            body: {
+              reason: body?.reason ?? 'other',
+              ...(body?.duplicateOfCaseId ? { duplicateOfCaseId: body.duplicateOfCaseId } : {}),
+              ...(body?.note ? { note: body.note } : {}),
+            },
+          });
+          if (etag) etags.set(caseId, etag); else etags.delete(caseId);
+        } else if (cmd === 'reopen') {
+          const { etag } = await http.request('reopenCase', C.CaseCommandResultSchema, {
+            params: { caseId },
+            key,
+            etag: etags.get(caseId),
+            body: { reason: (body?.reason ?? 'Reopened by staff').trim() },
+          });
+          if (etag) etags.set(caseId, etag); else etags.delete(caseId);
+        } else {
+          const id = ({ claim: 'claimCase', release: 'releaseCase', escalate: 'escalateCase', takeOver: 'setCaseAgentMode', handBack: 'setCaseAgentMode' } as const)[cmd];
+          const payload = cmd === 'takeOver' ? { mode: 'paused' } : cmd === 'handBack' ? { mode: body?.mode } : body ?? {};
+          const { etag } = await http.request(id, C.CaseCommandResultSchema, { params: { caseId }, key, body: payload, etag: etags.get(caseId) });
+          // A response without a fresh ETag must be refreshed before another command.
+          if (etag) etags.set(caseId, etag); else etags.delete(caseId);
+        }
       } catch (e) {
         if ((e as U.Problem).status === 412 || (e as U.Problem).status === 409) { etags.delete(caseId); emit({ type: 'case.updated', caseId }); }
         throw e;

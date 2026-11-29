@@ -56,6 +56,8 @@ export class Http {
     if (op.ifMatch) {
       if (!args.etag) throw problem(412, 'Refresh this case before acting');
       headers.set('If-Match', args.etag);
+    } else if (args.etag) {
+      headers.set('If-Match', args.etag);
     }
     let body: unknown = args.body;
     if (op.body) {

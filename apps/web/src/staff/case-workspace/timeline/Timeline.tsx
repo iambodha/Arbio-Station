@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { formatStaffName } from '../../api/map';
 import type { TimelineEvent } from '../../types';
+import { formatShortTimestamp } from '../../ui/chips';
 import { CitedText } from '../evidence/citations';
 
 export const hhmm = (iso: string) =>
@@ -7,9 +9,10 @@ export const hhmm = (iso: string) =>
 
 const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' });
 const stampFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Berlin' });
-/** Time only for today (Berlin, real clock); "Thu 18:40" otherwise. */
+/** Time only for today (Berlin, real clock); "Thu 18:40" within a week; "12 Jun 10:30" beyond 6 days. */
 export const stamp = (iso: string, now = new Date()) => {
   const d = new Date(iso);
+  if (Math.abs(d.getTime() - now.getTime()) > 6 * 86_400_000) return formatShortTimestamp(iso);
   return dayFmt.format(d) === dayFmt.format(now) ? hhmm(iso) : stampFmt.format(d).replace(',', '');
 };
 
@@ -22,15 +25,28 @@ const DOT: Record<TimelineEvent['tone'], string> = {
   ok: 'bg-[#3fa66b]', warn: 'bg-[var(--ark-amber)]', danger: 'bg-[var(--ark-red)]',
 };
 
+function distinctDetail(e: TimelineEvent): string | null {
+  if (!e.detail) return null;
+  const trimmed = e.detail.trim();
+  if (!trimmed) return null;
+  if (!e.turn) return trimmed === e.label.trim() ? null : e.detail;
+  const msgTexts = new Set([e.turn.text.trim(), e.turn.originalText?.trim()].filter((v): v is string => !!v));
+  if (msgTexts.has(trimmed)) return null;
+  const kept = e.detail.split('\n').filter(line => !msgTexts.has(line.trim()));
+  return kept.length ? kept.join('\n') : null;
+}
+
 function Item({ e, known }: { e: TimelineEvent; known: ReadonlySet<string> }) {
   const [orig, setOrig] = useState(false);
   const t = e.turn;
+  const detail = distinctDetail(e);
+  const actor = e.actor ? formatStaffName(e.actor) : '';
   return (
     <li className="grid grid-cols-[64px_18px_1fr] gap-1.5 py-1.5 text-[13px]">
       <time dateTime={e.at} className="pt-0.5 font-mono text-[11px] text-[var(--ark-text-subtle)]">{stamp(e.at)}</time>
       <i aria-hidden className={`mt-[5px] h-[9px] w-[9px] justify-self-center rounded-full ${DOT[e.tone]}`} />
       <div>
-        <span>{e.label}</span><span className="ml-1.5 text-[11px] text-[var(--ark-text-subtle)]">{e.actor}</span>
+        <span>{e.label}</span>{actor && <span className="text-[11px] text-[var(--ark-text-subtle)]">{` · ${actor}`}</span>}
         {t && (
           <div className="mt-[3px] rounded-[10px] bg-[var(--ark-background-tint)] px-2.5 py-1.5 leading-[1.45]">
             <span className="mr-1 font-mono text-[10px] uppercase text-[var(--ark-text-subtle)]">{t.channel} ·</span>
@@ -42,7 +58,7 @@ function Item({ e, known }: { e: TimelineEvent; known: ReadonlySet<string> }) {
             )}
           </div>
         )}
-        {e.detail && <div className="mt-0.5 font-mono text-[11px] text-[var(--ark-text-subtle)]"><CitedText text={e.detail} known={known} /></div>}
+        {detail && <div className="mt-0.5 font-mono text-[11px] text-[var(--ark-text-subtle)]"><CitedText text={detail} known={known} /></div>}
       </div>
     </li>
   );

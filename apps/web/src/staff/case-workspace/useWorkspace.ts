@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getClient, isProblem } from '../client';
 import type {
-  CaseCommand, CaseWorkspace, CopilotCommand, CopilotMessage, Decision, LiveState, Problem, ToolStep,
+  CaseCommand, CaseCommandBody, CaseWorkspace, CopilotCommand, CopilotMessage, Decision, LiveState, Problem, ToolStep,
 } from '../types';
 
 const toProblem = (e: unknown): Problem => (isProblem(e) ? e : { type: 'about:blank', title: 'Could not load case', status: 0 });
@@ -69,8 +69,23 @@ export function useWorkspace(caseId: string) {
   const decide = useCallback((cardId: string, d: Decision, body: { values?: Record<string, string>; note?: string } = {}) =>
     run(cardId, `${cardId}:${d}:${JSON.stringify(body)}`, idem => getClient().decide(cardId, d, body, idem)), [run]);
 
-  const command = useCallback((cmd: CaseCommand, body?: { reason?: string; detail?: string; mode?: 'autonomous' | 'assist' }) =>
+  const command = useCallback((cmd: CaseCommand, body?: CaseCommandBody) =>
     run(`cmd:${cmd}`, `cmd:${cmd}:${JSON.stringify(body)}`, idem => getClient().command(caseId, cmd, idem, body)), [run, caseId]);
+
+  const addNote = useCallback((text: string) =>
+    run('note', `note:${caseId}:${text}`, async idem => {
+      const client = getClient();
+      if (!client.addNote) throw { type: 'not_implemented', status: 501, title: 'Internal notes are unavailable' };
+      await client.addNote(caseId, text, idem);
+    }), [run, caseId]);
+
+  const sendDraft = useCallback((draft: string, m: CopilotMessage) =>
+    run('draft', `draft:${caseId}:${m.id}:${draft}`, async idem => {
+      const client = getClient();
+      if (!client.sendGuestReply) throw { type: 'not_implemented', status: 501, title: 'Guest reply action is unavailable' };
+      await client.sendGuestReply(caseId, { text: draft }, idem);
+    }), [run, caseId]);
+
   const takeOverApproval = useCallback((id: string) => run(id, `takeOver:${id}`, async idem => {
     const client = getClient();
     if (client.takeOverApproval) await client.takeOverApproval(id, idem);
@@ -123,5 +138,5 @@ export function useWorkspace(caseId: string) {
 
   // Guarantee: a message is never both in ws.copilot and shown as streaming.
   const visible = streaming && !(doneId && ws?.copilot.some(m => m.id === doneId)) ? streaming : null;
-  return { ws, error, live, pending, actionError, decide, command, takeOverApproval, ask, streaming: visible };
+  return { ws, error, live, pending, actionError, decide, command, addNote, sendDraft, takeOverApproval, ask, streaming: visible };
 }

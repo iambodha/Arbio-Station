@@ -2,7 +2,7 @@ import { API_URL } from '../clients/api/config';
 import { createApiClient } from './api/client';
 import { createMockClient } from './mock/client';
 import type {
-  Actor, CaseCommand, CaseQuery, CaseWorkspace, CopilotCommand, CopilotStreamEvent, Decision, Feedback,
+  Actor, CaseCommand, CaseCommandBody, CaseQuery, CaseWorkspace, CopilotCommand, CopilotStreamEvent, Decision, Feedback,
   LiveState, OperationsRow, Page, Problem, SourceRecord, WorkspaceEvent,
 } from './types';
 
@@ -12,7 +12,9 @@ export interface StaffWorkspaceClient {
   getWorkspace(caseId: string): Promise<CaseWorkspace>; // rejects Problem{status:404} if unknown
   getSource(sourceId: string): Promise<SourceRecord>;
   decide(cardId: string, decision: Decision, body: { values?: Record<string, string>; input?: Record<string, unknown>; note?: string }, idempotencyKey: string): Promise<void>;
-  command(caseId: string, cmd: CaseCommand, idempotencyKey: string, body?: { reason?: string; detail?: string; mode?: 'autonomous' | 'assist' }): Promise<void>;
+  command(caseId: string, cmd: CaseCommand, idempotencyKey: string, body?: CaseCommandBody): Promise<void>;
+  addNote?(caseId: string, text: string, idempotencyKey: string): Promise<void>;
+  sendGuestReply?(caseId: string, body: { text: string; channel?: 'sms' | 'whatsapp' | 'email' | 'ota_message'; rationale?: string }, idempotencyKey: string): Promise<void>;
   takeOverApproval?(approvalId: string, idempotencyKey: string): Promise<void>;
   dispose?(): void;
   askCopilot(caseId: string, input: { text: string } | { command: CopilotCommand }, options?: { idempotencyKey?: string; clientMessageId?: string; signal?: AbortSignal }): AsyncIterable<CopilotStreamEvent>;
@@ -21,7 +23,7 @@ export interface StaffWorkspaceClient {
   subscribe(on: (e: WorkspaceEvent) => void, onLive?: (s: LiveState) => void, onProblem?: (p: Problem) => void): () => void;
 }
 
-export const MOCK_MODE: boolean = Boolean(import.meta.env?.DEV) && import.meta.env?.VITE_STAFF_MOCK === '1';
+export const MOCK_MODE: boolean = import.meta.env?.VITE_STAFF_MOCK === '1';
 
 let mock: StaffWorkspaceClient | undefined;
 let api: StaffWorkspaceClient | undefined;

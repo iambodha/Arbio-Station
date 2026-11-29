@@ -3,11 +3,11 @@ import { useLocation, useNavigate } from 'react-router';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
-import { isProblem, getClient } from '../client';
+import { MOCK_MODE, isProblem, getClient } from '../client';
 import type { CaseQuery, OperationsRow, Page, SortKey } from '../types';
-import { AiStateChip, ConfidenceBar, PriorityChip, SimBadge, SlaCell } from '../ui/chips';
+import { AiStateChip, ConfidenceBar, PriorityChip, SimBadge, SlaCell, formatShortTimestamp } from '../ui/chips';
 import { SheetToolbar, ViewTabs } from './SheetToolbar';
-import { serializeQuery } from './query';
+import { applyQuery, DEFAULT_QUERY, viewCounts } from './query';
 import { useSheetQuery } from './useSheetQuery';
 
 export { useSheetQuery };
@@ -18,16 +18,19 @@ const COLUMNS: { label: string; sort?: SortKey }[] = [
   { label: 'Conf.', sort: 'confidence' }, { label: 'Ch.' }, { label: 'Updated', sort: 'updatedAt' },
 ];
 
-function ago(iso: string, now: Date): string {
-  const m = Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 60_000));
+const EPOCH_DRIFT_MS = 24 * 3_600_000;
+function ago(iso: string, now: Date, demo = false): string {
+  const diff = now.getTime() - Date.parse(iso);
+  if (demo || Math.abs(diff) > EPOCH_DRIFT_MS) return formatShortTimestamp(iso);
+  const m = Math.max(0, Math.round(diff / 60_000));
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const muted = 'text-[var(--ark-text-subtle)]';
 const cell = 'h-[38px] max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap border-b border-[var(--ark-divider)] px-2.5';
 
-export function SheetTable({ rows, selectedId, sort, dir, now, onOpen, onSort }: {
-  rows: OperationsRow[]; selectedId: string | null; sort: SortKey; dir: 'asc' | 'desc'; now: Date;
+export function SheetTable({ rows, selectedId, sort, dir, now, demo = false, onOpen, onSort }: {
+  rows: OperationsRow[]; selectedId: string | null; sort: SortKey; dir: 'asc' | 'desc'; now: Date; demo?: boolean;
   onOpen(caseId: string): void; onSort(key: SortKey): void;
 }) {
   return (
@@ -73,11 +76,11 @@ export function SheetTable({ rows, selectedId, sort, dir, now, onOpen, onSort }:
               <td className={td}><AiStateChip state={r.aiState} reason={r.needsHumanReason} /></td>
               <td className={td}>{r.nextAction}</td>
               <td className={`${td} ${muted}`}>{r.waitingOn ?? '—'}</td>
-              <td className={td}><SlaCell dueAt={r.dueAt} now={now} /></td>
+              <td className={td}><SlaCell dueAt={r.dueAt} now={now} demo={demo} slaRisk={r.slaRisk} /></td>
               <td className={td}>{r.assignee?.initials ?? '—'}</td>
               <td className={td}><ConfidenceBar value={r.confidence} /></td>
               <td className={`${td} ${muted}`}>{cap(r.channel ?? 'unknown')}</td>
-              <td className={`${td} font-mono text-[11px] ${muted}`}>{ago(r.updatedAt, now)}</td>
+              <td className={`${td} font-mono text-[11px] ${muted}`}>{ago(r.updatedAt, now, demo)}</td>
             </tr>
           );
         })}
@@ -107,28 +110,55 @@ export default function OperationsSheet() {
   const navigate = useNavigate();
   const location = useLocation();
   const [page, setPage] = useState<Page<OperationsRow> | null>(null);
+  const [resolvedRows, setResolvedRows] = useState<OperationsRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>((location.state as { selected?: string } | null)?.selected ?? null);
   const centre = useRef(selectedId !== null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const key = serializeQuery(query).toString();
+  const [me, setMe] = useState('');
+  const [demoMode, setDemoMode] = useState(false);
 
   useEffect(() => {
     let stale = false;
     const client = getClient();
-    loadAllPages(q => client.listCases(q), query).then(
-      p => { if (!stale) { setPage(p); setError(null); } },
+    // Fetch the complete pool: server saved views omit new unassigned cases and do not
+    // supply counts. Use the same view predicates for live and mock rows on the web.
+    Promise.all([loadAllPages(q => client.listCases(q), DEFAULT_QUERY), client.me()]).then(
+      ([p, actor]) => {
+        if (stale) return;
+        setPage(p);
+        setMe(actor.id);
+        setDemoMode(actor.session?.runtime.demo === true);
+        setError(null);
+      },
       (e: unknown) => { if (!stale) setError(isProblem(e) ? e.title : 'Could not load cases'); },
     );
     return () => { stale = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the serialised query
-  }, [key, reload]);
+  }, [reload]);
+
+  useEffect(() => {
+    if (!MOCK_MODE && query.view !== 'resolved') return;
+    let stale = false;
+    const client = getClient();
+    loadAllPages(q => client.listCases(q), { ...DEFAULT_QUERY, view: 'resolved' }).then(
+      p => { if (!stale) setResolvedRows(p.data); },
+      () => { /* Keep existing pool if resolved query fails */ },
+    );
+    return () => { stale = true; };
+  }, [query.view, reload]);
 
   useEffect(() => getClient().subscribe(e => { if (e.type === 'rows.changed') setReload(n => n + 1); }), []);
 
-  const rows = useMemo(() => page?.data ?? [], [page]);
   const [now, setNow] = useState(() => new Date());
+  const pool = useMemo(() => {
+    const byId = new Map<string, OperationsRow>();
+    for (const r of page?.data ?? []) byId.set(r.caseId, r);
+    for (const r of resolvedRows) if (!byId.has(r.caseId)) byId.set(r.caseId, r);
+    return [...byId.values()];
+  }, [page, resolvedRows]);
+  const rows = useMemo(() => applyQuery(pool, query, me, now), [pool, query, me, now]);
+  const counts = useMemo(() => viewCounts(pool, query, me, now), [pool, query, me, now]);
   useEffect(() => setNow(new Date()), [page]);
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(t); }, []);
   const index = rows.findIndex(r => r.caseId === selectedId);
@@ -161,16 +191,18 @@ export default function OperationsSheet() {
 
   return (
     <section aria-label="Operations sheet" className="flex min-h-0 flex-1 flex-col">
-      <ViewTabs view={query.view} counts={page?.meta.viewCounts} onChange={view => setQuery({ view })} />
-      <SheetToolbar query={query} rows={rows} onChange={setQuery} searchRef={searchRef} />
+      <ViewTabs view={query.view} counts={page ? counts : undefined} onChange={view => setQuery({ view })} />
+      <SheetToolbar query={query} rows={pool} onChange={setQuery} searchRef={searchRef} />
       <div className="min-h-0 flex-1 overflow-auto">
         {error ? <ErrorState message={error} onRetry={() => setReload(n => n + 1)} />
           : !page ? <Loading />
           : rows.length === 0 ? (
             query.view === 'needs_me'
-              ? <EmptyState title="Nothing here. Station is handling everything in this view." />
-              : <EmptyState title="No cases match." body="Try another view or clear the filters." />
-          ) : <SheetTable rows={rows} selectedId={current?.caseId ?? null} sort={query.sort} dir={query.dir} now={now} onOpen={open} onSort={onSort} />}
+              ? <EmptyState title="No cases need your attention." body="Check All open for every open case or AI managing for Station’s active work." />
+              : query.view === 'resolved'
+                ? <EmptyState title="No resolved cases match." body="Completed, cancelled, and failed cases appear here." />
+                : <EmptyState title="No cases match." body="Try another view or clear the filters." />
+          ) : <SheetTable rows={rows} selectedId={current?.caseId ?? null} sort={query.sort} dir={query.dir} now={now} demo={demoMode} onOpen={open} onSort={onSort} />}
       </div>
     </section>
   );

@@ -115,6 +115,16 @@ describe('fetch SSE framing and recovery', () => {
     expect(String(fetcher.mock.calls[0]![0])).toBe(`/v1/cases/${F.caseId}/events`);
     off(); client.dispose?.();
   });
+  it('marks the connection live immediately on 200 OK even before the first domain frame arrives', async () => {
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new ReadableStream({ start(controller) {
+      init?.signal?.addEventListener('abort', () => controller.error(new Error('Aborted')), { once: true });
+    } }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    const client = createApiClient({ fetch: fetcher });
+    const onLive = vi.fn();
+    const off = client.subscribe(() => {}, onLive);
+    await vi.waitFor(() => expect(onLive).toHaveBeenLastCalledWith('live'));
+    off(); client.dispose?.();
+  });
   it('reports a 501 stream endpoint explicitly instead of just a generic stale badge', async () => {
     const client = createApiClient({ fetch: vi.fn().mockResolvedValue(F.json({ type: 'not_implemented', status: 501, title: 'Not implemented', requestId: 'request-0001' }, 501)) });
     const onProblem = vi.fn(); const onLive = vi.fn();

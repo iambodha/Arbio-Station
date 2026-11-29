@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet } from 'react-router';
 import { Button } from '../ui/Button';
 import { Divider } from '../ui/Divider';
@@ -6,19 +6,37 @@ import { ErrorState } from '../ui/ErrorState';
 import { Loading } from '../ui/Loading';
 import { StatusDot } from '../ui/StatusDot';
 import { TextLink } from '../ui/TextLink';
-import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLead, staff } from './api';
+import { DEMO_PRESETS, berlinLocalToIso, errorCode, errorStatus, errorText, isLead, signOutStaff, staff } from './api';
 import { MOCK_MODE, getClient, resetClient, isProblem } from './client';
 import type { LiveState } from './types';
 
-type Session = { context?: import('./types').Actor['session']; name: string; initials: string; lead: boolean; demoMode: boolean };
+export type Session = { context?: import('./types').Actor['session']; name: string; initials: string; lead: boolean; demoMode: boolean };
 const SessionCtx = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionCtx)!;
+export const useOptionalSession = () => useContext(SessionCtx);
 
-type Gate = { step: 'loading' } | { step: 'unavailable'; message: string } | { step: 'login' } | { step: 'totp' } | { step: 'mfa_setup' } | { step: 'in'; session: Session };
+type Gate =
+  | { step: 'loading' }
+  | { step: 'unavailable'; message: string }
+  | { step: 'forbidden'; message: string }
+  | { step: 'login' }
+  | { step: 'totp' }
+  | { step: 'mfa_setup' }
+  | { step: 'in'; session: Session };
 
-/** /staff/*: session guard (me() → 401/403 → Login), then the staff frame. */
+export function formatGuestLinkUrl(origin: string, reservationId: string, token: string): string {
+  return `${origin.replace(/\/$/, '')}/s/${encodeURIComponent(reservationId)}#t=${encodeURIComponent(token)}`;
+}
+
+/** /staff/*: session guard (me() → 401 → Login, 403 → Access denied with Sign out), then the staff frame. */
 export default function StaffApp() {
   const [gate, setGate] = useState<Gate>({ step: 'loading' });
+  const signOut = useCallback(() => {
+    void signOutStaff().finally(() => {
+      resetClient();
+      setGate({ step: 'login' });
+    });
+  }, []);
   const check = useCallback(async () => {
     if (MOCK_MODE) {
       const a = await getClient().me();
@@ -30,19 +48,61 @@ export default function StaffApp() {
       const actor = a.session?.actor;
       setGate({ step: 'in', session: { context: a.session, name: a.name, initials: a.initials, lead: actor?.kind === 'staff' && isLead(actor.roles), demoMode: a.session?.runtime.demo === true } });
     } catch (e) {
-      if (isProblem(e) && e.status !== 401 && e.status !== 403) { setGate({ step: 'unavailable', message: e.title }); return; }
-      setGate((isProblem(e) && e.type === 'mfa_setup_required') || errorCode(e) === 'MFA_SETUP_REQUIRED' ? { step: 'mfa_setup' } : { step: 'login' });
+      if ((isProblem(e) && e.type === 'mfa_setup_required') || errorCode(e) === 'MFA_SETUP_REQUIRED') {
+        setGate({ step: 'mfa_setup' });
+        return;
+      }
+      if ((isProblem(e) && e.status === 403) || errorStatus(e) === 403) {
+        const msg = isProblem(e) ? (e.detail || e.title) : errorText(e);
+        setGate({ step: 'forbidden', message: msg || 'Your account does not have staff access.' });
+        return;
+      }
+      if (isProblem(e) && e.status !== 401) {
+        setGate({ step: 'unavailable', message: e.title });
+        return;
+      }
+      setGate({ step: 'login' });
     }
   }, []);
-  useEffect(() => { void check(); const invalid = () => setGate({ step: 'login' }); window.addEventListener('staff-session-invalidated', invalid); return () => { window.removeEventListener('staff-session-invalidated', invalid); resetClient(); }; }, [check]);
+  useEffect(() => {
+    void check();
+    const invalid = () => setGate({ step: 'login' });
+    window.addEventListener('staff-session-invalidated', invalid);
+    return () => {
+      window.removeEventListener('staff-session-invalidated', invalid);
+      resetClient();
+    };
+  }, [check]);
   useEffect(() => { document.title = 'Staff · Arbio'; }, []);
 
   if (gate.step === 'unavailable') return <Centre><ErrorState message={gate.message} onRetry={() => void check()} /></Centre>;
   if (gate.step === 'loading') return <Centre><Loading /></Centre>;
   if (gate.step === 'login') return <Login onDone={r => (r ? setGate({ step: 'totp' }) : void check())} />;
   if (gate.step === 'totp') return <Totp onDone={() => void check()} onBack={() => setGate({ step: 'login' })} />;
-  if (gate.step === 'mfa_setup') return <Centre><h1 className="ark-t-display-32">Two-factor setup needed</h1><p className="ark-t-display-16 text-[var(--ark-text-subtle)]">Your account has no authenticator yet. Ask a lead to set it up, then sign in again.</p><TextLink onClick={() => void staff.auth.signOut().finally(() => { resetClient(); setGate({ step: 'login' }); })}>Sign out</TextLink></Centre>;
-  return <SessionCtx.Provider value={gate.session}><Frame onSignOut={() => void staff.auth.signOut().finally(() => { resetClient(); setGate({ step: 'login' }); })} /></SessionCtx.Provider>;
+  if (gate.step === 'mfa_setup') {
+    return (
+      <Centre>
+        <h1 className="ark-t-display-32">Two-factor setup needed</h1>
+        <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">Your account has no authenticator yet. Ask a lead to set it up, then sign in again.</p>
+        <TextLink onClick={signOut}>Sign out</TextLink>
+      </Centre>
+    );
+  }
+  if (gate.step === 'forbidden') {
+    return (
+      <Centre>
+        <h1 className="ark-t-display-32">Access denied</h1>
+        <p role="alert" className="ark-t-display-16 text-[var(--ark-text-subtle)]">
+          {gate.message}
+        </p>
+        <p className="ark-t-display-14 text-[var(--ark-text-subtle)]">
+          You are signed in with an account that lacks staff permissions. Sign out to switch to a provisioned staff account.
+        </p>
+        <div><Button variant="outline" onClick={signOut}>Sign out</Button></div>
+      </Centre>
+    );
+  }
+  return <SessionCtx.Provider value={gate.session}><Frame onSignOut={signOut} /></SessionCtx.Provider>;
 }
 
 function Centre({ children }: { children: ReactNode }) {
@@ -110,6 +170,25 @@ function LiveIndicator() {
 
 function Frame({ onSignOut }: { onSignOut(): void }) {
   const { name, initials, lead, demoMode } = useSession();
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) setToolsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onOutside, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [toolsOpen]);
+
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--ark-background)] text-[var(--ark-text-default)]">
       <header className="ark-t-display-14 flex h-12 shrink-0 items-center gap-4 border-b border-[var(--ark-divider-medium)] px-4">
@@ -119,12 +198,14 @@ function Frame({ onSignOut }: { onSignOut(): void }) {
         <span className="flex-1" />
         <LiveIndicator />
         {!MOCK_MODE && (
-          <details className="relative">
-            <summary className="ark-focusable cursor-pointer list-none rounded-sm px-2 text-[var(--ark-text-subtle)]" aria-label="More tools">⋯</summary>
-            <div className="absolute right-0 top-8 z-10 w-[min(560px,90vw)] rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] p-4 shadow-lg">
-              {demoMode && lead && <DemoBar />}
-              <GuestLinkTool />
-            </div>
+          <details ref={toolsRef} open={toolsOpen} className="relative">
+            <summary onClick={e => { e.preventDefault(); setToolsOpen(o => !o); }} className="ark-focusable cursor-pointer list-none rounded-sm px-2 text-[var(--ark-text-subtle)]" aria-label="More tools">⋯</summary>
+            {toolsOpen && (
+              <div className="absolute right-0 top-8 z-10 w-[min(560px,90vw)] rounded-lg border border-[var(--ark-divider-medium)] bg-[var(--ark-background)] p-4 shadow-lg">
+                {demoMode && lead && <DemoBar />}
+                <GuestLinkTool />
+              </div>
+            )}
           </details>
         )}
         <span title={name} aria-label={name} className="grid h-[26px] w-[26px] place-items-center rounded-full bg-[var(--ark-background-tint)] text-[11px]">{initials}</span>
@@ -165,7 +246,7 @@ export function GuestLinkTool({ reservationId: fixed }: { reservationId?: string
   const issue = (e?: FormEvent) => {
     e?.preventDefault(); setError(null); setLink(null);
     const r = rid.trim();
-    staff.guestLink(r).then(({ token }) => setLink(`${location.origin}/s/${encodeURIComponent(r)}#t=${encodeURIComponent(token)}`), (err: unknown) => setError(errorText(err)));
+    staff.guestLink(r).then(({ token }) => setLink(formatGuestLinkUrl(location.origin, r, token)), (err: unknown) => setError(errorText(err)));
   };
   if (!open) return <p className="ark-t-display-14 mb-6"><TextLink muted onClick={() => (fixed ? (setOpen(true), issue()) : setOpen(true))}>Guest link{fixed ? ` for ${fixed}` : ''}</TextLink></p>;
   return (

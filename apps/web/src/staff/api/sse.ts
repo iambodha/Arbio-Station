@@ -73,6 +73,9 @@ export async function* stream<T extends z.ZodType>(http: Http, id: string, schem
         if (!response.body || !response.headers.get('Content-Type')?.includes('text/event-stream')) throw { ...problem(502, 'Invalid event stream'), type: 'stream_protocol_error' };
         if (connected) options.onReconnect?.();
         connected = true;
+        lastActivity = Date.now();
+        failures = 0;
+        options.onLive?.('live');
         reader = response.body.getReader();
         const decoder = new TextDecoder();
         const parser = new SseParser();

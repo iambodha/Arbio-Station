@@ -61,4 +61,38 @@ describe('WorkspaceView with real panels', () => {
     expect(html).toContain('id="ev-E1"');
     expect(html).toMatch(/<button[^>]*>E1<\/button>/);
   });
+
+  it('renders Historical context, Internal note box, and state-appropriate lifecycle buttons', () => {
+    const withHistory: WS = {
+      ...base,
+      historicalResolutions: [{
+        sourceId: 'src-case-0877',
+        resolutionId: 'res-0877',
+        category: 'access',
+        objectLabel: 'Smart lock',
+        symptom: 'Low battery',
+        summary: 'Swapped AA lithium pack before arrival.',
+        attemptedActions: ['Dispatch technician'],
+        outcome: 'resolved',
+        verified: true,
+        occurredAt: '2026-11-07T22:40:00+01:00',
+        timeToResolveMinutes: 40,
+        cost: '€85.00',
+        score: 0.91,
+        relevanceReason: 'Same lock model',
+      }],
+    };
+    const openHtml = render({ onAddNote: () => {} }, withHistory);
+    expect(openHtml).toContain('Similar past resolutions');
+    expect(openHtml).toContain('Swapped AA lithium pack before arrival.');
+    expect(openHtml).toContain('aria-label="Internal note"');
+    expect(openHtml).toContain('>Confirm fix<');
+    expect(openHtml).toContain('>Cancel case<');
+    expect(openHtml).not.toContain('>Reopen case<');
+
+    const resolvedWs: WS = { ...base, allowedCommands: [], row: { ...base.row, caseState: 'resolved', aiState: 'done' } };
+    const resolvedHtml = render({}, resolvedWs);
+    expect(resolvedHtml).toContain('>Reopen case<');
+    expect(resolvedHtml).not.toContain('>Confirm fix<');
+  });
 });

@@ -16,15 +16,16 @@ export interface Actor { id: string; name: string; initials: string; session?: z
 export interface OperationsRow {
   caseId: string; ref: string; title: string; property: string; guestInitials: string | null;
   priority: Priority; caseState: CaseState; aiState: AiState; needsHumanReason: NeedsHumanReason | null;
-  nextAction: string; waitingOn: WaitingOn; dueAt: string | null; assignee: Actor | null;
+  nextAction: string; nextActionActor?: 'agent' | 'staff' | 'guest' | 'external' | null; agentMode?: 'autonomous' | 'assist' | 'paused'; category?: string;
+  waitingOn: WaitingOn; dueAt: string | null; assignee: Actor | null;
   confidence: number | null; propertyId?: string | null; version?: number; slaRisk?: string; channel: Channel; updatedAt: string; pendingApprovals: number; runtimeMode: RuntimeMode;
 }
 
-export type ViewId = 'needs_me' | 'ai_managing' | 'waiting' | 'sla_risk' | 'all';
+export type ViewId = 'needs_me' | 'ai_managing' | 'waiting' | 'sla_risk' | 'all' | 'resolved';
 export type SortKey = 'priority' | 'dueAt' | 'updatedAt' | 'confidence' | 'property' | 'title';
 export interface CaseQuery {
   view: ViewId; search: string; sort: SortKey; dir: 'asc' | 'desc';
-  filters: { property: string[]; priority: Priority[]; aiState: AiState[]; assignee: string[] /* actor ids or 'unassigned' */ };
+  filters: { property: string[]; priority: Priority[]; aiState: AiState[]; assignee: string[] /* actor ids or 'unassigned' */; state?: CaseState[]; category?: string[] };
   cursor: string | null;
 }
 export interface Page<T> { data: T[]; meta: { nextCursor: string | null; total?: number; viewCounts?: Partial<Record<ViewId, number>>; limit?: number; hasMore?: boolean } }
@@ -43,15 +44,26 @@ export interface ApprovalCard {
   canTakeOver?: boolean; actionId?: string; actionInput?: Record<string, unknown>; preview?: string; requiredApprover?: string;
   allowedDecisions: Decision[]; editableFields: EditableField[]; outcome: string | null; lifecycle: ActionLifecycle;
 }
-export interface PlanStep { id: string; label: string; status: 'done' | 'current' | 'todo'; at: string | null; note: string | null }
+export interface PlanStep { id: string; label: string; status: 'done' | 'current' | 'todo'; at: string | null; note: string | null; evidenceIds?: string[]; detail?: string | null }
+export interface HistoricalResolution {
+  sourceId: string; resolutionId: string | null; category: string; objectLabel: string | null; symptom: string;
+  summary: string; attemptedActions: string[]; outcome: 'resolved' | 'not_resolved' | 'unknown';
+  verified: boolean; occurredAt: string; timeToResolveMinutes: number | null; cost: string | null;
+  score: number; relevanceReason: string;
+}
 export interface ConversationTurn { id: string; at: string; speaker: 'guest' | 'station' | 'staff' | 'system'; channel: Channel; text: string; originalText: string | null; language: string | null }
 export type TimelineKind = 'state' | 'tool' | 'receipt' | 'approval' | 'message' | 'signal' | 'note';
 export interface TimelineEvent { id: string; at: string; kind: TimelineKind; tone: 'neutral' | 'ai' | 'guest' | 'ok' | 'warn' | 'danger'; label: string; actor: string; detail: string | null; turn: ConversationTurn | null }
-export type CaseCommand = 'claim' | 'release' | 'escalate' | 'takeOver' | 'handBack';
+export type CaseCommand = 'claim' | 'release' | 'escalate' | 'takeOver' | 'handBack' | 'confirmFix' | 'cancel' | 'reopen';
+export interface CaseCommandBody {
+  reason?: string; detail?: string; mode?: 'autonomous' | 'assist';
+  method?: 'staff_verification' | 'provider_confirmation' | 'guest_confirmation' | 'human_override';
+  summary?: string; problemId?: string; duplicateOfCaseId?: string; note?: string;
+}
 export interface CaseWorkspace {
   authoritative?: ContractWorkspace;
-  row: OperationsRow; brief: string /* may contain [E1] citations */; briefAt: string | null; plan: PlanStep[];
-  approvals: ApprovalCard[]; timeline: TimelineEvent[]; evidence: EvidenceSource[];
+  row: OperationsRow; brief: string /* may contain [E1] citations */; briefAt: string | null; plan: PlanStep[]; planSummary?: string | null;
+  approvals: ApprovalCard[]; timeline: TimelineEvent[]; evidence: EvidenceSource[]; historicalResolutions?: HistoricalResolution[];
   context: { unit: string; guestName: string; reservationRef: string; stay: string };
   allowedCommands: CaseCommand[]; copilot: CopilotMessage[];
 }
