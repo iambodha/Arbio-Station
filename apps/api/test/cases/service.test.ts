@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import {
   CaseWorkspaceSchema,
   GuestCaseSchema,
@@ -33,9 +32,6 @@ describe('operations services on PostgreSQL/PGlite', () => {
   let seq = 0;
   beforeAll(async () => {
     database = await createTestDatabase();
-    await database.exec(
-      await readFile(new URL('../../src/cases/migrations/0031_cases.sql', import.meta.url), 'utf8'),
-    );
     cases = new CaseService({
       db: database.db,
       now: () => NOW,
@@ -660,12 +656,6 @@ describe('problem membership', () => {
   it('one problem cannot belong to two cases, including across independent writers', async () => {
     const database = await createTestDatabase();
     try {
-      await database.exec(
-        await readFile(
-          new URL('../../src/cases/migrations/0031_cases.sql', import.meta.url),
-          'utf8',
-        ),
-      );
       const cases = new CaseService({ db: database.db });
       const original = fixture(16),
         other = fixture(17);

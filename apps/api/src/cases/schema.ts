@@ -12,7 +12,7 @@ import {
   text,
 } from 'drizzle-orm/pg-core';
 
-/** Owned migration: cases/migrations/0031_cases.sql. W1 registers it in the migration journal. */
+/** Migration: drizzle/0004_cases.sql (drizzle-kit reads this file; see drizzle.config.ts). */
 export const caseSnapshots = pgTable(
   'case_snapshots',
   {
