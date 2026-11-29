@@ -129,9 +129,20 @@ export interface VoiceConnection {
 }
 export interface TranscriptionConnection { sendAudio(frame: AudioInput): void; close(): Promise<void>; }
 export interface TranslationConnection { sendAudio(frame: AudioInput): void; interrupt(): void; close(): Promise<void>; }
+export type VoicePipelineMode = 'gemini_live' | 'gradium';
 export interface ProviderConfig {
   googleApiKey?: string; liveModel: string; supervisorModel: string; translationModel: string;
   decisionModel?: string;
+  /** Feature flag: 'gemini_live' (default) vs 'gradium' (Gradium STT -> Gemini Flash LLM -> Gradium TTS). */
+  voicePipeline?: VoicePipelineMode;
+  /** Gemini Flash model for the Gradium cascaded voice pipeline (falls back to supervisorModel). */
+  gradiumLlmModel?: string;
+  /** Optional Gradium TTS voice_id override for the cascaded voice pipeline. */
+  gradiumVoiceId?: string;
+  /** Feature flag: enables Vonage Video Audio Connector bidirectional PCM16 WebSocket streaming (default false). */
+  vonageAudioConnectorEnabled?: boolean;
+  /** Public wss:// callback endpoint for Vonage Video Audio Connector when enabled. */
+  vonageAudioConnectorWsUrl?: string;
   systemOneBackend?: 'auto' | 'systemone-http' | 'gemini-fast' | 'deterministic';
   systemOneUrl?: string; systemOneApiKey?: string; systemOneModel?: string;
   voiceName?: string; voiceTemperature?: number; liveApiVersion?: 'v1alpha' | 'v1beta';

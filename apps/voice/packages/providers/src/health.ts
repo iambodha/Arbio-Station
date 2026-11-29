@@ -33,16 +33,36 @@ export function getProviderHealth(config: ProviderConfig): ProviderHealth[] {
   const hasGradiumKey = nonEmpty(config.gradiumApiKey);
   const gradiumCheck = validateGradiumConfig(config);
 
-  const voiceConfigured = hasGoogleKey && hasLiveModel;
-  const voiceHealth: ProviderHealth = {
-    id: 'gemini-voice',
-    label: 'Gemini Live Voice',
-    configured: voiceConfigured,
-    state: voiceConfigured ? 'ready' : 'unconfigured',
-    detail: voiceConfigured
-      ? `Model ${config.liveModel.trim()} configured (multilingual native audio; not live-verified)`
-      : 'Missing googleApiKey or liveModel',
-  };
+  const useGradiumPipeline = config.voicePipeline === 'gradium';
+  const voiceConfigured = useGradiumPipeline
+    ? hasGradiumKey && gradiumCheck.validUrl && hasGoogleKey
+    : hasGoogleKey && hasLiveModel;
+  const flashModel = nonEmpty(config.gradiumLlmModel)
+    ? config.gradiumLlmModel.trim()
+    : nonEmpty(config.supervisorModel)
+      ? config.supervisorModel.trim()
+      : 'gemini-2.5-flash';
+  const voiceHealth: ProviderHealth = useGradiumPipeline
+    ? {
+        id: 'gradium-voice',
+        label: 'Gradium Cascaded Voice (STT -> Flash -> TTS)',
+        configured: voiceConfigured,
+        state: !gradiumCheck.validUrl ? 'failed' : voiceConfigured ? 'ready' : 'unconfigured',
+        detail: !gradiumCheck.validUrl
+          ? gradiumCheck.urlError
+          : voiceConfigured
+            ? `Gradium STT + ${flashModel} + Gradium TTS (24kHz PCM16) configured (not live-verified)`
+            : 'Missing gradiumApiKey or googleApiKey for Gradium voice pipeline',
+      }
+    : {
+        id: 'gemini-voice',
+        label: 'Gemini Live Voice',
+        configured: voiceConfigured,
+        state: voiceConfigured ? 'ready' : 'unconfigured',
+        detail: voiceConfigured
+          ? `Model ${config.liveModel.trim()} configured (multilingual native audio; not live-verified)`
+          : 'Missing googleApiKey or liveModel',
+      };
 
   const supervisorConfigured = hasGoogleKey && hasSupervisorModel;
   const supervisorHealth: ProviderHealth = {
@@ -115,13 +135,16 @@ export function getProviderHealth(config: ProviderConfig): ProviderHealth[] {
   const validPemKey = normalizePemPrivateKey(config.vonagePrivateKey);
   let vonageHealth: ProviderHealth;
   if (hasVonageAppId && validPemKey) {
+    const connectorReady =
+      config.vonageAudioConnectorEnabled === true && nonEmpty(config.vonageAudioConnectorWsUrl);
     vonageHealth = {
       id: 'vonage-room',
       label: 'Vonage Audio Room',
       configured: true,
       state: 'ready',
-      detail:
-        'Vonage Video room/token configured (browser room transport; raw mic PCM streams over app WS, no public Audio Connector claimed)',
+      detail: connectorReady
+        ? 'Vonage Video room/token + bidirectional Audio Connector (24kHz/16kHz PCM16 WebSocket) configured (not live-verified)'
+        : 'Vonage Video room/token configured (browser room transport; raw mic PCM streams over app WS, Audio Connector flag off)',
     };
   } else if (hasRawVonageKey && !validPemKey) {
     vonageHealth = {

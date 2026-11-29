@@ -12,6 +12,26 @@ export {
   type VoiceTimingMetric,
 } from './voice.js';
 export {
+  DEFAULT_GRADIUM_LLM_MODEL,
+  computePcm16Rms,
+  connectGradiumVoicePipeline,
+  type GradiumLlmGenAIClientLike,
+  type GradiumLlmStreamChunk,
+  type GradiumPipelineMetric,
+  type GradiumVoicePipelineDeps,
+} from './gradium-voice.js';
+export {
+  SentenceChunker,
+  connectGradiumTts,
+  resolveGradiumTtsVoiceId,
+  sanitizeForSpokenTts,
+  type GradiumTtsCallbacks,
+  type GradiumTtsDeps,
+  type GradiumTtsOptions,
+  type GradiumTtsStream,
+  type SentenceChunkerOptions,
+} from './tts.js';
+export {
   connectTranscription,
   type TranscriptionAdapterDeps,
   type TranscriptionOptions,
@@ -31,9 +51,14 @@ export {
   type SupervisorGenAIClientLike,
 } from './supervisor.js';
 export {
+  connectVonageAudioStream,
   createVonageRoom,
   createVonageToken,
+  disconnectVonageAudioStream,
   type VonageAdapterDeps,
+  type VonageAudioConnectorRate,
+  type VonageAudioStreamOptions,
+  type VonageAudioStreamResult,
   type VonageVideoClientLike,
 } from './vonage.js';
 export {

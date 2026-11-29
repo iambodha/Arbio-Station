@@ -102,14 +102,15 @@ All four Vonage 2FA operations are first-class entries in [`packages/contracts/s
 
 ---
 
-## 5. Second Vonage API: Vonage Video Rooms (`apps/voice`)
+## 5. Second Vonage API: Vonage Video Rooms & Bidirectional Audio Connector (`apps/voice`)
 
-In addition to **Verify API v2**, Station integrates the **Vonage Video API** (`apps/voice/packages/providers/src/vonage.ts`) for live guest ↔ staff handover calls:
+In addition to **Verify API v2**, Station integrates the **Vonage Video API** (`apps/voice/packages/providers/src/vonage.ts` and `apps/voice/apps/server/src/vonage-audio-bridge.ts`) for both live guest ↔ staff handover rooms and high-efficiency server-to-server AI audio streaming:
 
-- `createVonageRoom(config)` creates routed Vonage Video sessions via `@vonage/server-sdk` (manual archiving, no silent recording).
-- `createVonageToken(config, sessionId, role)` mints short-lived (1-hour) tokens scoped to the session and participant role (`guest`, `human` → `publisher`; `operator` → `moderator`), with metadata carrying only `{ role }`.
-- Credentials are issued exclusively over the authenticated WebSocket and never written to call transcripts or exports.
-- When Vonage Video is requested without credentials configured, the server falls back to local WebRTC with a visible operator notice — never silently.
+- **Routed Audio Rooms & Scoped Tokens:** `createVonageRoom(config)` creates routed Vonage Video sessions via `@vonage/server-sdk` (manual archiving, no silent recording); `createVonageToken(config, sessionId, role)` mints 1-hour tokens scoped strictly to `{ role }` (`publisher` for `guest`/`human`, `moderator` for `operator`), issued only over authenticated WebSockets and never written to transcripts or exports.
+- **Bidirectional 24 kHz Audio Connector Bridge (Feature-Flagged via `VONAGE_AUDIO_CONNECTOR_ENABLED`):**
+  - `connectVonageAudioStream()` & `disconnectVonageAudioStream()` invoke `@vonage/server-sdk`'s `video.connectToWebsocket` / `video.disconnectWebsocket` with SSRF-validated `wss://` endpoints, `8s`/`5s` bounded timeouts, and native **24,000 Hz bidirectional PCM16** (`AudioRate['24KHZ']`) matching Gradium ASR and Gradium TTS (`pcm_24000`) with **zero sample-rate conversion**.
+  - [`VonageAudioBridge`](../../apps/voice/apps/server/src/vonage-audio-bridge.ts) (`/api/vonage/audio/:sessionId`) verifies a per-session 256-bit random capability token (`x-vonage-bridge-token`) using SHA-256 + `crypto.timingSafeEqual`, coalesces four 20 ms inbound raw binary PCM16 frames (960 B × 4 = 3,840 B) into Gradium's exact 80 ms frame cadence, paces outbound synthesized audio back as 20 ms binary frames (auto-resampling cleanly if Vonage negotiates 16 kHz), and emits Vonage's `{"event":"websocket:clear"}` control frame immediately on barge-in or AI → human handover.
+  - Defaults to `VONAGE_AUDIO_CONNECTOR_ENABLED=false` so standard browser room transport (`VonageOriginals`) and local WebRTC fallback remain 100% untouched unless explicitly enabled.
 
 ---
 

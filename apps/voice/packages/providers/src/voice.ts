@@ -44,6 +44,7 @@ import {
   sanitizeErrorMessage,
   toSafeErrorPayload,
 } from './sanitize.js';
+import { connectGradiumVoicePipeline } from './gradium-voice.js';
 
 const MAX_VOICE_QUEUE_FRAMES = 64;
 const MAX_VOICE_QUEUE_BYTES = 512_000;
@@ -663,6 +664,13 @@ export async function connectVoice(
   callbacks: ProviderCallbacks,
   deps?: VoiceAdapterDeps
 ): Promise<VoiceConnection> {
+  // Feature flag switch: default ('gemini_live' / unset) executes Gemini Live untouched.
+  // Setting VOICE_PIPELINE_MODE=gradium (or GRADIUM_VOICE_PIPELINE_ENABLED=true) routes into
+  // the cascaded Gradium STT -> Gemini Flash Streaming LLM -> Gradium Streaming TTS pipeline.
+  if (config.voicePipeline === 'gradium') {
+    return connectGradiumVoicePipeline(config, language, modeEpoch, callbacks);
+  }
+
   const emitHealth = (
     state: ProviderHealth['state'],
     configured: boolean,

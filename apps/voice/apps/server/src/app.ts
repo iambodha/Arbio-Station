@@ -16,6 +16,7 @@ import { can, isSafeId, parseBearer, randomId, SessionError, type Permission, ty
 import { clientKey, hostGuard, originAllowed, originGuard, rateLimit, RateLimiter, type OriginPolicy } from './guards';
 import { type PacingClock, SocketHub } from './socket';
 import type { CentralRelay } from './central/relay';
+import type { VonageAudioBridge } from './vonage-audio-bridge';
 
 export interface AppOptions {
   controller: SessionController;
@@ -29,6 +30,8 @@ export interface AppOptions {
   central?: CentralRelay;
   /** Optional bearer secret allowing operator session creation when `central` is configured. */
   operatorToken?: string;
+  /** Optional feature-flagged Vonage Video Audio Connector bidirectional PCM16 bridge. */
+  vonageAudioBridge?: VonageAudioBridge;
 }
 
 export interface ArbioStationServer {
@@ -276,6 +279,10 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
         throw error;
       }
       const guestSession = controller.snapshot(created.session.id, 'guest');
+      const createdRecord = controller.store.get(created.session.id);
+      if (options.vonageAudioBridge && createdRecord?.transport === 'vonage' && createdRecord.vonageSessionId) {
+        void options.vonageAudioBridge.connectRoom(created.session.id, createdRecord.vonageSessionId);
+      }
       // Guest/operator split: the guest app gets only its own token and link, never human/operator ones.
       res.status(201).json({
         session: guestSession,
@@ -291,6 +298,10 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
       ...parsed.data,
       ...(parsed.data.unitId !== undefined ? { unitId: resolveCanonicalUnitId(parsed.data.unitId) } : {})
     });
+    const createdRecord = controller.store.get(created.session.id);
+    if (options.vonageAudioBridge && createdRecord?.transport === 'vonage' && createdRecord.vonageSessionId) {
+      void options.vonageAudioBridge.connectRoom(created.session.id, createdRecord.vonageSessionId);
+    }
     res.status(201).json(created);
   });
 
@@ -439,7 +450,14 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
   });
 
   const hub = new SocketHub({ controller, policy, warn, ...(options.authTimeoutMs ? { authTimeoutMs: options.authTimeoutMs } : {}), ...(options.pacingClock ? { pacingClock: options.pacingClock } : {}) });
-  server.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  const vonageBridge = options.vonageAudioBridge;
+  server.on('upgrade', (req, socket, head) => {
+    if (vonageBridge?.matchesPath(req.url)) {
+      vonageBridge.handleUpgrade(req, socket, head);
+      return;
+    }
+    hub.handleUpgrade(req, socket, head);
+  });
 
   let closing: Promise<void> | null = null;
   return {
@@ -447,6 +465,7 @@ export function createArbioStationServer(options: AppOptions): ArbioStationServe
     close: () => {
       closing ??= (async () => {
         unsubscribe();
+        vonageBridge?.shutdown();
         hub.shutdown();
         if (central) await central.shutdown().catch(() => undefined);
         await controller.shutdown();

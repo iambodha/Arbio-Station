@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ProviderConfig } from '@arbio-station/voice-contracts';
+import type { ProviderConfig, VoicePipelineMode } from '@arbio-station/voice-contracts';
 import type { ProviderPort } from '@arbio-station/core';
 
 export interface ServerConfig {
@@ -185,6 +185,53 @@ function optionalModelName(value: string | undefined, name: string, pattern = MO
   return raw;
 }
 
+function wssUrlOf(value: string, name: string): string {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new ConfigError(`${name} must be an absolute wss:// URL.`); }
+  if (url.protocol !== 'wss:') throw new ConfigError(`${name} must use wss://.`);
+  if (url.username || url.password) throw new ConfigError(`${name} must not include embedded credentials.`);
+  if (url.search) throw new ConfigError(`${name} must not include a query string.`);
+  if (url.hash) throw new ConfigError(`${name} must not include a URL fragment.`);
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (LOOPBACK.has(host) || host.endsWith('.localhost') || host.endsWith('.local') || isBlockedOutboundHost(host)) {
+    throw new ConfigError(`${name} must target a public host.`);
+  }
+  return url.toString().replace(/\/+$/, '');
+}
+
+const GRADIUM_VOICE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Resolves the voice concierge pipeline feature flag.
+ * Default is ALWAYS 'gemini_live' so existing main behavior stays untouched unless explicitly opted in.
+ */
+function resolveVoicePipelineMode(env: NodeJS.ProcessEnv): VoicePipelineMode | undefined {
+  const rawMode = present(env.VOICE_PIPELINE_MODE)?.toLowerCase();
+  const rawFlag = present(env.GRADIUM_VOICE_PIPELINE_ENABLED)?.toLowerCase();
+  if (rawMode !== undefined && rawMode !== 'gemini_live' && rawMode !== 'gradium') {
+    throw new ConfigError('VOICE_PIPELINE_MODE must be gemini_live or gradium.');
+  }
+  if (rawFlag !== undefined && rawFlag !== 'true' && rawFlag !== 'false') {
+    throw new ConfigError('GRADIUM_VOICE_PIPELINE_ENABLED must be true or false.');
+  }
+  if (rawMode === 'gemini_live' && rawFlag === 'true') {
+    throw new ConfigError('Conflicting VOICE_PIPELINE_MODE=gemini_live and GRADIUM_VOICE_PIPELINE_ENABLED=true.');
+  }
+  if (rawMode === 'gradium' && rawFlag === 'false') {
+    throw new ConfigError('Conflicting VOICE_PIPELINE_MODE=gradium and GRADIUM_VOICE_PIPELINE_ENABLED=false.');
+  }
+  if (rawMode === 'gradium' || rawFlag === 'true') return 'gradium';
+  return undefined;
+}
+
+function optionalBooleanFlag(value: string | undefined, name: string): boolean | undefined {
+  const raw = present(value)?.toLowerCase();
+  if (raw === undefined) return undefined;
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  throw new ConfigError(`${name} must be true or false.`);
+}
+
 export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig, vonagePrivateKey: string | undefined): ProviderConfig {
   const liveModel = modelName(env.GEMINI_LIVE_MODEL, 'GEMINI_LIVE_MODEL', DEFAULT_LIVE_MODEL);
   const provider: ProviderConfig = {
@@ -197,6 +244,21 @@ export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig,
     liveApiVersion: liveApiVersion(env.GEMINI_LIVE_API_VERSION, liveModel),
     publicBaseUrl: originOf(present(env.PUBLIC_BASE_URL) ?? `http://localhost:${config.port}`, 'PUBLIC_BASE_URL')
   };
+  const voicePipeline = resolveVoicePipelineMode(env);
+  if (voicePipeline) provider.voicePipeline = voicePipeline;
+  const gradiumLlmModel = optionalModelName(env.GRADIUM_LLM_MODEL, 'GRADIUM_LLM_MODEL');
+  if (gradiumLlmModel) provider.gradiumLlmModel = gradiumLlmModel;
+  const rawGradiumVoiceId = present(env.GRADIUM_VOICE_ID);
+  if (rawGradiumVoiceId) {
+    if (!GRADIUM_VOICE_ID_PATTERN.test(rawGradiumVoiceId)) {
+      throw new ConfigError('GRADIUM_VOICE_ID has an invalid format.');
+    }
+    provider.gradiumVoiceId = rawGradiumVoiceId;
+  }
+  const vonageAudioConnectorEnabled = optionalBooleanFlag(env.VONAGE_AUDIO_CONNECTOR_ENABLED, 'VONAGE_AUDIO_CONNECTOR_ENABLED');
+  if (vonageAudioConnectorEnabled !== undefined) provider.vonageAudioConnectorEnabled = vonageAudioConnectorEnabled;
+  const rawConnectorUrl = present(env.VONAGE_AUDIO_CONNECTOR_WS_URL);
+  if (rawConnectorUrl) provider.vonageAudioConnectorWsUrl = wssUrlOf(rawConnectorUrl, 'VONAGE_AUDIO_CONNECTOR_WS_URL');
   const decisionModel = optionalModelName(env.GEMINI_DECISION_MODEL, 'GEMINI_DECISION_MODEL');
   if (decisionModel) provider.decisionModel = decisionModel;
   const backend = systemOneBackend(env.SYSTEM_ONE_BACKEND);
@@ -218,8 +280,12 @@ export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig,
 
 /** Configuration presence only. A configured provider has not necessarily passed live validation. */
 export function capabilitiesFrom(config: ProviderConfig): ProviderPort['capabilities'] {
+  const voiceReady =
+    config.voicePipeline === 'gradium'
+      ? Boolean(config.gradiumApiKey && config.googleApiKey)
+      : Boolean(config.googleApiKey);
   return {
-    voice: Boolean(config.googleApiKey),
+    voice: voiceReady,
     supervisor: Boolean(config.googleApiKey),
     transcription: Boolean(config.gradiumApiKey),
     // Native Gradium S2S needs only the Gradium key; Google configuration never selects a translator.

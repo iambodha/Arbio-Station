@@ -8,6 +8,7 @@ import { createCentralApi } from './central/client';
 import { CentralRelay } from './central/relay';
 import { ConfigError, HUMAN_INTERPRETATION, loadServerConfig, providerConfigFrom, readVonagePrivateKey } from './config';
 import { recordingEnabled, SessionRecorder } from './recorder';
+import { VonageAudioBridge } from './vonage-audio-bridge';
 import { bindContext, bindProviders } from './wiring';
 
 /**
@@ -67,12 +68,34 @@ async function main(): Promise<void> {
       })
     : undefined;
 
+  const vonageAudioBridge =
+    providerConfig.vonageAudioConnectorEnabled === true
+      ? new VonageAudioBridge({
+          controller,
+          warn: log,
+          ...(providerConfig.vonageAudioConnectorWsUrl
+            ? {
+                publicWsBaseUrl: providerConfig.vonageAudioConnectorWsUrl,
+                connectRoomStream: (input) =>
+                  providersModule.connectVonageAudioStream(providerConfig, input.vonageSessionId, {
+                    wsUri: input.wsUri,
+                    audioRate: input.audioRate,
+                    headers: input.headers,
+                  }),
+                disconnectRoomStream: (callId) =>
+                  providersModule.disconnectVonageAudioStream(providerConfig, callId),
+              }
+            : {}),
+        })
+      : undefined;
+
   const app = createArbioStationServer({
     controller,
     allowedOrigins: config.allowedOrigins,
     allowedHosts: config.allowedHosts,
     warn: log,
-    ...(central ? { central } : {})
+    ...(central ? { central } : {}),
+    ...(vonageAudioBridge ? { vonageAudioBridge } : {})
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -82,6 +105,8 @@ async function main(): Promise<void> {
   const caps = providers.capabilities;
   log(`listening on http://${config.host}:${config.port}`);
   log(`configured (not live-validated): voice=${caps.voice} transcription=${caps.transcription} translation=${caps.translation} supervisor=${caps.supervisor} vonage=${caps.vonage}`);
+  log(`voice pipeline: ${providerConfig.voicePipeline === 'gradium' ? 'Gradium STT -> Gemini Flash -> Gradium TTS (feature-flagged)' : 'Gemini Live (default)'}`);
+  if (vonageAudioBridge) log('vonage audio connector bridge: enabled (/api/vonage/audio/:sessionId; 24kHz/16kHz bidirectional PCM16)');
   log(`human interpretation: ${HUMAN_INTERPRETATION} only`);
   log(central
     ? 'guest turns: forwarded to the central conversations API (the only authority); voice keeps no tickets'

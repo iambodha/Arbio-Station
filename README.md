@@ -119,7 +119,7 @@ from it: [`docs/api/openapi.yaml`](docs/api/openapi.yaml).
 | Language | TypeScript everywhere, pnpm monorepo, Node 24 (22.7+ supported) |
 | API | Express 5, Drizzle ORM, PostgreSQL (PGlite in-memory for demo/dev), Better Auth + **Vonage Verify API v2 Email 2FA** (feature-flagged via `VONAGE_2FA_ENABLED`, with local TOTP fallback) |
 | Web | React 19, react-router 8, Tailwind 4, Ark design tokens, Vite |
-| Voice | Node WebSocket server, Gemini Live (native audio), Gradium STT and speech-to-speech, **Vonage Video API** rooms |
+| Voice | Node WebSocket server, Gemini Live (default native audio) + feature-flagged **Gradium Full Voice Pipeline** (Gradium STT → Gemini Flash → Gradium TTS), Gradium S2S human interpretation, **Vonage Video API** rooms & bidirectional Audio Connector |
 | AI | Gemini through a provider-agnostic LLM gateway with a per-task model policy (OpenAI optional as fallback) |
 | Quality | Vitest, Biome, GitHub Actions CI, a pre-commit gate, Aikido Zen runtime firewall & diff scans on every merge |
 
@@ -156,7 +156,8 @@ Every critical 2FA attack vector and operational edge case is mitigated in code 
 - **Cryptographic context binding & anti-hijacking:** Challenge state is keyed by `HMAC-SHA256(BETTER_AUTH_SECRET, flow:key:userId)` and bound to `SHA-256(clientIp)` verified via `crypto.timingSafeEqual`. Cross-user replay or mid-challenge IP switching rejects with `401` and actively cancels the Vonage `request_id`.
 - **NIST SP 800-63B cross-factor lockout & credit protection:** Layered per-IP rate limiting (`10/min`), Better Auth burst limiting (`3/10s`), **60-second resend cooldown** (`429 OTP_RESEND_COOLDOWN`), **max 3 sends per login challenge**, **max 3 wrong attempts per PIN**, and **shared cross-factor lockout** (10 consecutive failures across TOTP + Vonage Email lock the account for 15 minutes and block `/send` before spending Vonage credits).
 - **Bounded timeouts, key hygiene & strict domain guards:** Every Vonage HTTP call enforces explicit timeouts (`8s` send/check, `5s` cancel) with guaranteed timer cleanup and `503 adapter_unavailable` RFC 9457 errors on outage; PEM file reads reject NUL bytes, restrict filenames to `.key`/`.pem`, use a single TOCTOU-free file descriptor bounded to `<= 16 KiB`, and validate PEM structure before SDK init; all errors pass through [`redactString()`](apps/api/src/logging/redact.ts); RFC 2606/6761 reserved domains (`.test`, `.example`, `.invalid`, `.localhost`) are rejected with `422 UNROUTABLE_RECIPIENT`; and the React 19 UI triggers initial send inside the submit transition so StrictMode never double-sends.
-- **Second Vonage API (Video Rooms):** [`apps/voice/packages/providers/src/vonage.ts`](apps/voice/packages/providers/src/vonage.ts) creates routed Vonage Video sessions and per-role scoped tokens for live guest ↔ human call handovers with honest fallback notices if unconfigured.
+- **Second Vonage API (Video Rooms & Bidirectional Audio Connector):** [`apps/voice/packages/providers/src/vonage.ts`](apps/voice/packages/providers/src/vonage.ts) and [`vonage-audio-bridge.ts`](apps/voice/apps/server/src/vonage-audio-bridge.ts) power routed Vonage Video handover rooms with per-role scoped tokens plus an opt-in (`VONAGE_AUDIO_CONNECTOR_ENABLED=true`) **24 kHz bidirectional raw binary PCM16 Audio Connector bridge** (`connectToWebsocket` + `websocket:clear` barge-in flush) that pairs natively with Gradium ASR/TTS at 24 kHz with zero resampling.
+- **Feature-Flagged Full Gradium Voice Concierge (`VOICE_PIPELINE_MODE=gradium`):** While **Gemini Live** stays the zero-regression default on `main`, flipping `VOICE_PIPELINE_MODE=gradium` (or `GRADIUM_VOICE_PIPELINE_ENABLED=true`) activates the complete **Gradium Streaming ASR → Gemini Flash Streaming LLM (with real tool calling) → Incremental `SentenceChunker` → Gradium Streaming TTS (`pcm_24000`)** pipeline ([`gradium-voice.ts`](apps/voice/packages/providers/src/gradium-voice.ts), [`tts.ts`](apps/voice/packages/providers/src/tts.ts)), complete with sub-turn parallel audio streaming, dual-signal barge-in, dynamic multilingual voice switching (`en/de/fr/it`), and full documentation in **[docs/integrations/GRADIUM.md](docs/integrations/GRADIUM.md)**.
 
 ## Repository map
 
@@ -249,7 +250,9 @@ Full walkthrough: [`docs/dev/golden-path.md`](docs/dev/golden-path.md).
 | `LLM_PROVIDER` / `LLM_FALLBACK_PROVIDER` | api | `gemini` (default) · `openai` · `none` |
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `GEMINI_MODEL`, `GEMINI_FAST_MODEL` | api | Central planner, turn interpretation and copilot. Defaults: `gemini-2.5-pro` (reasoning) and `gemini-2.5-flash` (fast). |
 | `GOOGLE_API_KEY`, `GEMINI_LIVE_MODEL`, `GEMINI_SUPERVISOR_MODEL`, `GEMINI_DECISION_MODEL`, `GEMINI_VOICE_NAME` | voice | Realtime voice. Defaults: `gemini-3.8-live`, supervisor `gemini-3.5-flash`, voice `Puck`. |
-| `GRADIUM_API_KEY`, `GRADIUM_API_URL` | voice | Streaming STT (`/api/speech/asr`) and speech-to-speech interpretation (`/api/speech/s2s`). |
+| `GRADIUM_API_KEY`, `GRADIUM_API_URL` | voice | Streaming STT (`/api/speech/asr`), Streaming TTS (`/api/speech/tts`), and native speech-to-speech interpretation (`/api/speech/s2s`). |
+| `VOICE_PIPELINE_MODE`, `GRADIUM_VOICE_PIPELINE_ENABLED`, `GRADIUM_LLM_MODEL`, `GRADIUM_VOICE_ID` | voice | Feature flag: `gemini_live` (default) · `gradium` (full **Gradium STT → Gemini Flash → Gradium TTS** voice concierge pipeline). |
+| `VONAGE_AUDIO_CONNECTOR_ENABLED`, `VONAGE_AUDIO_CONNECTOR_WS_URL` | voice | Optional (`false` default): enables bidirectional 24 kHz/16 kHz raw PCM16 **Vonage Video Audio Connector** streaming (`/api/vonage/audio/:sessionId`). |
 | `VONAGE_2FA_ENABLED` | api | Feature flag: `false` (default, local TOTP demo) · `true` (production **Vonage Verify v2 Email 2FA** for sign-in + step-up). |
 | `VONAGE_APPLICATION_ID`, `VONAGE_PRIVATE_KEY_PATH` (or `VONAGE_PRIVATE_KEY`), `VONAGE_VERIFY_BRAND` | api & voice | RS256 Application JWT credentials powering **Vonage Verify API v2** (2FA) and **Vonage Video API** (handover rooms). |
 | `VONAGE_2FA_TO_EMAIL` | api | Non-production only (`development`/`test`): routes seeded `@arbio-demo.test` 2FA emails to a real/temp test inbox (refused in `production`). |
@@ -284,12 +287,12 @@ corepack pnpm verify    # scripts check + build + check
 corepack pnpm e2e       # end-to-end scenario against the API
 ```
 
-On `main` (29 Nov 2026), **1,605 tests in 209 files pass** (1 skipped):
+On `main` (29 Nov 2026), **1,616 tests in 211 files pass** (1 skipped):
 
 | Package | Files | Tests |
 |---|---:|---:|
 | `apps/api` | 68 | 573 |
-| `apps/voice` | 45 | 381 |
+| `apps/voice` | 47 | 392 |
 | `packages/tickets` | 40 | 310 |
 | `apps/web` (guest + staff) | 51 | 302 |
 | `packages/contracts` | 4 | 34 |
