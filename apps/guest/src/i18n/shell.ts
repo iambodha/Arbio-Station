@@ -52,6 +52,7 @@ export default {
     'shell.chat.send': 'Send',
     'shell.chat.photo': 'Report with a photo',
     'shell.chat.mic': 'Speak',
+    'shell.chat.micStop': 'Stop listening',
   },
   de: {
     'shell.brand': 'Arbio',
@@ -104,6 +105,7 @@ export default {
     'shell.chat.send': 'Senden',
     'shell.chat.photo': 'Mit Foto melden',
     'shell.chat.mic': 'Sprechen',
+    'shell.chat.micStop': 'Zuhören beenden',
   },
   it: {
     'shell.brand': 'Arbio',
@@ -156,6 +158,7 @@ export default {
     'shell.chat.send': 'Invia',
     'shell.chat.photo': 'Segnala con una foto',
     'shell.chat.mic': 'Parla',
+    'shell.chat.micStop': 'Smetti di ascoltare',
   },
   fr: {
     'shell.brand': 'Arbio',
@@ -208,5 +211,6 @@ export default {
     'shell.chat.send': 'Envoyer',
     'shell.chat.photo': 'Signaler avec une photo',
     'shell.chat.mic': 'Parler',
+    'shell.chat.micStop': 'Arrêter l\'écoute',
   },
 } satisfies AreaMessages;

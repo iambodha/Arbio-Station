@@ -28,7 +28,7 @@ export function setSessionFactory(f: SessionFactory): void {
 }
 
 /** Talk to Station: typed and push-to-talk turns in one thread, with the confirm-before-ticket card. */
-export default function Station({ embedded = false, autoTalk = false }: { embedded?: boolean; autoTalk?: boolean } = {}) {
+export default function Station({ embedded = false, autoTalk: autoTalkProp = false }: { embedded?: boolean; autoTalk?: boolean } = {}) {
   const t = useT();
   const { reservationId } = useStay();
   const { token } = useAuth();
@@ -41,9 +41,8 @@ export default function Station({ embedded = false, autoTalk = false }: { embedd
     statusRef.current = st;
     setStatusState(st);
   };
-  const [voiceMode, setVoiceMode] = useState(embedded || params.get('voice') === '1');
+  const autoTalk = autoTalkProp || params.get('voice') === '1';
   const [talking, setTalking] = useState(false);
-  const holdRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const base = `/s/${reservationId}`;
   const live = status.state === 'live';
@@ -70,6 +69,7 @@ export default function Station({ embedded = false, autoTalk = false }: { embedd
       onEvent: (e: StationEvent) => {
         if (gone) return;
         if (e.type === 'status') setStatus(e.status);
+        else if (e.type === 'autoStop') setTalking(false);
         else if (e.type === 'proposal') dispatch({ type: 'proposal', proposal: e.proposal });
         else if (e.type === 'notice') {
           add(local('system', tNow(e.notice === 'micDenied' ? 'station.micDenied' : e.notice === 'micLost' ? 'station.micLost' : 'station.textRejected')));
@@ -97,9 +97,6 @@ export default function Station({ embedded = false, autoTalk = false }: { embedd
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' });
   }, [thread.length]);
-  useEffect(() => {
-    if (voiceMode && live) holdRef.current?.focus();
-  }, [voiceMode, live]);
   const locale = getLocale(); // useT re-renders on any locale change
   useEffect(() => {
     session.current?.setLanguage(locale);
@@ -182,32 +179,7 @@ export default function Station({ embedded = false, autoTalk = false }: { embedd
 
       {status.state !== 'unavailable' && (
         <div className={embedded ? 'mt-6' : 'sticky bottom-[calc(60px+env(safe-area-inset-bottom))] mt-8 bg-[var(--ark-background)] pt-3 pb-3 sm:bottom-0 sm:pb-6'}>
-          {voiceMode && (
-            <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-              <button
-                ref={holdRef}
-                type="button"
-                aria-pressed={talking}
-                disabled={!live}
-                className="ark-btn ark-btn-primary ark-btn-pill ark-focusable select-none disabled:opacity-40"
-                onClick={() => talk(!talking)}
-                onContextMenu={(e) => e.preventDefault()}
-              >
-                {talking && <StatusDot tone="amber" halo className="mr-2" />}
-                {talking ? t('station.listening') : t('station.hold')}
-              </button>
-              <TextLink
-                muted
-                onClick={() => {
-                  talk(false);
-                  setVoiceMode(false);
-                }}
-              >
-                {t('station.typeInstead')}
-              </TextLink>
-            </div>
-          )}
-          <ChatLine placeholder={t('station.placeholder')} disabled={!live} onSubmit={send} onMic={() => (embedded ? talk(!talking) : setVoiceMode((v) => !v))} />
+          <ChatLine placeholder={t('station.placeholder')} disabled={!live} onSubmit={send} onMic={() => talk(!talking)} listening={talking} listeningLabel={t('station.listening')} />
         </div>
       )}
     </div>

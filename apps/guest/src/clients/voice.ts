@@ -26,6 +26,8 @@ export type Unavailable = 'no_voice' | 'server' | 'auth' | 'lost';
 export type SessionStatus = { state: 'connecting' } | { state: 'live' } | { state: 'reconnecting' } | { state: 'unavailable'; reason: Unavailable };
 export type StationEvent =
   | { type: 'status'; status: SessionStatus }
+  /** The mic stopped itself after a stretch of silence. */
+  | { type: 'autoStop' }
   | { type: 'message'; message: ChatMessage }
   | { type: 'proposal'; proposal: TicketProposal }
   | { type: 'notice'; notice: 'micDenied' | 'micLost' | 'textRejected' };
@@ -33,7 +35,7 @@ export type StationEvent =
 type SocketLike = Pick<StationSocketClient, 'connect' | 'send' | 'close' | 'isOpen'>;
 type Media = {
   playback: Pick<PlaybackController, 'enqueue' | 'cancelEpoch' | 'setModeEpoch' | 'unlock' | 'dispose'>;
-  createMic(cb: { onFrame(pcm: Uint8Array): void; onState(state: string): void }): Pick<MicrophoneCapture, 'start' | 'stop' | 'setMuted'>;
+  createMic(cb: { onFrame(pcm: Uint8Array): void; onState(state: string): void; onActivity?(level: number): void }): Pick<MicrophoneCapture, 'start' | 'stop' | 'setMuted'>;
 };
 export interface StationSessionOptions {
   guestToken: string;
@@ -54,6 +56,10 @@ const LOST_AFTER_MS = 15_000;
 const SILENCE = new Uint8Array(2560);
 const SILENCE_FRAMES = 25;
 const FRAME_MS = 80;
+// Like a phone assistant: the mic turns itself off after this long without the guest speaking
+// (and without Station talking back).
+const AUTO_STOP_MS = 8_000;
+const SPEECH_LEVEL = 0.04;
 
 const defaultMedia = (socket: () => SocketLike | null): Media => ({
   playback: new PlaybackController({
@@ -63,7 +69,7 @@ const defaultMedia = (socket: () => SocketLike | null): Media => ({
   createMic: (cb) =>
     new MicrophoneCapture({
       onFrame: (f) => cb.onFrame(f.pcm),
-      onActivity: () => {},
+      onActivity: (level) => cb.onActivity?.(level),
       onState: (s) => cb.onState(s),
       onError: () => {},
     }),
@@ -177,6 +183,7 @@ export class StationSession {
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopSilence();
+    this.stopIdleWatch();
     if (this.lostTimer) clearTimeout(this.lostTimer);
     this.socket?.close();
     this.socket = null;
@@ -201,6 +208,13 @@ export class StationSession {
   }
 
   private silenceTimer: ReturnType<typeof setInterval> | null = null;
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
+  private lastActivityAt = 0;
+
+  private stopIdleWatch(): void {
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer = null;
+  }
 
   private stopSilence(): void {
     if (this.silenceTimer) clearInterval(this.silenceTimer);
@@ -210,8 +224,19 @@ export class StationSession {
   startTalking(): void {
     this.stopSilence();
     void this.unlockAudio();
+    this.lastActivityAt = Date.now();
+    this.stopIdleWatch();
+    this.idleTimer = setInterval(() => {
+      if (Date.now() - this.lastActivityAt < AUTO_STOP_MS) return;
+      this.stopIdleWatch();
+      this.stopTalking();
+      this.o.onEvent({ type: 'autoStop' });
+    }, 500);
     this.mic ??= this.media.createMic({
       onFrame: (pcm) => this.sendPcm(pcm),
+      onActivity: (level) => {
+        if (level >= SPEECH_LEVEL) this.lastActivityAt = Date.now();
+      },
       onState: (state) => {
         this.micState = state;
         if (state === 'denied') this.o.onEvent({ type: 'notice', notice: 'micDenied' });
@@ -230,6 +255,7 @@ export class StationSession {
   }
 
   stopTalking(): void {
+    this.stopIdleWatch();
     this.mic?.setMuted(true);
     if (this.micState !== 'muted' && this.micState !== 'capturing') return;
     this.stopSilence();
@@ -257,7 +283,10 @@ export class StationSession {
         this.o.onEvent({ type: 'proposal', proposal: e.proposal });
         return;
       case 'audio':
-        if (e.recipient === 'guest') this.media.playback.enqueue(e);
+        if (e.recipient === 'guest') {
+          this.lastActivityAt = Date.now(); // Station is answering: keep listening for the follow-up
+          this.media.playback.enqueue(e);
+        }
         return;
       case 'stopped':
         this.media.playback.cancelEpoch(e.modeEpoch);
