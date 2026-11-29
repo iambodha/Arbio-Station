@@ -7,7 +7,7 @@ const label = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).replaceAll('
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 export function EvidencePanel({ evidence }: { evidence: EvidenceSource[] }) {
-  const sorted = useMemo(() => [...evidence].sort((a, b) => b.score - a.score), [evidence]);
+  const sorted = useMemo(() => [...evidence].sort((a, b) => a.rank !== undefined && b.rank !== undefined ? a.rank - b.rank : (b.score ?? -Infinity) - (a.score ?? -Infinity)), [evidence]);
   const [open, setOpen] = useState<EvidenceSource | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
 
@@ -45,14 +45,15 @@ export function EvidencePanel({ evidence }: { evidence: EvidenceSource[] }) {
             className="absolute inset-0 cursor-pointer rounded-[10px] focus:outline-none" />
           <div className="mb-1 flex items-center justify-between">
             <span className="rounded border border-[var(--ark-divider-medium)] px-1.5 py-[2px] font-mono text-[10px] uppercase tracking-[0.03em] text-[var(--ark-text-subtle)]">{`${e.id} · ${label(e.type)}`}</span>
-            <span className="font-mono text-[11px]">{e.score.toFixed(2)}</span>
+            <span className="font-mono text-[11px]">{e.score?.toFixed(2) ?? 'Unknown'}</span>
           </div>
+          <div className="text-xs">Recorded: {e.recordedAt ?? 'Unknown'}</div>
           <h4 className="m-0 mb-1 text-[13px] font-medium">{e.title}</h4>
           <p className="m-0 text-[12px] leading-[1.4] text-[var(--ark-text-subtle)]">{e.excerpt}</p>
           <div className="mt-1.5 text-[11px] text-[var(--ark-text-subtle)]">{`Why: ${e.relevanceReason}`}</div>
         </article>
       ))}
-      {open && <SourceViewer sourceId={open.sourceId} relevance={`${open.score.toFixed(2)} · ${open.relevanceReason}`} onClose={() => setOpen(null)} />}
+      {open && <SourceViewer sourceId={open.sourceId} relevance={`${open.score?.toFixed(2) ?? 'Unknown'} · ${open.relevanceReason}`} onClose={() => setOpen(null)} />}
     </aside>
   );
 }

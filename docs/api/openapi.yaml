@@ -2092,6 +2092,37 @@ paths:
       security:
         - staffSession: []
       parameters:
+        - name: propertyIds
+          in: query
+          required: false
+          schema:
+            maxItems: 20
+            type: array
+            items:
+              $ref: "#/components/schemas/PropertyId"
+          style: form
+          explode: true
+        - name: assigneeIds
+          in: query
+          required: false
+          schema:
+            maxItems: 20
+            type: array
+            items:
+              type: string
+              maxLength: 100
+          style: form
+          explode: true
+        - name: aiState
+          in: query
+          required: false
+          schema:
+            maxItems: 20
+            type: array
+            items:
+              $ref: "#/components/schemas/AiState"
+          style: form
+          explode: true
         - name: view
           in: query
           required: false
@@ -10412,6 +10443,45 @@ components:
     ApprovalCard:
       type: object
       properties:
+        canTakeOver:
+          description: Explicit permission for the approval take-over operation. Absent means not granted.
+          type: boolean
+        allowedDecisions:
+          type: array
+          items:
+            type: string
+            enum:
+              - approve
+              - modify
+              - reject
+        editableFields:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+                minLength: 1
+              label:
+                type: string
+              kind:
+                type: string
+                enum:
+                  - text
+                  - datetime
+                  - money
+                  - select
+              value:
+                type: string
+              options:
+                type: array
+                items:
+                  type: string
+            required:
+              - key
+              - label
+              - kind
+              - value
         approvalId:
           $ref: "#/components/schemas/ApprovalId"
         status:
@@ -12542,6 +12612,18 @@ components:
     CaseWorkspace:
       type: object
       properties:
+        operationsRow:
+          $ref: "#/components/schemas/OperationsRow"
+        allowedCommands:
+          type: array
+          items:
+            type: string
+            enum:
+              - claim
+              - release
+              - escalate
+              - takeOver
+              - handBack
         case:
           $ref: "#/components/schemas/Case"
         brief:
@@ -12623,6 +12705,10 @@ components:
           required:
             - data
             - meta
+        planRunId:
+          description: Run that produced the current plan. Use this run id for feedback on plan steps; omit
+            when unknown.
+          $ref: "#/components/schemas/RunId"
         plan:
           anyOf:
             - $ref: "#/components/schemas/Plan"
@@ -18260,6 +18346,16 @@ components:
         title:
           type: string
           maxLength: 200
+        escalationReason:
+          anyOf:
+            - $ref: "#/components/schemas/EscalationReason"
+            - type: "null"
+        channel:
+          description: Channel of the case primary conversation (the first id in case.conversationIds); null
+            when none is linked. Not the latest linked conversation.
+          anyOf:
+            - $ref: "#/components/schemas/ConversationChannel"
+            - type: "null"
         primaryProblemId:
           $ref: "#/components/schemas/ProblemId"
         problemCount:
@@ -18424,11 +18520,37 @@ components:
           items:
             $ref: "#/components/schemas/OperationsRow"
         meta:
-          $ref: "#/components/schemas/PageMeta"
+          type: object
+          properties:
+            nextCursor:
+              anyOf:
+                - $ref: "#/components/schemas/PageCursor"
+                - type: "null"
+            limit:
+              type: integer
+              minimum: 1
+              maximum: 200
+            hasMore:
+              type: boolean
+            total:
+              type: integer
+              minimum: 0
+            viewCounts:
+              type: object
+              propertyNames:
+                $ref: "#/components/schemas/OperationsView"
+              additionalProperties:
+                type: integer
+                minimum: 0
+          required:
+            - nextCursor
+            - limit
+            - hasMore
       required:
         - data
         - meta
-      description: Cursor page of OperationsRow.
+      description: Operations page. Optional counts apply current non-view filters; viewCounts counts each
+        view. Absence means unavailable.
     OperationsSort:
       type: string
       enum:
@@ -18436,6 +18558,9 @@ components:
         - sla
         - updated
         - created
+        - confidence
+        - property
+        - title
       description: Sort key of the operations table.
     OperationsView:
       type: string

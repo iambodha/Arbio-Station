@@ -1,9 +1,10 @@
+import { z } from 'zod';
 import { FeedbackSchema, ResolutionSchema } from '../entities/agent.js';
 import { CaseNoteSchema, FollowupSchema, IncidentSchema, ProblemSchema } from '../entities/case.js';
 import { ConversationSchema, ConversationTurnSchema } from '../entities/conversation.js';
 import { PropertySchema, ReservationSchema } from '../entities/stay.js';
 import { DomainEventSchema } from '../events.js';
-import { pageComponent } from '../pagination.js';
+import { PageMetaSchema, pageComponent } from '../pagination.js';
 import {
   GuestCaseSchema,
   GuestNotificationSchema,
@@ -17,8 +18,10 @@ import {
   HistoricalConversationHitSchema,
   HistoricalResolutionHitSchema,
   OperationsRowSchema,
+  OperationsViewSchema,
   TimelineItemSchema,
 } from '../projections/staff.js';
+import { component } from '../registry.js';
 import { AdapterStatusSchema } from '../runtime.js';
 import { ToolDescriptorSchema } from '../tools.js';
 import { LearningSuggestionSchema, SavedViewSchema } from './bodies.js';
@@ -27,7 +30,17 @@ import { LearningSuggestionSchema, SavedViewSchema } from './bodies.js';
 export const AdapterStatusPageSchema = pageComponent('AdapterStatus', AdapterStatusSchema);
 export const ConversationPageSchema = pageComponent('Conversation', ConversationSchema);
 export const ConversationTurnPageSchema = pageComponent('ConversationTurn', ConversationTurnSchema);
-export const OperationsRowPageSchema = pageComponent('OperationsRow', OperationsRowSchema);
+export const OperationsRowPageSchema = component(
+  'OperationsRowPage',
+  z.object({
+    data: z.array(OperationsRowSchema),
+    meta: PageMetaSchema.extend({
+      total: z.number().int().min(0).optional(),
+      viewCounts: z.partialRecord(OperationsViewSchema, z.number().int().min(0)).optional(),
+    }),
+  }),
+  'Operations page. Optional counts apply current non-view filters; viewCounts counts each view. Absence means unavailable.',
+);
 export const TimelineItemPageSchema = pageComponent('TimelineItem', TimelineItemSchema);
 export const CaseNotePageSchema = pageComponent('CaseNote', CaseNoteSchema);
 export const SavedViewPageSchema = pageComponent('SavedView', SavedViewSchema);

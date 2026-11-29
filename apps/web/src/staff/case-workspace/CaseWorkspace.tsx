@@ -3,6 +3,7 @@ import { useParams } from 'react-router';
 import { ErrorState } from '../../ui/ErrorState';
 import { Loading } from '../../ui/Loading';
 import type { CaseCommand, CaseWorkspace as WS, CopilotCommand, CopilotMessage, Decision } from '../types';
+import { correctionTargets } from './copilot/correctionTargets';
 import { CopilotPanel } from './copilot/CopilotPanel';
 import { EvidencePanel } from './evidence/EvidencePanel';
 import { WorkspaceHeader, BackButton } from './WorkspaceHeader';
@@ -17,7 +18,8 @@ type Tab = 'evidence' | 'case' | 'copilot';
 interface ViewProps {
   ws: WS; pending: ReadonlySet<string>; actionError: Record<string, string>;
   onDecide(cardId: string, d: Decision, body?: { values?: Record<string, string>; note?: string }): void;
-  onCommand(cmd: CaseCommand): void; streaming: CopilotMessage | null;
+  onTakeOverApproval?(id: string): void;
+  onCommand(cmd: CaseCommand, body?: { reason?: string; detail?: string; mode?: 'autonomous' | 'assist' }): void; streaming: CopilotMessage | null;
   onAsk(input: { text: string } | { command: CopilotCommand }): void; tab: Tab; onTab(t: Tab): void;
 }
 const sec = 'border-b border-[var(--ark-divider-medium)] px-[18px] py-3.5';
@@ -33,7 +35,7 @@ export function NotFoundCase() {
   );
 }
 
-export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, streaming, onAsk, tab, onTab }: ViewProps) {
+export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, onTakeOverApproval, streaming, onAsk, tab, onTab }: ViewProps) {
   const known = new Set(ws.evidence.map(e => e.id));
   const open = ws.approvals.filter(a => a.status === 'open');
   const decided = ws.approvals.filter(a => a.status !== 'open');
@@ -51,25 +53,27 @@ export function WorkspaceView({ ws, pending, actionError, onDecide, onCommand, s
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 min-[1100px]:grid-cols-[300px_minmax(0,1fr)_360px]">
         <div className={`${panel('evidence')} overflow-auto border-r border-[var(--ark-divider-medium)]`}><EvidencePanel evidence={ws.evidence} /></div>
-        <main aria-label="Case" className={`${panel('case')} overflow-auto border-r border-[var(--ark-divider-medium)] pb-10`}>
+        <section aria-label="Case" className={`${panel('case')} overflow-auto border-r border-[var(--ark-divider-medium)] pb-10`}>
           <CaseBrief brief={ws.brief} briefAt={ws.briefAt} confidence={ws.row.confidence} known={known} />
           <Plan steps={ws.plan} />
+          {ws.authoritative?.plan && <section className={sec} aria-label="Planner output"><h2 className={h2}>Current plan</h2><p>{ws.authoritative.plan.problemUpdate?.summary}</p>{ws.authoritative.plan.evidenceNeeded.map((e, i) => <p key={i}>Evidence needed: {e.question}</p>)}{ws.authoritative.plan.proposedActions.map((a, i) => <p key={i}>{a.rationale}. Expected outcome: {a.expectedOutcome}</p>)}{ws.authoritative.plan.followups.map((f, i) => <p key={i}>Follow-up: {f.description} (in {f.dueInMinutes} minutes)</p>)}</section>}
+          {ws.authoritative?.actions.map(a => <p key={a.action.id} className={sec}>{a.label}: {a.action.state.replaceAll('_', ' ')}</p>)}
           {ws.approvals.length > 0 && (
             <section className={sec} aria-label="Decisions">
               <h2 className={h2}>Needs your decision · {open.length}</h2>
               <div className="flex flex-col gap-3">
                 {[...open, ...decided].map(c => (
-                  <ApprovalCard key={c.id} card={c} known={known} pending={pending.has(c.id)} error={actionError[c.id]}
-                    canTakeOver={ws.allowedCommands.includes('takeOver')}
-                    onDecide={(d, body) => onDecide(c.id, d, body)} onTakeOver={() => onCommand('takeOver')} />
+                  <ApprovalCard key={c.id} card={c} known={known} pending={pending.size > 0} error={actionError[c.id]}
+                    canTakeOver={!!onTakeOverApproval && (ws.authoritative ? c.canTakeOver === true : ws.allowedCommands.includes('takeOver'))}
+                    onDecide={(d, body) => onDecide(c.id, d, body)} onTakeOver={() => onTakeOverApproval?.(c.id)} />
                 ))}
               </div>
             </section>
           )}
           <Timeline events={ws.timeline} known={known} />
-        </main>
-        <div className={`${panel('copilot', true)} min-h-0 flex-col overflow-hidden`}><CopilotPanel caseId={ws.row.caseId} messages={ws.copilot} streaming={streaming} paused={ws.row.aiState === 'paused'}
-          evidenceIds={known} error={actionError.copilot} onAsk={onAsk} onHandBack={() => onCommand('handBack')} />
+        </section>
+        <div className={`${panel('copilot', true)} min-h-0 flex-col overflow-hidden`}><CopilotPanel caseId={ws.row.caseId} messages={ws.copilot} streaming={streaming} paused={ws.row.aiState === 'paused' || ws.row.aiState === 'paused_by_human'}
+          correctionTargets={correctionTargets(ws)} evidenceIds={known} error={actionError.copilot} onAsk={onAsk} onHandBack={ws.allowedCommands.includes('handBack') ? () => onCommand('handBack', { mode: 'assist' }) : undefined} />
         </div>
       </div>
     </div>
@@ -86,7 +90,7 @@ export default function CaseWorkspace() {
   if (w.error) return <ErrorState message={w.error.title} />;
   if (!w.ws) return <Loading label="Loading case…" />;
   return (
-    <WorkspaceView ws={w.ws} pending={w.pending} actionError={w.actionError} onDecide={w.decide} onCommand={w.command}
-      streaming={w.streaming} onAsk={w.ask} tab={tab} onTab={setTab} />
+    <><div role="status" className="px-4 text-xs">{w.actionError.live ?? w.live}</div><WorkspaceView ws={w.ws} pending={w.pending} actionError={w.actionError} onDecide={w.decide} onCommand={w.command} onTakeOverApproval={w.takeOverApproval}
+      streaming={w.streaming} onAsk={w.ask} tab={tab} onTab={setTab} /></>
   );
 }

@@ -12,7 +12,7 @@ export function parseCitations(text: string, known: ReadonlySet<string>): Citati
     else parts.push({ kind: 'text', text: t });
   };
   let at = 0;
-  for (const m of text.matchAll(/\[(E\d+)\]/g)) {
+  for (const m of text.matchAll(/\[([A-Za-z0-9_:-]+)\]/g)) {
     const id = m[1] ?? '';
     addText(text.slice(at, m.index));
     if (known.has(id)) parts.push({ kind: 'cite', id });

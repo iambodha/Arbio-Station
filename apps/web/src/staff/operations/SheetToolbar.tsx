@@ -1,3 +1,4 @@
+import { MOCK_MODE } from '../client';
 import { useEffect, useRef, useState } from 'react';
 import type { CaseQuery, OperationsRow, ViewId } from '../types';
 
@@ -9,7 +10,7 @@ const VIEW_TABS: { id: ViewId; label: string; hot: boolean }[] = [
   { id: 'all', label: 'All', hot: false },
 ];
 
-export function ViewTabs({ view, counts, onChange }: { view: ViewId; counts: Record<ViewId, number> | undefined; onChange(v: ViewId): void }) {
+export function ViewTabs({ view, counts, onChange }: { view: ViewId; counts: Partial<Record<ViewId, number>> | undefined; onChange(v: ViewId): void }) {
   return (
     <div role="tablist" aria-label="Views" className="flex gap-0.5 border-b border-[var(--ark-divider)] px-4 pt-3">
       {VIEW_TABS.map(t => {
@@ -87,9 +88,9 @@ export function SheetToolbar({ query, rows, onChange, searchRef }: {
         <kbd aria-hidden className="rounded-[3px] border border-[var(--ark-divider-medium)] px-1 font-mono text-[10px] text-[var(--ark-text-subtle)]">/</kbd>
       </label>
       <FilterMenu label="Property" selected={f.property} onChange={property => setF({ property })}
-        options={distinct(rows.map(r => r.property), f.property).map(v => ({ value: v, label: v }))} />
+        options={MOCK_MODE ? distinct(rows.map(r => r.property), f.property).map(v => ({ value: v, label: v })) : [...new Map(rows.filter(r => r.propertyId).map(r => [r.propertyId!, { value: r.propertyId!, label: r.property }])).values()]} />
       <FilterMenu label="Priority" selected={f.priority} onChange={priority => setF({ priority: priority as typeof f.priority })}
-        options={(['P1', 'P2', 'P3'] as const).map(v => ({ value: v, label: v }))} />
+        options={(MOCK_MODE ? ['P1', 'P2', 'P3'] : ['urgent', 'high', 'medium', 'low']).map(v => ({ value: v, label: v }))} />
       <FilterMenu label="AI state" selected={f.aiState} onChange={aiState => setF({ aiState: aiState as typeof f.aiState })}
         options={distinct(rows.map(r => r.aiState), f.aiState).map(v => ({ value: v, label: v.replaceAll('_', ' ') }))} />
       <FilterMenu label="Assignee" selected={f.assignee} onChange={assignee => setF({ assignee })}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '../../../ui/Button';
-import type { CopilotCommand, CopilotMessage } from '../../types';
+import type { CopilotCommand, CopilotMessage, CorrectionTarget } from '../../types';
+import { focusEvidence } from '../focus';
 import { CitedText } from '../evidence/citations';
 import { CorrectStation } from './CorrectStation';
 
@@ -10,7 +11,7 @@ export const COMMAND_LABELS: Record<CopilotCommand, string> = {
 };
 
 type Props = {
-  caseId: string; messages: CopilotMessage[]; streaming: CopilotMessage | null; paused: boolean; evidenceIds: ReadonlySet<string>; error?: string;
+  correctionTargets?: CorrectionTarget[]; caseId: string; messages: CopilotMessage[]; streaming: CopilotMessage | null; paused: boolean; evidenceIds: ReadonlySet<string>; error?: string;
   onAsk(input: { text: string } | { command: CopilotCommand }): void; onHandBack?(): void;
 };
 
@@ -23,7 +24,7 @@ function Steps({ steps }: { steps: CopilotMessage['steps'] }) {
   return (
     <ul className="m-0 mb-1.5 list-none p-0 ark-t-display-12 text-[var(--ark-text-subtle)]">
       {steps.map(s => (
-        <li key={s.label} className="flex items-center gap-1.5 py-px">
+        <li key={s.id ?? s.label} className="flex items-center gap-1.5 py-px">
           {s.status === 'running'
             ? <span aria-hidden className="inline-block size-2.5 animate-spin rounded-full border-[1.5px] border-[var(--ark-divider-strong)] border-t-[var(--ark-text-default)] motion-reduce:animate-none" />
             : <span aria-hidden className="w-3 text-[10px]">{s.status === 'done' ? '✓' : '✕'}</span>}
@@ -41,6 +42,9 @@ function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }
     <div className="ark-t-display-14 leading-normal">
       <Steps steps={m.steps} />
       {m.text && <CitedText text={m.text} known={known} />}
+      {m.unsupportedClaims?.map((claim, i) => <p role="alert" key={i}>Unsupported claim: {claim}</p>)}
+      {m.citations?.map(c => <button key={c.evidenceId} type="button" onClick={() => focusEvidence(c.evidenceId)}>{c.title}</button>)}
+      {!!m.proposedActionIds?.length && <p>Proposed actions: {m.proposedActionIds.join(', ')}</p>}
       {m.draft && (
         <div className="mt-1.5">
           <span className="ark-t-mono-11uc text-[var(--ark-text-subtle)]">Draft, not sent</span>
@@ -55,7 +59,7 @@ function Message({ m, known }: { m: CopilotMessage; known: ReadonlySet<string> }
   );
 }
 
-export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds, error, onAsk, onHandBack }: Props) {
+export function CopilotPanel({ correctionTargets, caseId, messages, streaming, paused, evidenceIds, error, onAsk, onHandBack }: Props) {
   const [text, setText] = useState('');
   const [correcting, setCorrecting] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -80,7 +84,7 @@ export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds,
         <div ref={end} />
       </div>
       <div className="flex flex-wrap gap-1.5 border-t border-[var(--ark-divider)] px-3.5 py-2">
-        {paused && <button type="button" onClick={onHandBack} className={`${CHIP} !border-transparent !bg-[var(--ark-brand)] !text-[var(--ark-dark-100)]`}>Hand back to Station</button>}
+        {paused && onHandBack && <button type="button" onClick={onHandBack} className={`${CHIP} !border-transparent !bg-[var(--ark-brand)] !text-[var(--ark-dark-100)]`}>Resume in assist mode</button>}
         {(Object.keys(COMMAND_LABELS) as CopilotCommand[]).map(c => (
           <button key={c} type="button" disabled={!!streaming} onClick={() => onAsk({ command: c })} className={CHIP}>{COMMAND_LABELS[c]}</button>
         ))}
@@ -94,7 +98,7 @@ export function CopilotPanel({ caseId, messages, streaming, paused, evidenceIds,
         <Button type="submit" className={SM} disabled={!!streaming || !text.trim()}>Send</Button>
       </form>
       <button type="button" onClick={() => setCorrecting(true)} className="ark-focusable ark-t-display-12 text-xs cursor-pointer self-start border-0 bg-transparent px-3.5 pb-2.5 text-[var(--ark-text-subtle)] underline">Something wrong? Correct Station</button>
-      <CorrectStation caseId={caseId} open={correcting} onClose={() => setCorrecting(false)} />
+      <CorrectStation targets={correctionTargets} caseId={caseId} open={correcting} onClose={() => setCorrecting(false)} />
     </aside>
   );
 }
