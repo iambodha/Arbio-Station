@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { TicketCommand, TicketDetail } from '@arbio-station/api-client';
 import type { CaseStatus, TeamId } from '@arbio-station/tickets';
+import { MoreHorizontal } from 'lucide-react';
 import { errorIssues, errorStatus, staff } from '../api';
 import { useDirectory } from '../data/directory';
 import { label, teamLabel } from '../i18n/format';
@@ -10,21 +11,8 @@ import { useSession } from '../session/session';
 import { btn, btnPrimary, field, fieldLabel, Spinner, textarea } from '../ui/chips';
 import { Dialog } from '../ui/Dialog';
 import { errorMessage } from '../ui/errors';
+import { Menu, menuItem } from '../ui/Menu';
 import type { TicketDetailState } from './useTicketDetail';
-
-/** Header buttons in a fixed order; `note` lives in the composer, not the header. */
-export const HEADER_COMMANDS: readonly TicketCommand[] = ['claim', 'accept', 'decline', 'release', 'handover', 'escalate', 'status', 'close'];
-const CMD_KEY: Record<TicketCommand, MessageKey> = {
-  claim: 'cmd.claim',
-  release: 'cmd.release',
-  handover: 'cmd.handover',
-  accept: 'cmd.accept',
-  decline: 'cmd.decline',
-  escalate: 'cmd.escalate',
-  note: 'cmd.note',
-  status: 'cmd.status',
-  close: 'cmd.close',
-};
 
 type Open = Exclude<TicketCommand, 'claim' | 'accept' | 'note'> | null;
 
@@ -130,12 +118,28 @@ function StatusForm({ detail, onSubmit, busy, error }: { detail: TicketDetail; o
   );
 }
 
-/** The header's command buttons, driven by `allowedCommands`, and their dialogs. */
-export function CommandBar({ detail, state }: { detail: TicketDetail; state: TicketDetailState }) {
+const pill = 'ark-focusable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--ark-divider-strong)] px-3.5 text-[13px] disabled:cursor-not-allowed disabled:opacity-50';
+const pillPrimary = 'ark-focusable inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--ark-text-default)] px-3.5 text-[13px] text-[var(--ark-background)] disabled:cursor-not-allowed disabled:opacity-50';
+
+const MORE: readonly { cmd: Extract<TicketCommand, 'escalate' | 'status' | 'close'>; key: MessageKey }[] = [
+  { cmd: 'status', key: 'cmd.status' },
+  { cmd: 'escalate', key: 'cmd.escalate' },
+  { cmd: 'close', key: 'cmd.close' },
+];
+
+/**
+ * Ownership as one line ("Owner: Guest Communication · nobody yet [Take it]" / "You own this ·
+ * [Hand over] [Release]"), a pending handover inline, and the rarer commands under "More actions".
+ * Every button is driven by `allowedCommands`; the dialogs are the same as before.
+ */
+export function Ownership({ detail, state }: { detail: TicketDetail; state: TicketDetailState }) {
   const t = useT();
+  const me = useSession();
   const [open, setOpen] = useState<Open>(null);
   const id = detail.row.ticketId;
-  const allowed = HEADER_COMMANDS.filter((c) => detail.allowedCommands.includes(c));
+  const r = detail.row;
+  const can = (c: TicketCommand) => detail.allowedCommands.includes(c);
+  const mine = r.assignee?.staffId === me.staffId;
   const closeDialog = (key: string) => {
     state.clearError(key);
     setOpen(null);
@@ -143,47 +147,108 @@ export function CommandBar({ detail, state }: { detail: TicketDetail; state: Tic
   const runAndClose = (key: string, fn: () => Promise<unknown>) => {
     void state.run(key, fn).then((ok) => ok && setOpen(null));
   };
-
-  const click = (c: TicketCommand) => {
-    if (c === 'claim') void state.run('claim', () => staff().claim(id));
-    else if (c === 'accept') void state.run('accept', () => staff().accept(id));
-    else if (c !== 'note') {
-      state.clearError(c);
-      setOpen(c);
-    }
+  const openDialog = (c: Exclude<Open, null>) => {
+    state.clearError(c);
+    setOpen(c);
   };
-
+  const busy = (k: string) => state.pending.has(k);
+  const more = MORE.filter((m) => can(m.cmd));
   const inlineErrors = (['claim', 'accept'] as const).filter((k) => state.errors[k]);
+  const team = r.owningTeam ? teamLabel(t, r.owningTeam) : t('own.noTeam');
 
   return (
-    <>
-      {allowed.map((c) => {
-        const p = state.pending.has(c);
-        return (
-          <button key={c} type="button" disabled={p} aria-busy={p} onClick={() => click(c)} className={c === 'claim' || c === 'accept' ? btnPrimary : btn}>
-            {p && <Spinner />}
-            {t(CMD_KEY[c])}
-          </button>
-        );
-      })}
-      {inlineErrors.map((k) => (
-        <p key={k} role="alert" className="m-0 basis-full text-[13px] text-[var(--ark-red)]">
-          {t(CMD_KEY[k])}: {errorMessage(t, state.errors[k])}
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="m-0 text-[14px]">
+          {mine ? (
+            <span className="font-medium">{t('own.you')}</span>
+          ) : r.assignee ? (
+            <>
+              <span className="text-[var(--ark-text-subtle)]">{t('own.owner')}</span> {team} · <span className="font-medium">{r.assignee.name}</span>
+            </>
+          ) : (
+            <>
+              <span className="text-[var(--ark-text-subtle)]">{t('own.owner')}</span> {team} · <span className="text-[var(--ark-text-subtle)]">{t('own.nobody')}</span>
+            </>
+          )}
         </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {can('claim') && (
+            <button type="button" className={pillPrimary} disabled={busy('claim')} onClick={() => void state.run('claim', () => staff().claim(id))}>
+              {busy('claim') && <Spinner />}
+              {t('own.take')}
+            </button>
+          )}
+          {can('handover') && (
+            <button type="button" className={pill} onClick={() => openDialog('handover')}>{t('cmd.handover')}</button>
+          )}
+          {can('release') && (
+            <button type="button" className={pill} onClick={() => openDialog('release')}>{t('cmd.release')}</button>
+          )}
+        </div>
+        <span className="flex-1" />
+        {more.length > 0 && (
+          <Menu
+            label={t('own.more')}
+            triggerClass="ark-focusable inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] text-[var(--ark-text-subtle)] hover:bg-[var(--ark-background-tint)] hover:text-[var(--ark-text-default)]"
+            trigger={
+              <>
+                <MoreHorizontal size={16} aria-hidden /> {t('own.more')}
+              </>
+            }
+          >
+            {(close) =>
+              more.map((m) => (
+                <button
+                  key={m.cmd}
+                  type="button"
+                  role="menuitem"
+                  className={menuItem}
+                  onClick={() => {
+                    close();
+                    openDialog(m.cmd);
+                  }}
+                >
+                  {t(m.key)}
+                </button>
+              ))
+            }
+          </Menu>
+        )}
+      </div>
+      {(can('accept') || can('decline')) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-[14px] bg-[color-mix(in_srgb,var(--ark-brand)_40%,transparent)] px-3.5 py-2.5 text-[14px]">
+          <span className="flex-1">{t('own.handoverWaiting')}</span>
+          {can('accept') && (
+            <button type="button" className={pillPrimary} disabled={busy('accept')} onClick={() => void state.run('accept', () => staff().accept(id))}>
+              {busy('accept') && <Spinner />}
+              {t('own.accept')}
+            </button>
+          )}
+          {can('decline') && (
+            <button type="button" className={pill} onClick={() => openDialog('decline')}>
+              {t('own.decline')}
+            </button>
+          )}
+        </div>
+      )}
+      {inlineErrors.map((k) => (
+        <p key={k} role="alert" className="m-0 text-[13px] text-[var(--ark-red)]">{errorMessage(t, state.errors[k])}</p>
       ))}
+
       {open === 'release' && (
         <Dialog title={t('cmd.releaseTitle')} onClose={() => closeDialog('release')}>
-          <ReasonForm submitLabel={t('cmd.release')} busy={state.pending.has('release')} error={state.errors.release} onSubmit={(r) => runAndClose('release', () => staff().release(id, r))} />
+          <ReasonForm submitLabel={t('cmd.release')} busy={busy('release')} error={state.errors.release} onSubmit={(why) => runAndClose('release', () => staff().release(id, why))} />
         </Dialog>
       )}
       {open === 'decline' && (
         <Dialog title={t('cmd.declineTitle')} onClose={() => closeDialog('decline')}>
-          <ReasonForm submitLabel={t('cmd.decline')} busy={state.pending.has('decline')} error={state.errors.decline} onSubmit={(r) => runAndClose('decline', () => staff().decline(id, r))} />
+          <ReasonForm submitLabel={t('cmd.decline')} busy={busy('decline')} error={state.errors.decline} onSubmit={(why) => runAndClose('decline', () => staff().decline(id, why))} />
         </Dialog>
       )}
       {open === 'handover' && (
         <Dialog title={t('cmd.handoverTitle')} onClose={() => closeDialog('handover')}>
-          <HandoverForm detail={detail} busy={state.pending.has('handover')} error={state.errors.handover} onSubmit={(b) => runAndClose('handover', () => staff().handover(id, b))} />
+          <HandoverForm detail={detail} busy={busy('handover')} error={state.errors.handover} onSubmit={(b) => runAndClose('handover', () => staff().handover(id, b))} />
         </Dialog>
       )}
       {open === 'escalate' && (
@@ -191,25 +256,28 @@ export function CommandBar({ detail, state }: { detail: TicketDetail; state: Tic
           <p className="m-0 mb-3 text-[13px]">{t('cmd.escalateBody')}</p>
           <ErrorBlock e={state.errors.escalate} />
           <div className="mt-3 flex gap-2">
-            <button type="button" className={btnPrimary} disabled={state.pending.has('escalate')} onClick={() => runAndClose('escalate', () => staff().escalate(id))}>
-              {state.pending.has('escalate') && <Spinner />}
+            <button type="button" className={btnPrimary} disabled={busy('escalate')} onClick={() => runAndClose('escalate', () => staff().escalate(id))}>
+              {busy('escalate') && <Spinner />}
               {t('cmd.escalate')}
             </button>
-            <button type="button" className={btn} onClick={() => closeDialog('escalate')}>{t('common.cancel')}</button>
+            <button type="button" className={btn} onClick={() => closeDialog('escalate')}>
+              {t('common.cancel')}
+            </button>
           </div>
         </Dialog>
       )}
       {open === 'status' && (
         <Dialog title={t('cmd.statusTitle')} onClose={() => closeDialog('status')}>
-          <StatusForm detail={detail} busy={state.pending.has('status')} error={state.errors.status} onSubmit={(to, reason) => runAndClose('status', () => staff().changeStatus(id, { to, reason }))} />
+          <StatusForm detail={detail} busy={busy('status')} error={state.errors.status} onSubmit={(to, why) => runAndClose('status', () => staff().changeStatus(id, { to, reason: why }))} />
         </Dialog>
       )}
       {open === 'close' && (
         <Dialog title={t('cmd.closeTitle')} onClose={() => closeDialog('close')}>
           <p className="m-0 mb-3 text-[13px] text-[var(--ark-text-subtle)]">{t('cmd.closeBody')}</p>
-          <ReasonForm submitLabel={t('cmd.close')} busy={state.pending.has('close')} error={state.errors.close} onSubmit={(reason) => runAndClose('close', () => staff().changeStatus(id, { to: 'closed', reason }))} />
+          <ReasonForm submitLabel={t('cmd.close')} busy={busy('close')} error={state.errors.close} onSubmit={(why) => runAndClose('close', () => staff().changeStatus(id, { to: 'closed', reason: why }))} />
         </Dialog>
       )}
-    </>
+    </div>
   );
 }
+

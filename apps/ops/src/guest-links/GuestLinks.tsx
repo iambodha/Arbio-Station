@@ -145,9 +145,9 @@ export default function GuestLinksPage() {
     document.title = `${t('nav.links')} · ${t('app.title')}`;
   }, [t]);
   return (
-    <section aria-labelledby="links-title" className="mx-auto flex w-full max-w-[760px] flex-col gap-5 overflow-auto px-4 py-6">
+    <section aria-labelledby="links-title" className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 py-8 sm:px-6">
       <div>
-        <h1 id="links-title" className="ark-t-display-32 m-0">{t('links.title')}</h1>
+        <h1 id="links-title" className="ark-t-display-24 m-0">{t('links.title')}</h1>
         <p className="ark-t-display-14 m-0 mt-1 text-[var(--ark-text-subtle)]">{t('links.intro')}</p>
       </div>
       <ReservationPicker value={r} onChange={setR} autoFocus />

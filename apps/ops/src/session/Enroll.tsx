@@ -59,14 +59,14 @@ export default function Enroll() {
   if (step.kind === 'invalid')
     return (
       <Centre>
-        <h1 className="ark-t-display-32">{t('enroll.invalidTitle')}</h1>
+        <h1 className="ark-t-display-24">{t('enroll.invalidTitle')}</h1>
         <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">{t('enroll.invalidBody')}</p>
       </Centre>
     );
   if (step.kind === 'error')
     return (
       <Centre>
-        <h1 className="ark-t-display-32">{t('auth.unreachableTitle')}</h1>
+        <h1 className="ark-t-display-24">{t('auth.unreachableTitle')}</h1>
         <p role="alert" className="ark-t-display-16 text-[var(--ark-text-subtle)]">{errorMessage(t, step.error)}</p>
         <Button onClick={() => setAttempt((n) => n + 1)}>{t('common.retry')}</Button>
       </Centre>
@@ -74,7 +74,7 @@ export default function Enroll() {
   if (step.kind === 'done')
     return (
       <Centre>
-        <h1 className="ark-t-display-32">{t('enroll.doneTitle')}</h1>
+        <h1 className="ark-t-display-24">{t('enroll.doneTitle')}</h1>
         <Button onClick={() => navigate('/', { replace: true })}>{t('enroll.open')}</Button>
       </Centre>
     );
@@ -157,7 +157,7 @@ function TotpStep({ token, totpUri, onDone, onBack }: { token: string; totpUri: 
   };
   return (
     <Centre>
-      <h1 className="ark-t-display-32">{t('enroll.scanTitle')}</h1>
+      <h1 className="ark-t-display-24">{t('enroll.scanTitle')}</h1>
       <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">{t('enroll.scanBody')}</p>
       <Qr value={totpUri} label={t('enroll.qrLabel')} />
       {secret && (

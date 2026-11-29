@@ -70,7 +70,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     case 'mfa_setup':
       return (
         <Centre>
-          <h1 className="ark-t-display-32">{t('auth.mfaSetupTitle')}</h1>
+          <h1 className="ark-t-display-24">{t('auth.mfaSetupTitle')}</h1>
           <p className="ark-t-display-16 text-[var(--ark-text-subtle)]">{t('auth.mfaSetupBody')}</p>
           <TextLink onClick={signOut}>{t('auth.signOut')}</TextLink>
         </Centre>
@@ -78,7 +78,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     case 'unreachable':
       return (
         <Centre>
-          <h1 className="ark-t-display-32">{t('auth.unreachableTitle')}</h1>
+          <h1 className="ark-t-display-24">{t('auth.unreachableTitle')}</h1>
           <p role="alert" className="ark-t-display-16 text-[var(--ark-text-subtle)]">{errorMessage(t, gate.error)}</p>
           <TextLink onClick={() => { setGate({ step: 'loading' }); void check(); }}>{t('common.retry')}</TextLink>
         </Centre>

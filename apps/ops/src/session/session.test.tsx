@@ -18,7 +18,7 @@ describe('session gate', () => {
     api.on('GET', '/staff/directory', { body: { staff: [], teams: [] } });
     api.on('GET', '/buildings', { body: { buildings: [] } });
     api.on('GET', '/tickets', { body: list([row()]) });
-    renderApp('/', api);
+    renderApp('/tickets', api);
     const user = userEvent.setup();
 
     await screen.findByRole('heading', { name: 'Sign in' });

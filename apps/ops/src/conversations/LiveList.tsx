@@ -59,9 +59,9 @@ export default function LiveList() {
   );
 
   return (
-    <section aria-labelledby="live-title" className="mx-auto flex w-full max-w-[960px] flex-col gap-4 overflow-auto px-4 py-6">
+    <section aria-labelledby="live-title" className="mx-auto flex w-full max-w-[880px] flex-col gap-5 px-4 py-8 sm:px-6">
       <div>
-        <h1 id="live-title" className="ark-t-display-32 m-0">{t('live.title')}</h1>
+        <h1 id="live-title" className="ark-t-display-24 m-0">{t('live.title')}</h1>
         <p className="ark-t-display-14 m-0 mt-1 text-[var(--ark-text-subtle)]">{t('live.intro')}</p>
       </div>
       {res.error && !res.data ? <ErrorState message={errorMessage(t, res.error)} onRetry={() => void res.reload()} /> : null}
