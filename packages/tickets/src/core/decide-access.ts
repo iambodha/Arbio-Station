@@ -34,6 +34,7 @@ const no = (rule: string, reason: string): BackupAccessGate => ({ ok: false, rul
  * now? Pure: the same check backs the core command and the guest's "backup code ready" view.
  * - a person approved the release_backup_code action;
  * - the actor is the verified guest of exactly that reservation, which is on the case;
+ * - no release_backup_code action for that reservation was executed before (once only);
  * - now is inside the booking window (arrival day 00:00 until check-out);
  * - the sources agree: when unit notes and knowledge disagree on the key box code (Studio 11),
  *   nothing is released and a person checks on site;
@@ -62,6 +63,16 @@ export const backupAccessGate = (input: {
   }
   if (action.state !== 'approved') {
     return no('needs_approval', 'A person must approve the release first');
+  }
+  if (
+    state.actions.some(
+      (a) =>
+        a.type === 'release_backup_code' &&
+        a.state === 'executed' &&
+        a.params.reservationId === reservationId,
+    )
+  ) {
+    return no('already_released', 'The backup code for this reservation was already released');
   }
   const reservation = data.reservation(reservationId);
   if (!reservation || !insideBookingWindow(reservation, data, now)) {
