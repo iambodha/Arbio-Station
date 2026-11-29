@@ -309,7 +309,11 @@ export default function Station() {
   };
 
   const system = (text: string) =>
-    add({ id: `system-${Date.now()}-${++systemCounter.current}`, from: 'system', text });
+    setMessages((list) => {
+      const last = list.at(-1);
+      if (last?.from === 'system' && last.text === text) return list;
+      return [...list, { id: `system-${Date.now()}-${++systemCounter.current}`, from: 'system', text }];
+    });
 
   const switchTo = (l: Locale) => {
     setLocale(l);

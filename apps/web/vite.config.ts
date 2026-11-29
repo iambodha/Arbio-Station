@@ -16,37 +16,32 @@ const rewrite = (r: { setHeader(k: string, v: string): void }, req: { headers: {
 /** Builds dev server proxy entries when explicit backend env URLs are empty (same-origin dev mode). */
 export function buildDevProxy(env: Record<string, string | undefined> = {}): Record<string, ProxyOptions> {
   const hasApiUrl = Boolean(env.VITE_API_URL?.trim());
-  const hasVoiceUrl = Boolean(env.VITE_VOICE_URL?.trim());
-  const hasWsUrl = Boolean(env.VITE_WS_URL?.trim() || env.VITE_VOICE_WS_URL?.trim());
+  const voiceTarget = env.VITE_VOICE_URL?.trim() || 'http://localhost:3001';
+  const wsTarget =
+    env.VITE_WS_URL?.trim() ||
+    env.VITE_VOICE_WS_URL?.trim() ||
+    voiceTarget.replace(/^http/i, 'ws');
   const configureVoice: NonNullable<ProxyOptions['configure']> = (proxy) => {
     proxy.on('proxyReq', (r, req) => rewrite(r, req));
     proxy.on('proxyReqWs', (r, req) => rewrite(r, req));
   };
   const voiceHttpProxy: ProxyOptions = {
-    target: 'http://localhost:3001',
+    target: voiceTarget,
     changeOrigin: false,
     ws: true,
     configure: configureVoice,
   };
   return {
     ...(!hasApiUrl ? { '/v1': { target: 'http://localhost:8787', changeOrigin: true } } : {}),
-    ...(!hasVoiceUrl
-      ? {
-          '/api/sessions': voiceHttpProxy,
-          '/api/health': voiceHttpProxy,
-          '/api': voiceHttpProxy,
-        }
-      : {}),
-    ...(!hasWsUrl
-      ? {
-          '/ws': {
-            target: 'ws://localhost:3001',
-            changeOrigin: false,
-            ws: true,
-            configure: configureVoice,
-          },
-        }
-      : {}),
+    '/api/sessions': voiceHttpProxy,
+    '/api/health': voiceHttpProxy,
+    '/api': voiceHttpProxy,
+    '/ws': {
+      target: wsTarget,
+      changeOrigin: false,
+      ws: true,
+      configure: configureVoice,
+    },
   };
 }
 
