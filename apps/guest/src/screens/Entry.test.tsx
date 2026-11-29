@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { getAuth } from '../auth/session';
 import { readToken } from '../auth/token';
@@ -23,7 +23,63 @@ describe('entry and the guest link', () => {
     expect(calls).toEqual([]);
   });
 
-  it('a stay URL without a token shows the same screen (no lookup by reference)', async () => {
+  describe('booking reference + last name', () => {
+    const fill = (ref: string, name: string) => {
+      fireEvent.change(screen.getByLabelText('Booking reference'), { target: { value: ref } });
+      fireEvent.change(screen.getByLabelText('Last name'), { target: { value: name } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    };
+
+    it('renders a labelled form with a family-name autocomplete hint', async () => {
+      signIn(null);
+      fakeApi({});
+      renderAt('/');
+      expect(await screen.findByLabelText('Booking reference')).toBeTruthy();
+      expect(screen.getByLabelText('Last name').getAttribute('autocomplete')).toBe('family-name');
+    });
+
+    it('success stores the token like a link does and opens the stay', async () => {
+      signIn(null);
+      const token = tokenFor(RID);
+      const calls = fakeApi({ ...okStay(), 'POST /guest/sessions': { status: 201, body: { reservationId: RID, token } } });
+      const { router } = renderAt('/');
+      await screen.findByLabelText('Booking reference');
+      fill(' 5147-351108 ', 'Zielińska');
+      expect(await screen.findByRole('heading', { name: /, Anna\.$/ })).toBeTruthy();
+      expect(router.state.location.pathname).toBe(`/s/${RID}`);
+      expect(readToken()).toBe(token);
+      expect(calls.find((c) => c.path === '/guest/sessions')?.body).toEqual({ bookingRef: '5147-351108', lastName: 'Zielińska' });
+    });
+
+    it('401 shows one generic message and keeps the form', async () => {
+      signIn(null);
+      fakeApi({ 'POST /guest/sessions': { status: 401, body: { error: { code: 'UNAUTHENTICATED', message: 'x' } } } });
+      renderAt('/');
+      await screen.findByLabelText('Booking reference');
+      fill('NOPE', 'Nobody');
+      expect((await screen.findByRole('alert')).textContent).toMatch(/couldn't find a booking/);
+      expect(readToken()).toBeNull();
+      expect(screen.getByLabelText('Last name')).toBeTruthy();
+    });
+
+    it('429 says to try again later', async () => {
+      signIn(null);
+      fakeApi({ 'POST /guest/sessions': { status: 429, body: { error: { code: 'RATE_LIMITED', message: 'x' } } } });
+      renderAt('/');
+      await screen.findByLabelText('Booking reference');
+      fill('NOPE', 'Nobody');
+      expect((await screen.findByRole('alert')).textContent).toBe('Too many attempts, try again later');
+    });
+
+    it('the expired-link screen offers the form too', async () => {
+      signIn(tokenFor(RID));
+      fakeApi({ 'GET /guest/stay': { status: 401, body: { error: { code: 'GUEST_TOKEN_EXPIRED', message: 'e' } } } });
+      renderAt(`/s/${RID}`);
+      expect(await screen.findByLabelText('Booking reference')).toBeTruthy();
+    });
+  });
+
+  it('a stay URL without a token shows the same screen', async () => {
     signIn(null);
     fakeApi({});
     renderAt(`/s/${RID}`);

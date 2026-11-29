@@ -91,6 +91,17 @@ Staff mint a guest link per reservation in the operator app:
 reaches server or proxy logs. A link is valid until check-out + 24 h and can be revoked from the
 operator app.
 
+A guest can also sign in without a link, with the booking reference (`channelReservationId`) and
+the last name on the booking (`POST /guest/sessions`; same token, same expiry). It only works
+while the stay is valid for a link (until check-out + 24 h). Demo pairs for local testing (the
+data pack is synthetic; the stays run late Nov 2026, so use a clock inside them):
+
+| Booking reference | Last name | Stay |
+|---|---|---|
+| `5147351108` | Zielińska (also `zielinska`) | 26 Nov to 1 Dec 2026 |
+| `HM5XXWHBJE` | Whitfield | 25 to 29 Nov 2026 |
+| `DIR-90257` | Lund | covers 28 Nov 2026 |
+
 ## 6. Backups and restore
 
 What to back up:

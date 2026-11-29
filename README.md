@@ -89,7 +89,8 @@ Origin checks on one origin.
 - Operator app: http://localhost:4000/ops/. Open the enrolment link, set a password, scan the
   TOTP QR code, then sign in.
 - Guest app: in the operator app, open a reservation and mint a guest link
-  (`http://localhost:4000/s/<reservationId>#t=<token>`).
+  (`http://localhost:4000/s/<reservationId>#t=<token>`), or sign in on `/` with a booking
+  reference and last name (see "Guest access" below).
 
 `pnpm dev` starts even without voice provider keys. The voice server then reports voice as
 unavailable, and guests can still chat. Ctrl+C stops every process tree. The data lives in
@@ -106,6 +107,19 @@ outbox). Delete those folders to start from zero.
 | `pnpm staff:create` / `pnpm staff:reset` | staff accounts (one-time enrolment links) |
 
 More detail: [docs/tooling.md](docs/tooling.md).
+
+### Guest access
+
+A guest gets in either way, and both end in the same token for one reservation:
+
+- **Link:** staff mint `/s/<reservationId>#t=<token>`.
+- **Booking reference + last name:** the guest app's start screen posts both to
+  `POST /guest/sessions`. The reference is the reservation's `channelReservationId`. Spaces,
+  dashes and case are ignored in the reference; case and accents in the name. Any miss (wrong
+  name, unknown reference, stay over) gets the same 401; 5 attempts per reference and 20 per IP
+  per 15 minutes, then 429. Attempts are logged with a hash of the reference, never the name.
+
+Demo pairs from the data pack for local testing: `docs/product/RUNBOOK.md` section 5.
 
 ## Deploy on one VM
 
