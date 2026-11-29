@@ -77,6 +77,14 @@ export const ProposalSchema = z.object({
   reasons: z.array(ReasonSchema),
   sources: z.array(SourceRefSchema),
   confidence: z.number().min(0).max(1).nullable(),
+  /**
+   * Optional plain-language text from the planner (an LLM planner writes it; the rule planner
+   * leaves it out and cards use deterministic templates). Never ids, files or config keys.
+   */
+  headline: z.string().max(140).optional(),
+  why: z.string().max(400).optional(),
+  /** Plain sentence per option id ("recommended" or an alternative id). */
+  optionPlain: z.record(z.string(), z.string().max(200)).optional(),
 });
 export type Proposal = z.infer<typeof ProposalSchema>;
 
@@ -95,6 +103,28 @@ export const CardOptionSchema = z.object({
 });
 export type CardOption = z.infer<typeof CardOptionSchema>;
 
+/** A readable label for what a card rests on (no ids, files or config keys). */
+export const BasedOnSchema = z.object({
+  kind: z.enum(['unit', 'reservation', 'conversation', 'rule', 'job', 'knowledge', 'occupancy', 'other']),
+  label: z.string(),
+});
+export type BasedOn = z.infer<typeof BasedOnSchema>;
+
+/** Who wrote the suggestion: the Gemini planner (ai) or the deterministic rule planner. */
+export const SuggestedBySchema = z.object({
+  kind: z.enum(['ai', 'rules']),
+  model: z.string().optional(),
+});
+export type SuggestedBy = z.infer<typeof SuggestedBySchema>;
+
+export const OptionLabelSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  /** One human sentence for this option. */
+  plain: z.string(),
+});
+export type OptionLabel = z.infer<typeof OptionLabelSchema>;
+
 /** Read model for humans: everything needed to "read and confirm" in one look. */
 export const DecisionCardSchema = z.object({
   id: z.string(),
@@ -112,6 +142,13 @@ export const DecisionCardSchema = z.object({
   requiredApprover: ApproverSchema,
   priority: PrioritySchema,
   createdAt: IsoSchema,
+  /** Plain-language fields (docs/product/AGENTIC_UX.md). Optional for older clients. */
+  headline: z.string().optional(),
+  why: z.string().optional(),
+  basedOn: z.array(BasedOnSchema).optional(),
+  suggestedBy: SuggestedBySchema.optional(),
+  /** Recommended first, then the alternatives. */
+  optionLabels: z.array(OptionLabelSchema).optional(),
 });
 export type DecisionCard = z.infer<typeof DecisionCardSchema>;
 

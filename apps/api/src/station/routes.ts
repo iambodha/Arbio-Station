@@ -1,5 +1,7 @@
 import {
   ActionTypeSchema,
+  autonomySuggestionPlain,
+  ruleSuggestionPlain,
   type CommandInput,
   type LearningCommandInput,
   type Result,
@@ -156,8 +158,11 @@ export const staffRoutes = (holder: StationHolder): Hono<AppEnv> => {
     return c.json({
       version: state.version,
       stats: state.stats,
-      suggestions: state.suggestions,
-      autonomySuggestions: state.autonomySuggestions,
+      suggestions: state.suggestions.map((s) => ({ ...s, plain: ruleSuggestionPlain(s) })),
+      autonomySuggestions: state.autonomySuggestions.map((a) => ({
+        ...a,
+        plain: autonomySuggestionPlain(a),
+      })),
       policyVersions: state.policyVersions,
       promoted: state.promoted,
     });

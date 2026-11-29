@@ -69,6 +69,10 @@ const RawEnvSchema = z.object({
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   /** Data pack directory (check-out times for guest tokens). */
   ARBIO_DATA_DIR: z.string().min(1).optional(),
+  /** Optional: turns on the Gemini ticket planner (llm:<model>). Unset → rules only. */
+  GOOGLE_API_KEY: z.string().min(1).optional(),
+  /** Gemini model for the ticket planner (fast Flash family, like the voice supervisor). */
+  GEMINI_PLANNER_MODEL: z.string().regex(/^[\w.-]+$/).default('gemini-3.5-flash'),
 });
 
 export interface Env {
@@ -91,6 +95,9 @@ export interface Env {
   readonly voiceGrantSecret: string | null;
   readonly attachmentsDir: string;
   readonly staffAlertEmails: readonly string[];
+  /** Gemini planner: null when GOOGLE_API_KEY is unset (rules only). Never logged. */
+  readonly googleApiKey: string | null;
+  readonly geminiPlannerModel: string;
 }
 
 export class EnvError extends Error {
@@ -211,5 +218,7 @@ export const loadEnv = (
     voiceGrantSecret: raw.VOICE_GRANT_SECRET ?? null,
     attachmentsDir: resolveApiPath(raw.ATTACHMENTS_DIR ?? DEFAULT_ATTACHMENTS_DIR),
     staffAlertEmails: emails,
+    googleApiKey: raw.GOOGLE_API_KEY ?? null,
+    geminiPlannerModel: raw.GEMINI_PLANNER_MODEL,
   };
 };

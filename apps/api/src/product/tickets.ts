@@ -78,7 +78,7 @@ export interface RowContext {
   readonly pendingByTicket: ReadonlyMap<string, number>;
 }
 
-const channelOf = (c: Case, ctx: RowContext): Channel =>
+export const channelOf = (c: Case, ctx: RowContext): Channel =>
   ctx.channels.get(c.id) ??
   (c.origin.kind === 'staff'
     ? 'staff'
@@ -389,7 +389,7 @@ export const ticketDetailOf = (input: {
     actions: c.actions.map(actionViewOf),
     decisions: input.cards,
     evidence: evidenceOf(c, input.conversations, input.attachments),
-    timeline: timelineOf(input.events, c, ctx.names),
+    timeline: timelineOf(input.events, c, ctx.names, { data: ctx.data, now: ctx.now }),
     conversations: input.conversations,
     attachments: input.attachments,
     guests: c.affectedReservations

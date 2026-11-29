@@ -6,6 +6,7 @@ import { detectLowLockBatteries } from '../detectors/lock-battery.js';
 import { detectOutOfOrderEquipment } from '../detectors/out-of-order.js';
 import type { Proposal, ProposalStep, ProposalTrigger } from '../domain/agent.js';
 import type { Case } from '../domain/case.js';
+import { PRIORITY_RANK } from '../domain/enums.js';
 import type { ProposedCase } from '../domain/commands.js';
 import type { GuestCaseInput } from '../domain/guest-case.js';
 import type { ExternalEventInput, Intent, IntentKind } from '../domain/intent.js';
@@ -97,7 +98,9 @@ const repairPlan = (
     {
       trigger,
       ticketId: ticket.id,
-      title: `Priority ${ticket.priority} → ${assessment.priority}`,
+      title: `${
+        PRIORITY_RANK[assessment.priority] > PRIORITY_RANK[ticket.priority] ? 'Raise' : 'Lower'
+      } the priority to ${assessment.priority}`,
       summary: assessment.reasons[0]?.text ?? 'Building occupancy changed.',
       steps: [{ kind: 'set_priority', ticketId: ticket.id, assessment }],
       reasons: assessment.reasons,

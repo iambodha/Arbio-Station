@@ -30,6 +30,25 @@ export {
   RULE_PLANNER_ID,
   sourcesOf,
 } from '../agent/proposal-kit.js';
+export {
+  ACTION_GERUND,
+  actionSentence,
+  autonomySuggestionPlain,
+  basedOnOf,
+  cleanText,
+  fillGuest,
+  type PlainCard,
+  type PlainContext,
+  PROBLEM_NOUN,
+  plainAction,
+  plainProposal,
+  policyChangePlain,
+  ruleSuggestionPlain,
+  stepSentence,
+  stepsSentence,
+  suggestedByOf,
+  TEAM_LABEL,
+} from '../agent/plain.js';
 export { guestNamesOf, redactText } from '../agent/redact.js';
 export {
   escalationProposal,

@@ -72,6 +72,9 @@ export const createRuntime = async (
       publicBaseUrl: env.publicBaseUrl,
     },
     attachments: attachmentClaims(database.db),
+    ...(env.googleApiKey
+      ? { ai: { apiKey: env.googleApiKey, model: env.geminiPlannerModel } }
+      : {}),
   });
   const deps: AppDeps = {
     env,

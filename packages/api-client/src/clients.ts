@@ -24,6 +24,8 @@ import {
 import type { z } from 'zod';
 import type {
   AddNoteRequest,
+  AgentActivityItem,
+  AgentSummary,
   Attachment,
   ChangeStatusRequest,
   Conversation,
@@ -205,6 +207,10 @@ export const createStaffClient = (opts: HttpOptions) => {
     },
     me: () => get<{ actor: StaffActorView }>('/me'),
     inbox: () => get<{ cards: DecisionCard[] }>('/inbox'),
+    /** Station as a teammate: what it did on its own and what waits for you. */
+    agentSummary: () => get<AgentSummary>('/agent/summary'),
+    agentActivity: (limit = 30) =>
+      get<{ items: AgentActivityItem[] }>(`/agent/activity?limit=${limit}`),
     /** One decision or a batch; resolves for 200, 207 and 422 (read each result's `ok`). */
     decide: async (decisions: DecisionRequest | readonly DecisionRequest[]) => {
       const body = Array.isArray(decisions) ? { decisions } : decisions;

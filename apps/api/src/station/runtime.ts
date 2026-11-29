@@ -8,6 +8,7 @@ import {
 import type { Db } from '../db/client.js';
 import type { Logger } from '../logging/logger.js';
 import type { EventBus } from '../stream/bus.js';
+import { createGeminiPlanner } from './gemini-planner.js';
 import { StationHolder } from './holder.js';
 import { Station, type StationDeps } from './station.js';
 
@@ -22,6 +23,8 @@ export interface StationRuntimeOptions {
   readonly ids?: IdGenerator;
   readonly notifications?: StationDeps['notifications'];
   readonly attachments?: StationDeps['attachments'];
+  /** Gemini ticket planner; unset → rules only. */
+  readonly ai?: { readonly apiKey: string; readonly model: string };
 }
 
 /**
@@ -41,6 +44,18 @@ export const createStationHolder = async (
     logger: options.logger,
     ...(options.notifications ? { notifications: options.notifications } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),
+    ...(options.ai
+      ? {
+          planner: createGeminiPlanner({
+            apiKey: options.ai.apiKey,
+            model: options.ai.model,
+            logger: options.logger,
+          }),
+        }
+      : {}),
+  });
+  options.logger.info('ticket planner', {
+    planner: options.ai ? `llm:${options.ai.model}` : 'rules@1',
   });
   return new StationHolder({ station, db: options.db });
 };

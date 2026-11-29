@@ -79,6 +79,7 @@ import {
 } from '../store/postgres-event-store.js';
 import type { EventBus } from '../stream/bus.js';
 import { denialsOf } from './errors.js';
+import { isRefiningPlanner } from './gemini-planner.js';
 import { project } from './projector.js';
 
 /** A cleaning-plan change from a partner (job id, new date and time, short reason). */
@@ -489,11 +490,14 @@ export class Station {
     const { svc, config } = await this.#service();
     const mapped = await this.#mapIntent(svc, config, intent, guest);
     if (!mapped.ok) return mapped;
-    const proposalIds = await this.#record(svc, [mapped.value], {
+    const [proposal = mapped.value] = await this.#refine(svc, config, { kind: 'intent', intent }, [
+      mapped.value,
+    ]);
+    const proposalIds = await this.#record(svc, [proposal], {
       source: 'bot',
       botId: intent.botId,
     });
-    const ticketId = await this.#ticketOfProposal(svc, mapped.value, proposalIds);
+    const ticketId = await this.#ticketOfProposal(svc, proposal, proposalIds);
     await this.#afterWrite();
     await this.#receipt(key, 'intent', ticketId);
     await this.#project();
@@ -881,6 +885,14 @@ export class Station {
       if (!opened.value.duplicate) {
         await this.#attach(svc, ticketId, staff, attachmentIds);
         await this.#assess(svc, config, ticketId);
+        // Station suggests the next step for the new ticket too (repair plan, AI when on).
+        const swept = (
+          await this.#planner.plan(await this.#input(svc, config, { kind: 'detector_sweep' }))
+        ).filter((p) => p.ticketId === ticketId);
+        await this.#record(
+          svc,
+          await this.#refine(svc, config, { kind: 'detector_sweep' }, swept),
+        );
         await this.#afterWrite();
         await this.#project();
       }
@@ -1058,6 +1070,17 @@ export class Station {
       config,
       jobs: this.#jobPlan.snapshot(),
     });
+  }
+
+  /** AI refinement (Gemini planner) of proposals planned elsewhere; identity without it. */
+  async #refine(
+    svc: CaseService,
+    config: CoreConfig,
+    trigger: PlannerTrigger,
+    proposals: readonly Proposal[],
+  ): Promise<readonly Proposal[]> {
+    if (!isRefiningPlanner(this.#planner) || proposals.length === 0) return proposals;
+    return this.#planner.refine(await this.#input(svc, config, trigger), proposals);
   }
 
   async #input(

@@ -246,6 +246,7 @@ export const createApp = (deps: AppDeps): Hono<AppEnv> => {
       '/buildings/*',
       '/learning',
       '/learning/*',
+      '/agent/*',
     ]) {
       app.use(path, kit.requireStaff);
     }

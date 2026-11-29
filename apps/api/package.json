@@ -28,6 +28,7 @@
     "@arbio-station/notify": "workspace:*",
     "@arbio-station/tickets": "workspace:*",
     "@electric-sql/pglite": "0.6.1",
+    "@google/genai": "^3.6.1",
     "@hono/node-server": "2.1.11",
     "better-auth": "1.7.28",
     "drizzle-orm": "0.45.4",
