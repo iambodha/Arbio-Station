@@ -73,6 +73,9 @@ services:
       GUEST_TOKEN_SECRET: ${GUEST_TOKEN_SECRET:?set GUEST_TOKEN_SECRET in .env}
       INTAKE_WEBHOOK_SECRET: ${INTAKE_WEBHOOK_SECRET:?set INTAKE_WEBHOOK_SECRET in .env}
       VOICE_GRANT_SECRET: ${VOICE_GRANT_SECRET:?set VOICE_GRANT_SECRET in .env}
+      # Optional: Gemini ticket planner (rules only without a key).
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_PLANNER_MODEL: ${GEMINI_PLANNER_MODEL:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Optional: unset in .env → not passed at all.
       SMTP_URL:
