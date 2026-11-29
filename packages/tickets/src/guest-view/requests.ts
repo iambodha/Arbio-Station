@@ -64,7 +64,11 @@ export interface GuestRequestView {
     readonly details: RequestDetails;
     readonly label: string;
   } | null;
-  readonly timeline: readonly { readonly at: string; readonly step: RequestStep; readonly text: string }[];
+  readonly timeline: readonly {
+    readonly at: string;
+    readonly step: RequestStep;
+    readonly text: string;
+  }[];
   readonly updatedAt: string;
 }
 
@@ -129,7 +133,7 @@ const EN: RequestTemplates = {
       'Not possible: another guest arrives on {date} and no other Arbio flat nearby is free.',
     item_in_flat: 'Good news: the flat’s inventory lists {item}. Arbio tells you where it is.',
     item_bring:
-      'Looks possible: {item} can be in the flat by {time} {date}. Arbio confirms shortly.',
+      'Looks possible: {item} can be in the flat by {time} on {date}. Arbio confirms shortly.',
     item_checking: 'Arbio checks whether it is available and tells you shortly.',
     parking_checking:
       'Station cannot see the parking calendar yet. Arbio checks it and tells you shortly.',
@@ -206,14 +210,13 @@ const DE: RequestTemplates = {
     extension_not_possible:
       'Nicht möglich: Am {date} kommt ein anderer Gast, und keine andere Arbio-Wohnung in der Nähe ist frei.',
     item_in_flat:
-      'Gute Nachricht: Laut Inventar gibt es in der Wohnung {item}. Arbio sagt dir, wo.',
+      'Gute Nachricht: Laut Inventar hat die Wohnung das schon ({item}). Arbio sagt dir, wo.',
     item_bring:
-      'Sieht gut aus: {item} kann bis {time} {date} in der Wohnung sein. Arbio bestätigt in Kürze.',
+      'Sieht gut aus: Bis {time} am {date} kann es in der Wohnung sein ({item}). Arbio bestätigt in Kürze.',
     item_checking: 'Arbio prüft, ob es verfügbar ist, und sagt dir bald Bescheid.',
     parking_checking:
       'Station sieht den Parkkalender noch nicht. Arbio prüft ihn und sagt dir bald Bescheid.',
-    parking_none_on_site:
-      'Am Haus gibt es keine Parkplätze. Arbio nennt dir die nächste Garage.',
+    parking_none_on_site: 'Am Haus gibt es keine Parkplätze. Arbio nennt dir die nächste Garage.',
     cleaning_possible:
       'Sieht gut aus: Am {date} ist sonst nichts in der Wohnung geplant. Arbio bestätigt in Kürze.',
     cleaning_already_planned: 'Am {date} ist schon eine Reinigung geplant.',
@@ -230,7 +233,7 @@ const DE: RequestTemplates = {
     guest_requests_late_checkout: 'Bestätigt: Du kannst um {time} auschecken.',
     guest_requests_early_checkin: 'Bestätigt: Du kannst ab {time} einchecken.',
     guest_requests_extension: 'Bestätigt: Dein Aufenthalt endet jetzt am {date}.',
-    guest_requests_item: 'Bestätigt: {item} ist unterwegs.',
+    guest_requests_item: 'Bestätigt: Es ist unterwegs ({item}).',
     guest_requests_parking: 'Bestätigt.',
     guest_requests_cleaning: 'Bestätigt: Am {date} ist eine zusätzliche Reinigung geplant.',
   },
@@ -247,7 +250,20 @@ const DE: RequestTemplates = {
   },
   step: { received: 'Anfrage erhalten', checking: 'Arbio prüft' },
   weekdays: ['Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.', 'So.'],
-  months: ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.'],
+  months: [
+    'Jan.',
+    'Feb.',
+    'März',
+    'Apr.',
+    'Mai',
+    'Juni',
+    'Juli',
+    'Aug.',
+    'Sept.',
+    'Okt.',
+    'Nov.',
+    'Dez.',
+  ],
   dayFormat: '{weekday}, {day}. {month}',
 };
 
@@ -282,23 +298,22 @@ const IT: RequestTemplates = {
     extension_possible:
       "Sembra possibile: l'appartamento è libero fino a {date}. Arbio conferma a breve.",
     extension_other_flat:
-      'Non in questo appartamento: {date} arriva un altro ospite. {unit} è libero per le notti in più; Arbio ti contatta.',
+      'Non in questo appartamento: il {date} arriva un altro ospite. {unit} è libero per le notti in più; Arbio ti contatta.',
     extension_not_possible:
-      'Non possibile: {date} arriva un altro ospite e nessun altro appartamento Arbio vicino è libero.',
+      'Non possibile: il {date} arriva un altro ospite e nessun altro appartamento Arbio vicino è libero.',
     item_in_flat:
       "Buone notizie: secondo l'inventario nell'appartamento c'è {item}. Arbio ti dice dove.",
     item_bring:
-      "Sembra possibile: {item} può essere nell'appartamento entro le {time} {date}. Arbio conferma a breve.",
+      "Sembra possibile: {item} può essere nell'appartamento entro le {time} di {date}. Arbio conferma a breve.",
     item_checking: 'Arbio verifica se è disponibile e ti fa sapere a breve.',
     parking_checking:
       'Station non vede ancora il calendario dei parcheggi. Arbio lo controlla e ti fa sapere a breve.',
     parking_none_on_site:
       "Nell'edificio non ci sono parcheggi. Arbio ti indica il garage più vicino.",
     cleaning_possible:
-      "Sembra possibile: {date} non è previsto nient'altro nell'appartamento. Arbio conferma a breve.",
-    cleaning_already_planned: 'È già prevista una pulizia {date}.',
-    cleaning_outside_stay:
-      'Una pulizia extra è possibile solo in un giorno tra arrivo e partenza.',
+      "Sembra possibile: il {date} non è previsto nient'altro nell'appartamento. Arbio conferma a breve.",
+    cleaning_already_planned: 'È già prevista una pulizia il {date}.',
+    cleaning_outside_stay: 'Una pulizia extra è possibile solo in un giorno tra arrivo e partenza.',
   },
   lateNotPossibleNoTime:
     "Non possibile: lo stesso giorno arriva un nuovo ospite e prima l'appartamento va pulito.",
@@ -309,10 +324,10 @@ const IT: RequestTemplates = {
   approved: {
     guest_requests_late_checkout: 'Confermato: puoi fare il check-out alle {time}.',
     guest_requests_early_checkin: 'Confermato: puoi fare il check-in dalle {time}.',
-    guest_requests_extension: 'Confermato: il tuo soggiorno ora termina {date}.',
+    guest_requests_extension: 'Confermato: il tuo soggiorno ora termina il {date}.',
     guest_requests_item: 'Confermato: {item} sta arrivando.',
     guest_requests_parking: 'Confermato.',
-    guest_requests_cleaning: 'Confermato: è prevista una pulizia extra {date}.',
+    guest_requests_cleaning: 'Confermato: è prevista una pulizia extra il {date}.',
   },
   approvedPlain: 'Confermato.',
   declined: 'Questa volta non è possibile. {reason}',
@@ -362,13 +377,13 @@ const FR: RequestTemplates = {
     extension_possible:
       "Cela semble possible : l'appartement est libre jusqu'au {date}. Arbio confirme sous peu.",
     extension_other_flat:
-      "Pas dans cet appartement : un autre voyageur arrive le {date}. {unit} est libre pour les nuits en plus ; Arbio vous contacte.",
+      'Pas dans cet appartement : un autre voyageur arrive le {date}. {unit} est libre pour les nuits en plus ; Arbio vous contacte.',
     extension_not_possible:
       "Pas possible : un autre voyageur arrive le {date} et aucun autre appartement Arbio proche n'est libre.",
     item_in_flat:
       "Bonne nouvelle : selon l'inventaire, l'appartement dispose de {item}. Arbio vous dit où.",
     item_bring:
-      "Cela semble possible : {item} peut être dans l'appartement avant {time} {date}. Arbio confirme sous peu.",
+      "Cela semble possible : {item} peut être dans l'appartement avant {time} le {date}. Arbio confirme sous peu.",
     item_checking: "Arbio vérifie si c'est disponible et vous répond sous peu.",
     parking_checking:
       'Station ne voit pas encore le calendrier du parking. Arbio le vérifie et vous répond sous peu.',
@@ -385,7 +400,7 @@ const FR: RequestTemplates = {
   fee: "S'il y a des frais, Arbio vous le dit avant de confirmer.",
   alternative: 'Demander {time} à la place',
   received: 'Reçue. Arbio confirme sous peu.',
-  checking: "Arbio est en train de vérifier.",
+  checking: 'Arbio est en train de vérifier.',
   approved: {
     guest_requests_late_checkout: 'Confirmé : vous pouvez partir à {time}.',
     guest_requests_early_checkin: 'Confirmé : vous pouvez arriver dès {time}.',
@@ -432,7 +447,10 @@ export const REQUEST_TEMPLATES: Readonly<Record<RequestLanguage, RequestTemplate
 };
 
 const fill = (template: string, vars: Readonly<Record<string, string>>): string =>
-  template.replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m).replace(/\s{2,}/g, ' ').trim();
+  template
+    .replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m)
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 
 /** "Tue 1 Dec" / "Di., 1. Dez." from a local date (pure: no clock). */
 export const formatRequestDay = (date: string, lang: RequestLanguage): string => {

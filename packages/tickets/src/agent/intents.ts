@@ -11,12 +11,7 @@ import type { Case } from '../domain/case.js';
 import type { Command, ProposedCase } from '../domain/commands.js';
 import { type ActionType, type Category, GUEST_OWNER_TEAM } from '../domain/enums.js';
 import { type DomainError, domainError } from '../domain/errors.js';
-import {
-  type Intent,
-  type IntentKind,
-  IntentSchema,
-  type RequestItem,
-} from '../domain/intent.js';
+import { type Intent, type IntentKind, IntentSchema, type RequestItem } from '../domain/intent.js';
 import type { Reason, SourceRef } from '../domain/priority.js';
 import type { RequestCheck } from '../domain/request.js';
 import { isTerminal } from '../domain/status.js';
@@ -433,7 +428,7 @@ const lateCheckout = (ctx: Ctx): Result<StepPlan, DomainError> => {
   }
   return ok({
     summary: `${time.value} does not fit the next arrival; ${latest} adds no delay.`,
-    headline: `Offer {guest} check-out until ${latest} instead of ${time.value}: a new guest arrives at ${arrival ?? 'the usual time'}`,
+    headline: `Offer {guest} check-out until ${latest} instead of ${time.value}: a new guest arrives ${day}${arrival ? ` at ${arrival}` : ''}`,
     why: `At ${time.value} the cleaning would finish after the next check-in; ${latest} is the latest that adds no delay. The cleaning moves to ${latest} when approved.`,
     optionPlain: {
       recommended: `Approve check-out at ${latest}; the next guest does not wait.`,
@@ -537,7 +532,10 @@ const earlyCheckin = (ctx: Ctx): Result<StepPlan, DomainError> => {
         outcome: 'partly',
         code: 'early_checkin_from',
         values: { time: readyTime },
-        alternative: { kind: 'guest_requests_early_checkin', details: { requestedTime: readyTime } },
+        alternative: {
+          kind: 'guest_requests_early_checkin',
+          details: { requestedTime: readyTime },
+        },
         ...fee,
       },
     });
@@ -880,7 +878,8 @@ const parkingRequest = (ctx: Ctx): Result<StepPlan, DomainError> => {
   const unit = unitName(ctx);
   if (parking.spaces === 0 && !parking.unitSpace) {
     return ok({
-      summary: 'The building has no parking on site: tell the guest and recommend the nearest garage.',
+      summary:
+        'The building has no parking on site: tell the guest and recommend the nearest garage.',
       headline: `Tell {guest} there is no parking at ${unit} and recommend the nearest garage`,
       why: 'The building details list no parking spaces on site. Recommend the nearest garage today.',
       steps: [
@@ -903,9 +902,7 @@ const parkingRequest = (ctx: Ctx): Result<StepPlan, DomainError> => {
     summary: `Check the parking calendar for ${dates} and hold a space; Station has no parking calendar.`,
     headline: `Check the parking calendar and hold a space for {guest}, ${dates}`,
     why: `${
-      parking.unitSpace
-        ? `${unit} comes with a space (${parking.unitSpace}). `
-        : ''
+      parking.unitSpace ? `${unit} comes with a space (${parking.unitSpace}). ` : ''
     }Station cannot see the parking calendar, so a person checks it. Hold the space with the reservation number and send the payment link; share the garage access only after payment.`,
     steps: [
       {
@@ -941,7 +938,9 @@ const cleaningRequest = (ctx: Ctx): Result<StepPlan, DomainError> => {
   const { reservation, intent, input } = ctx;
   const date = intent.details.requestedDate;
   if (!date) {
-    return err(domainError('VALIDATION_FAILED', 'guest_requests_cleaning needs details.requestedDate'));
+    return err(
+      domainError('VALIDATION_FAILED', 'guest_requests_cleaning needs details.requestedDate'),
+    );
   }
   const unit = unitName(ctx);
   const day = dayWord(ctx, date);
@@ -952,8 +951,14 @@ const cleaningRequest = (ctx: Ctx): Result<StepPlan, DomainError> => {
       summary: 'The day is not inside the stay (the flat is cleaned on arrival and departure).',
       headline: `Tell {guest} an extra cleaning works only between arrival and departure`,
       why: `${unit} is cleaned before {guest} arrives and after they leave; an extra cleaning fits only on a day in between.`,
-      steps: [contact(ctx, 'The requested cleaning day is not inside the stay: tell the guest today.')],
-      reasons: [reason('cleaning_outside_stay', 'Arrival and departure days already have a cleaning.', [src])],
+      steps: [
+        contact(ctx, 'The requested cleaning day is not inside the stay: tell the guest today.'),
+      ],
+      reasons: [
+        reason('cleaning_outside_stay', 'Arrival and departure days already have a cleaning.', [
+          src,
+        ]),
+      ],
       check: {
         outcome: 'not_possible',
         code: 'cleaning_outside_stay',
@@ -1008,7 +1013,9 @@ const cleaningRequest = (ctx: Ctx): Result<StepPlan, DomainError> => {
         `Extra cleaning asked for by the guest ${day}; nothing else is planned in the flat that day.`,
       ),
     ],
-    reasons: [reason('cleaning_plan_has_room', `Nothing else is planned in ${unit} ${day}.`, [src])],
+    reasons: [
+      reason('cleaning_plan_has_room', `Nothing else is planned in ${unit} ${day}.`, [src]),
+    ],
     check: {
       outcome: 'possible',
       code: 'cleaning_possible',
@@ -1018,7 +1025,6 @@ const cleaningRequest = (ctx: Ctx): Result<StepPlan, DomainError> => {
     },
   });
 };
-
 
 /** HOW_WE_WORK §6: a backup code only for the verified guest, inside the booking window. */
 export { insideBookingWindow };

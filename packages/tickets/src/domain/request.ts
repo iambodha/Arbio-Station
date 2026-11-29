@@ -66,9 +66,7 @@ export const RequestCheckSchema = z.object({
     item: RequestItemSchema.optional(),
   }),
   /** Another request that would work, offered as a button. */
-  alternative: z
-    .object({ kind: IntentKindSchema, details: RequestDetailsSchema })
-    .nullable(),
+  alternative: z.object({ kind: IntentKindSchema, details: RequestDetailsSchema }).nullable(),
   /** Arbio may charge for it: the guest is told before anything is confirmed. No amounts. */
   feeMayApply: z.boolean(),
 });

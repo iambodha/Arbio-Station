@@ -19,7 +19,6 @@ import {
   checkGuestRequest,
   checkRepair,
   createRulePlanner,
-  GUEST_REQUEST_KINDS,
   type DecisionCard,
   DecisionSchema,
   type DomainError,
@@ -28,6 +27,7 @@ import {
   type ExternalEventInput,
   ExternalEventInputSchema,
   err,
+  GUEST_REQUEST_KINDS,
   type GuestCaseInput,
   GuestCaseInputSchema,
   type GuestView,
@@ -53,9 +53,9 @@ import {
   type PlannerInput,
   type PlannerTrigger,
   type Proposal,
-  type Result,
   type RequestCheck,
   type RequestDetails,
+  type Result,
   reassessOnOccupancyChange,
   redactForEvent,
   requestRunsOnItsOwn,
@@ -473,8 +473,7 @@ export class Station {
         const first = (await this.stationEvents()).find(
           (e) => e.type === 'GuestIntentReceived' && e.payload.intentId === parsed.data.intentId,
         );
-        const check =
-          first?.type === 'GuestIntentReceived' ? (first.payload.check ?? null) : null;
+        const check = first?.type === 'GuestIntentReceived' ? (first.payload.check ?? null) : null;
         return ok({ ...result.value, check });
       }
       const check = result.value.check ?? null;
@@ -963,10 +962,7 @@ export class Station {
         const swept = (
           await this.#planner.plan(await this.#input(svc, config, { kind: 'detector_sweep' }))
         ).filter((p) => p.ticketId === ticketId);
-        await this.#record(
-          svc,
-          await this.#refine(svc, config, { kind: 'detector_sweep' }, swept),
-        );
+        await this.#record(svc, await this.#refine(svc, config, { kind: 'detector_sweep' }, swept));
         await this.#afterWrite();
         await this.#project();
       }

@@ -196,8 +196,12 @@ export const actionSentence = (
       return `Send ${guest} a message`;
     case 'share_self_help_tip':
       return `Send ${guest} a self-help tip`;
-    case 'create_job':
+    case 'create_job': {
+      // Guest requests name the job ("Bring a baby cot to Lindenhof Loft 31").
+      if (params.jobType === 'deliver_item' && str(params.name)) return String(params.name);
+      if (params.jobType === 'extra_cleaning') return `Plan an extra cleaning of ${unit}`;
       return `Create a job for ${unit}`;
+    }
     case 'resend_access_code':
       return `Re-send ${guest} the access code`;
     case 'send_backup_key_code':
@@ -452,7 +456,7 @@ const sourceLabel = (s: SourceRef, c: PlainContext): BasedOn | null => {
       return { kind: 'rule', label: ruleLabel(s.id, c) };
     case 'event': {
       const note = s.note ?? '';
-      if (note === 'extracted guest request') {
+      if (note === 'extracted guest request' || note.startsWith('guest_requests_')) {
         return { kind: 'conversation', label: 'What the guest asked for' };
       }
       if (note.startsWith('facts.')) return { kind: 'conversation', label: 'What the guest reported' };
@@ -568,7 +572,14 @@ export const optionShortLabel = (steps: readonly ProposalStep[], c: PlainContext
   if (steps.some(isTech)) return 'Send a technician';
   const action = steps.find(isAction);
   if (action) return clipText(stepSentence(action, c, 'the guest'), 40);
-  const first = steps.find((s) => s.kind !== 'guest_message') ?? steps[0];
+  const first =
+    steps.find((s) => s.kind !== 'guest_message' && s.kind !== 'open_ticket') ??
+    steps.find((s) => s.kind !== 'guest_message') ??
+    steps[0];
+  if (first?.kind === 'open_subticket' && first.subticket.kind === 'contact_guest') {
+    return 'Tell the guest';
+  }
+  if (first?.kind === 'open_subticket' && first.subticket.kind === 'other') return 'Open the task';
   return first ? clipText(stepSentence(first, c, 'the guest'), 40) : 'Confirm';
 };
 

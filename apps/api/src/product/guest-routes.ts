@@ -5,8 +5,8 @@ import {
   HourMinuteSchema,
   IntentKindSchema,
   LocalDateSchema,
-  type RequestLanguage,
   RequestItemSchema,
+  type RequestLanguage,
   requestLanguageFor,
   TEMPLATES,
 } from '@arbio-station/tickets';
@@ -27,9 +27,9 @@ import { namesFrom, type ProductDeps } from './context.js';
 import {
   guestRequestsOf,
   guestTicketOf,
-  isRequestKind,
   guestTicketsOf,
   guestTimelineOf,
+  isRequestKind,
   requestNotificationsOf,
 } from './guest-view.js';
 import { assertOwnUploads } from './staff-routes.js';
@@ -221,10 +221,12 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
     const guest = guestActorOf(c);
     const body = GuestIntentBodySchema.parse(await readJson(c));
     const s = station();
-    const text = body.details?.text;
-    if (text !== undefined && !(body.kind === 'guest_requests_item' && body.details?.item === 'other')) {
-      throw new ApiError(400, 'VALIDATION_FAILED', 'details.text is only for an "other" item');
-    }
+    // Free text only travels with an "other" item (as a redacted staff note); never otherwise.
+    const { text, ...rest } = body.details ?? {};
+    const keepText =
+      !isRequestKind(body.kind) ||
+      (body.kind === 'guest_requests_item' && body.details?.item === 'other');
+    const details = keepText && text !== undefined ? { ...rest, text } : rest;
     const result = unwrap(
       await s.guestIntent(guest, {
         schemaVersion: 1,
@@ -235,7 +237,7 @@ export const productGuestRoutes = (deps: ProductDeps): Hono<AppEnv> => {
         reservationId: guest.reservationId,
         ...(body.ticketId ? { ticketId: body.ticketId } : {}),
         occurredAt: s.clock.now().toISOString(),
-        details: body.details ?? {},
+        details,
         confidence: 1,
       }),
     );
