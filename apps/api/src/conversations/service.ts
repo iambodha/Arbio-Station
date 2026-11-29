@@ -69,6 +69,15 @@ import type {
 type TurnIntake = ReturnType<typeof createTurnIntake>;
 type SessionRow = typeof conversationSessions.$inferSelect;
 
+/**
+ * A requested handoff on a still-active conversation is a degraded pending-report marker
+ * (#recordDegraded); real handoffs move the conversation to `handed_off`.
+ */
+const isDegraded = (s: Pick<SessionRow, 'status' | 'handoff'>): boolean =>
+  s.handoff?.state === 'requested' &&
+  s.status === 'active' &&
+  (s.handoff.reason === 'provider_outage' || s.handoff.reason === 'low_confidence');
+
 export interface ConversationServiceDeps {
   readonly db: Db;
   readonly cases: CaseService;
@@ -759,10 +768,13 @@ export class ConversationService {
         outcome = { ...NOTHING, line: 'saved_not_passed', processing: 'failed' };
         // Never a dead end: the stream shows it as pending, staff see a requested handoff, and
         // resubmitting the same turn retries processing. The conversation stays open.
-        await this.#handoff(ctx, session, { reason: 'provider_outage' }, null, turn.id, {
-          keepActive: true,
-          message: guestLine('saved_not_passed', language).text,
-        }).catch((e: unknown) =>
+        await this.#recordDegraded(
+          ctx,
+          session,
+          'provider_outage',
+          turn.id,
+          guestLine('saved_not_passed', language).text,
+        ).catch((e: unknown) =>
           this.#deps.onError?.('conversation degraded handoff failed', {
             conversationId: session.conversationId,
             turnId: turn.id,
@@ -771,7 +783,7 @@ export class ConversationService {
         );
       }
       // A case now exists: settle a pending-report handoff recorded earlier (failure or clarify).
-      if (outcome.caseIds.length > 0 && session.handoff?.state === 'requested')
+      if (outcome.caseIds.length > 0 && isDegraded(session))
         await this.#settleDegradedHandoff(ctx, session);
     }
     const acknowledgement = outcome.question
@@ -923,11 +935,7 @@ export class ConversationService {
         caseId: about ? (about as CaseId) : null,
       });
       // Nothing was written: record the pending report on the conversation so staff can see it.
-      if (!session.handoff || session.handoff.state !== 'requested')
-        await this.#handoff(ctx, session, { reason: 'low_confidence' }, null, turn.id, {
-          keepActive: true,
-          message: question.text,
-        });
+      await this.#recordDegraded(ctx, session, 'low_confidence', turn.id, question.text);
       return { ...NOTHING, question: question.text };
     }
     return this.#linkAndPlan(ctx, session, source, interpretation, linked);
@@ -1256,7 +1264,8 @@ export class ConversationService {
     body: RequestHandoffRequest,
   ): Promise<Handoff> {
     const session = await this.#session(ctx, conversationId);
-    if (session.handoff && session.handoff.state === 'requested') return session.handoff;
+    // A degraded (pending-report) handoff is not a real one: upgrade it, never return it as such.
+    if (session.handoff?.state === 'requested' && !isDegraded(session)) return session.handoff;
     return this.#handoff(ctx, session, body, session.conversation.caseIds[0] ?? null);
   }
 
@@ -1307,12 +1316,28 @@ export class ConversationService {
       .from(conversationSessions)
       .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
     const h = row?.handoff;
-    if (h?.state !== 'requested' || !['provider_outage', 'low_confidence'].includes(h.reason))
-      return;
+    // Only the degraded handoff recorded by #recordDegraded (matched by id): a real one is kept.
+    if (!h || h.id !== session.handoff?.id || !isDegraded({ ...session, ...row })) return;
     await this.#deps.db
       .update(conversationSessions)
       .set({ handoff: { ...h, state: 'cancelled' } })
       .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
+  }
+
+  /** Pending-report marker; never replaces a handoff that is already requested (real or not). */
+  async #recordDegraded(
+    ctx: RequestContext,
+    session: SessionRow,
+    reason: 'provider_outage' | 'low_confidence',
+    turnId: ConversationTurn['id'],
+    message: string,
+  ): Promise<void> {
+    const [row] = await this.#deps.db
+      .select({ handoff: conversationSessions.handoff })
+      .from(conversationSessions)
+      .where(this.#sessionWhere(ctx.tenantId, session.conversationId));
+    if (row?.handoff?.state === 'requested') return;
+    await this.#handoff(ctx, session, { reason }, null, turnId, { keepActive: true, message });
   }
 
   /** The case goes to a human (escalation with the handoff reason), if its state allows it. */

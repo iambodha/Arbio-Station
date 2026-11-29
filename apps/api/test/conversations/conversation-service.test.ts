@@ -9,7 +9,7 @@ import {
   GUEST_TOKEN_AUDIENCE,
   GUEST_TOKEN_ISSUER,
 } from '../../src/auth/guest-token.js';
-import { type Composition, composeCaseCore } from '../../src/composition.js';
+import { type Composition, composeCaseCore, workerContext } from '../../src/composition.js';
 import { ConversationService, guestLine } from '../../src/conversations/index.js';
 import { conversationEvents } from '../../src/conversations/schema.js';
 import { type FakeResponder, fakeError } from '../../src/llm/index.js';
@@ -202,6 +202,69 @@ describe('ConversationService', () => {
     expect(ack.caseIds).toHaveLength(1);
     expect(ack.processing).not.toBe('failed');
     await bare.idle();
+  }, 120_000);
+
+  it('a degraded handoff is upgraded, never returned as the real one, when a human is asked for', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const ok = turn('the heating is not working');
+    const first = await svc.submitTurn(guest, conversation.id, ok, `${ok.turnId}:1`);
+    const caseId = first.caseIds[0] as string;
+    const bad = turn('the heating is still not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    failIntake = false;
+    const degraded = (await svc.status(guest, conversation.id)).handoff;
+    expect(degraded).toMatchObject({ state: 'requested', reason: 'provider_outage' });
+    const real = await svc.requestHandoff(guest, conversation.id, { reason: 'guest_request' });
+    expect(real.id).not.toBe(degraded?.id);
+    expect(real).toMatchObject({ state: 'requested', reason: 'guest_request', caseId });
+    const status = await svc.status(guest, conversation.id);
+    expect(status.conversation.status).toBe('handed_off');
+    const snap = await core.cases.snapshot(workerContext(guest), caseId);
+    expect(snap.case.state).toBe('needs_human');
+    // A second ask is now idempotent on the real handoff.
+    expect((await svc.requestHandoff(guest, conversation.id, { reason: 'guest_request' })).id).toBe(
+      real.id,
+    );
+    await svc.idle();
+  }, 120_000);
+
+  it('a failed turn never overwrites an existing real handoff', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bad = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    const real = await svc.requestHandoff(guest, conversation.id, { reason: 'safety' });
+    // The failed turn is retried and fails again while the real handoff is open.
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    failIntake = false;
+    expect((await svc.status(guest, conversation.id)).handoff).toEqual(real);
+    await svc.idle();
+  }, 120_000);
+
+  it('a retry that opens a case cancels only the degraded handoff it created', async () => {
+    const { conversation } = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bad = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    failIntake = false;
+    const degraded = (await svc.status(guest, conversation.id)).handoff;
+    await svc.submitTurn(guest, conversation.id, bad, `${bad.turnId}:1`);
+    expect((await svc.status(guest, conversation.id)).handoff).toEqual({
+      ...degraded,
+      state: 'cancelled',
+    });
+
+    // A real handoff opened in between survives a later successful retry.
+    const other = await svc.create(guest, { channel: 'voice', language: 'en' });
+    const bad2 = turn('the heating is not working');
+    failIntake = true;
+    await svc.submitTurn(guest, other.conversation.id, bad2, `${bad2.turnId}:1`);
+    const real = await svc.requestHandoff(guest, other.conversation.id, { reason: 'safety' });
+    failIntake = false;
+    await svc.submitTurn(guest, other.conversation.id, bad2, `${bad2.turnId}:1`);
+    expect((await svc.status(guest, other.conversation.id)).handoff).toEqual(real);
+    await svc.idle();
   }, 120_000);
 
   it('real central intake failure is retried automatically by voice with the identical turn', async () => {
