@@ -1,0 +1,162 @@
+# Arbio Station on one VM: Postgres 17, api, voice, static web, and Caddy as the single HTTPS
+# entrypoint (automatic TLS for $DOMAIN). All configuration comes from ./.env (template:
+# .env.example; validate with `pnpm check:env --compose .env`). See docs/product/RUNBOOK.md.
+#
+#   docker compose up -d --build                 # start / upgrade
+#   docker compose --profile mail up -d          # also start Mailpit (SMTP sink for testing)
+#   docker compose run --rm api node dist/scripts/staff.js create --email … (see RUNBOOK)
+#   docker compose logs -f api voice caddy
+#
+# Only Caddy publishes ports (80, 443). Everything else talks on the private compose network.
+
+name: arbio-station
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 20m
+      max-file: "5"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    <<: [*restart, *logging]
+    environment:
+      POSTGRES_DB: arbio
+      POSTGRES_USER: arbio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arbio -d arbio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: applies the committed Drizzle migrations, then exits. `api` waits for it.
+  migrate:
+    image: arbio-station-api:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    <<: *logging
+    command: ["node", "dist/scripts/migrate.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://arbio:${POSTGRES_PASSWORD}@postgres:5432/arbio?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: arbio-station-api:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    <<: [*restart, *logging]
+    environment:
+      NODE_ENV: production
+      PORT: "8787"
+      # Postgres is on the private compose network only, so TLS to it is not needed.
+      DATABASE_URL: postgres://arbio:${POSTGRES_PASSWORD}@postgres:5432/arbio?sslmode=disable
+      ATTACHMENTS_DIR: /data/attachments
+      PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+      BETTER_AUTH_URL: https://${DOMAIN}/api
+      ALLOWED_ORIGINS: https://${DOMAIN}
+      TRUST_PROXY: "true"
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      GUEST_TOKEN_SECRET: ${GUEST_TOKEN_SECRET:?set GUEST_TOKEN_SECRET in .env}
+      INTAKE_WEBHOOK_SECRET: ${INTAKE_WEBHOOK_SECRET:?set INTAKE_WEBHOOK_SECRET in .env}
+      VOICE_GRANT_SECRET: ${VOICE_GRANT_SECRET:?set VOICE_GRANT_SECRET in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Optional: unset in .env → not passed at all.
+      SMTP_URL:
+      SMTP_FROM:
+      STAFF_ALERT_EMAILS:
+      AIKIDO_BLOCK:
+      AIKIDO_TOKEN:
+    volumes:
+      - api-data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  voice:
+    image: arbio-station-voice:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: infra/docker/voice.Dockerfile
+    <<: [*restart, *logging]
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      DATA_DIR: /data
+      OUTBOX_DIR: /data/outbox
+      WEB_ORIGIN: https://${DOMAIN}
+      PUBLIC_BASE_URL: https://${DOMAIN}
+      ARBIO_API_URL: http://api:8787
+      INTAKE_WEBHOOK_SECRET: ${INTAKE_WEBHOOK_SECRET}
+      VOICE_GRANT_SECRET: ${VOICE_GRANT_SECRET}
+      # Providers: optional. Without them voice reports unavailable and guests can still chat.
+      GOOGLE_API_KEY:
+      GEMINI_LIVE_MODEL:
+      GEMINI_VOICE_NAME:
+      GEMINI_LIVE_API_VERSION:
+      GEMINI_SUPERVISOR_MODEL:
+      GRADIUM_API_KEY:
+      GRADIUM_API_URL:
+      TAVILY_API_KEY:
+    volumes:
+      - voice-data:/data
+    depends_on:
+      api:
+        condition: service_started
+
+  web:
+    image: arbio-station-web:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    <<: [*restart, *logging]
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    <<: [*restart, *logging]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env (Let's Encrypt account e-mail)}
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+      - voice
+      - web
+
+  # SMTP sink for testing notifications: `docker compose --profile mail up -d`, then set
+  # SMTP_URL=smtp://mailpit:1025 and SMTP_FROM=station@example.com in .env and restart api.
+  # Web UI on 127.0.0.1:8025 (reach it with an SSH tunnel; never expose it publicly).
+  mailpit:
+    image: axllent/mailpit:v1.27
+    profiles: [mail]
+    <<: [*restart, *logging]
+    ports:
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  pgdata:
+  api-data:
+  voice-data:
+  caddy-data:
+  caddy-config:

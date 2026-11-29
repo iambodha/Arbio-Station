@@ -1,9 +1,11 @@
+import { createSmtpNotifier } from './smtp.js';
+
 /**
  * Outbound notifications (FROZEN CONTRACT, docs/product/CONTRACTS.md §6).
  *
  * apps/api decides WHEN to notify (guest status changes, urgent staff alerts) and builds the
- * message from templates. This package only DELIVERS it. The platform workstream implements the
- * SMTP channel; until a channel is configured the API uses `disabledNotifier` and records
+ * message from templates. This package only DELIVERS it, over SMTP (`createSmtpNotifier`). Until a
+ * channel is configured the API uses `disabledNotifier` and records
  * `delivered: false` with reason `not_configured` (honest, never pretends to have sent).
  */
 
@@ -54,6 +56,14 @@ export interface NotifierEnv {
 
 /**
  * The notifier for this process. FROZEN signature: apps/api calls it once at boot.
- * Until the SMTP channel lands (platform workstream) it returns `disabledNotifier`.
+ * SMTP when both `SMTP_URL` and `SMTP_FROM` are set, `disabledNotifier` otherwise. A malformed
+ * `SMTP_URL` or `SMTP_FROM` throws (fail fast at boot, without echoing the value).
  */
-export const notifierFromEnv = (_env: NotifierEnv): Notifier => disabledNotifier;
+export const notifierFromEnv = (env: NotifierEnv): Notifier => {
+  const url = env.SMTP_URL?.trim();
+  const from = env.SMTP_FROM?.trim();
+  if (!url || !from) return disabledNotifier;
+  return createSmtpNotifier({ url, from });
+};
+
+export { createSmtpNotifier, parseSmtpUrl, type SmtpNotifierOptions } from './smtp.js';

@@ -1,0 +1,60 @@
+# Edge Caddy: the single HTTPS entrypoint (ARCHITECTURE.md §3). Automatic TLS for {$DOMAIN}
+# (Let's Encrypt / ZeroSSL; ports 80 and 443 must reach this host).
+#   /api/*   → api:8787   (prefix stripped)
+#   /voice/* → voice:3001 (prefix stripped, WebSockets pass through)
+#   /ops/*, /* → web:8080 (static guest + ops builds with SPA fallbacks)
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	# Large enough for guest photo uploads; the API enforces its own per-file limits.
+	request_body {
+		max_size 25MB
+	}
+
+	handle_path /api/* {
+		reverse_proxy api:8787 {
+			# SSE (/api/stream): stream immediately, never buffer.
+			flush_interval -1
+		}
+	}
+
+	handle_path /voice/* {
+		reverse_proxy voice:3001 {
+			flush_interval -1
+		}
+	}
+
+	# Bare prefixes without a trailing slash.
+	redir /api /api/ 308
+	redir /voice /voice/ 308
+
+	handle {
+		reverse_proxy web:8080
+	}
+
+	# Access log on stdout (docker compose logs caddy). Credentials in query strings are removed;
+	# Authorization and Cookie headers are redacted by Caddy by default.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>uri query {
+				delete token
+				delete t
+				delete grant
+				delete ticket
+			}
+		}
+	}
+}

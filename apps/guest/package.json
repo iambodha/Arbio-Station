@@ -9,7 +9,8 @@
     "build": "vite build --config vite.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "echo \"web: no linter configured\"",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
     "check": "pnpm typecheck && pnpm test"
   },
   "engines": {
