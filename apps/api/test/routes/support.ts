@@ -135,6 +135,11 @@ export const routeTestApp = async () => {
       }),
     ),
   );
+  // Senior lead of another team, same tenant: elevated, so sees every team's cases.
+  const elevated = await signInWithTotp(
+    t,
+    await provision(t, staffSpec({ role: 'lead', senior: true, tenantId: TENANT })),
+  );
   const ops = operationsOf(t.deps);
   let key = 0;
   /** A /v1 call with the staff cookie (mutations get a fresh Idempotency-Key). */
@@ -174,5 +179,5 @@ export const routeTestApp = async () => {
       { ifMatch: 0 },
     );
   };
-  return { t, ops, member, lead, outsider, foreigner, call, seed, seedIn };
+  return { t, ops, member, lead, outsider, elevated, foreigner, call, seed, seedIn };
 };

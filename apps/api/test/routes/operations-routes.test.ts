@@ -119,19 +119,28 @@ describe('/v1 operations routes', () => {
         await (await s.call('GET', `/v1/cases?propertyId=${property}&q=oven`, s.member)).json(),
       );
       expect(byText.data.map((r) => r.caseId)).toEqual(['cas_00000102']);
-      // Staff of another team see the tenant's cases too (team is an optional filter)...
+      // Non-elevated staff of another team see none of them (least privilege)...
       const outsider = OperationsRowPageSchema.parse(
         await (await s.call('GET', `/v1/cases?propertyId=${property}`, s.outsider)).json(),
       );
-      expect(outsider.data).toHaveLength(3);
-      const byTeam = (team: string) =>
-        s
-          .call('GET', `/v1/cases?propertyId=${property}&team=${team}`, s.outsider)
-          .then((r) => r.json())
-          .then((j) => OperationsRowPageSchema.parse(j).data);
-      expect(await byTeam('guest_comm_de_at')).toEqual([]);
-      expect(await byTeam('property_management_de')).toHaveLength(3);
-      // ...but never another tenant's.
+      expect(outsider.data).toEqual([]);
+      // ...and a team filter cannot widen that.
+      const widened = OperationsRowPageSchema.parse(
+        await (
+          await s.call(
+            'GET',
+            `/v1/cases?propertyId=${property}&team=property_management_de`,
+            s.outsider,
+          )
+        ).json(),
+      );
+      expect(widened.data).toEqual([]);
+      // Elevated (senior) staff of another team see all of them.
+      const elevated = OperationsRowPageSchema.parse(
+        await (await s.call('GET', `/v1/cases?propertyId=${property}`, s.elevated)).json(),
+      );
+      expect(elevated.data).toHaveLength(3);
+      // Never another tenant's.
       const foreign = OperationsRowPageSchema.parse(
         await (await s.call('GET', `/v1/cases?propertyId=${property}`, s.foreigner)).json(),
       );

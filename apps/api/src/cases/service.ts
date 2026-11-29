@@ -587,8 +587,9 @@ export class CaseService {
     if (ctx.actor.kind === 'guest')
       throw new OperationsError('forbidden', 'Staff projection required');
     const conditions: SQL[] = [eq(caseSnapshots.tenantId, ctx.tenantId)];
-    // Staff see every case of their tenant (new guest cases are owned by one intake team);
-    // `team` is an optional filter, tenant isolation stays strict via the tenant condition.
+    // Least privilege: non-elevated staff see only their own team's cases; elevated/lead see all.
+    if (ctx.actor.kind === 'staff' && !isElevated(ctx))
+      conditions.push(eq(caseSnapshots.team, ctx.actor.team));
     if (query.propertyId) conditions.push(eq(caseSnapshots.propertyId, query.propertyId));
     if (query.propertyIds?.length)
       conditions.push(inArray(caseSnapshots.propertyId, [...query.propertyIds]));
