@@ -1031,6 +1031,8 @@ describe('Gradium Original STT adapter (connectTranscription)', () => {
     });
 
     socket.serverSend({ type: 'end_text', stop_s: 1.95 });
+    expect(rec.transcripts.every((item) => !item.final)).toBe(true);
+    socket.serverSend({ type: 'flushed' });
     expect(rec.transcripts.at(-1)).toMatchObject({
       text: "Bonjour, l'eau est froide",
       startMs: 400,

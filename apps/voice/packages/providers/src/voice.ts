@@ -2140,7 +2140,7 @@ export async function connectVoice(
       config: liveConfig,
       callbacks: {
         onopen: () => {
-          if (isCurrent()) markConnectionReady();
+          if (isCurrent() && !resuming) markConnectionReady();
         },
         onmessage: (msg: LiveServerMessage) => {
           if (isCurrent()) handleServerMessage(msg);
