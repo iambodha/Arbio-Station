@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { NextFunction, Request, Response } from 'express';
 
-/** Fixed-window limiter with a bounded key table (local-demo protection, not a WAF). */
+/** Fixed-window limiter with a bounded key table (abuse protection, not a WAF). */
 export class RateLimiter {
   private readonly hits = new Map<string, { start: number; count: number }>();
   constructor(private readonly limit: number, private readonly windowMs: number, private readonly now: () => number = Date.now, private readonly maxKeys = 10_000) {}

@@ -6,23 +6,24 @@ import type { ProviderPort } from '@arbio-station/core';
 export interface ServerConfig {
   host: string;
   port: number;
+  /** The one browser origin (dev proxy or the production domain). */
   webOrigin: string;
   allowedOrigins: string[];
   allowedHosts: string[];
   dataDir: string;
-  unitId: string;
+  /** Persistent intake outbox (default `${DATA_DIR}/outbox`). */
+  outboxDir: string;
   vonagePrivateKeyPath?: string;
-  arbioDataDir?: string;
-  ticketingApiUrl?: string;
-  ticketingApiToken?: string;
-  /** Opt-in 5-tool Gemini Live declaration; default false keeps lean 1-tool expressive voice. */
-  voiceExtendedTools?: boolean;
+  /** Arbio API base (server to server), e.g. http://127.0.0.1:8787. */
+  arbioApiUrl?: string;
+  /** HMAC secret for `/intake/*` (shared with the API). */
+  intakeSecret?: string;
+  /** Verifies staff join grants (shared with the API, ≥ 32 bytes). */
+  grantSecret?: string;
 }
 
 /** Configuration errors carry only our own static messages (never values). */
 export class ConfigError extends Error {}
-
-const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 
 function isBlockedOutboundHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -55,34 +56,49 @@ function httpUrlOf(value: string, name: string): string {
 
 const present = (value: string | undefined): string | undefined => (value && value.trim() ? value.trim() : undefined);
 
-/** Reads only already-loaded environment values (Node --env-file); never opens dotenv files. */
+const HOST_NAME = /^(?:[A-Za-z0-9.-]{1,253}|\[?[0-9A-Fa-f:.]{2,45}\]?)$/;
+/** Shared secrets must be long random strings (32+ bytes). */
+const MIN_SECRET_BYTES = 32;
+
+/**
+ * Reads only already-loaded environment values (Node --env-file); never opens dotenv files.
+ * In production (NODE_ENV=production) the Arbio API, the intake secret and the grant secret are
+ * required: the voice server cannot run without its system of record.
+ */
 export function loadServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
   const host = present(env.HOST) ?? '127.0.0.1';
-  if (!LOOPBACK.has(host)) throw new ConfigError('HOST must be a loopback address for the local foundation build.');
+  if (!HOST_NAME.test(host)) throw new ConfigError('HOST has an invalid format.');
   const port = Number(present(env.PORT) ?? '3001');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError('PORT must be a valid TCP port.');
-  const webOrigin = originOf(present(env.WEB_ORIGIN) ?? 'http://localhost:5173', 'WEB_ORIGIN');
-  const publicBase = originOf(present(env.PUBLIC_BASE_URL) ?? `http://localhost:${port}`, 'PUBLIC_BASE_URL');
-  const devOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${port}`, `http://127.0.0.1:${port}`];
-  const allowedOrigins = [...new Set([webOrigin, publicBase, ...devOrigins])];
+  // One origin: browsers reach the voice server only through the proxy's /voice prefix.
+  const webOrigin = originOf(present(env.WEB_ORIGIN) ?? 'http://localhost:4000', 'WEB_ORIGIN');
+  const publicBase = originOf(present(env.PUBLIC_BASE_URL) ?? webOrigin, 'PUBLIC_BASE_URL');
+  const allowedOrigins = [...new Set([webOrigin, publicBase])];
+  // The proxy may forward the public Host or rewrite it to this server's own address.
   const allowedHosts = [...new Set([...allowedOrigins.map(o => new URL(o).host), `127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`])];
-  const unitId = present(env.ARBIO_STATION_UNIT_ID) ?? 'kastanienhof-3b';
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(unitId)) throw new ConfigError('ARBIO_STATION_UNIT_ID has an invalid format.');
+  const dataDir = resolve(present(env.DATA_DIR) ?? '.data');
   const config: ServerConfig = {
-    host, port, webOrigin, allowedOrigins, allowedHosts,
-    dataDir: resolve(present(env.DATA_DIR) ?? '.data'), unitId
+    host, port, webOrigin, allowedOrigins, allowedHosts, dataDir,
+    outboxDir: resolve(present(env.OUTBOX_DIR) ?? `${dataDir}/outbox`)
   };
   const keyPath = present(env.VONAGE_PRIVATE_KEY_PATH);
   if (keyPath) config.vonagePrivateKeyPath = resolve(keyPath);
-  const arbioDataDir = present(env.ARBIO_DATA_DIR);
-  if (arbioDataDir) config.arbioDataDir = resolve(arbioDataDir);
-  const ticketingApiUrl = present(env.TICKETING_API_URL);
-  if (ticketingApiUrl) config.ticketingApiUrl = httpUrlOf(ticketingApiUrl, 'TICKETING_API_URL');
-  const ticketingApiToken = present(env.TICKETING_API_TOKEN);
-  if (ticketingApiToken) config.ticketingApiToken = ticketingApiToken;
-  const rawExtended = present(env.VOICE_EXTENDED_TOOLS)?.toLowerCase();
-  if (rawExtended === 'true' || (rawExtended !== 'false' && Boolean(present(env.TAVILY_API_KEY)))) {
-    config.voiceExtendedTools = true;
+  const apiUrl = present(env.ARBIO_API_URL);
+  if (apiUrl) config.arbioApiUrl = httpUrlOf(apiUrl, 'ARBIO_API_URL');
+  const intakeSecret = present(env.INTAKE_WEBHOOK_SECRET);
+  if (intakeSecret) config.intakeSecret = intakeSecret;
+  if (Boolean(config.arbioApiUrl) !== Boolean(config.intakeSecret)) {
+    throw new ConfigError('ARBIO_API_URL and INTAKE_WEBHOOK_SECRET must be set together.');
+  }
+  const grantSecret = present(env.VOICE_GRANT_SECRET);
+  if (grantSecret) {
+    if (Buffer.byteLength(grantSecret, 'utf8') < MIN_SECRET_BYTES) throw new ConfigError('VOICE_GRANT_SECRET must be at least 32 bytes.');
+    config.grantSecret = grantSecret;
+  }
+  if (present(env.NODE_ENV) === 'production') {
+    if (!config.arbioApiUrl || !config.intakeSecret) throw new ConfigError('ARBIO_API_URL and INTAKE_WEBHOOK_SECRET are required in production.');
+    if (!config.grantSecret) throw new ConfigError('VOICE_GRANT_SECRET is required in production.');
+    if (Buffer.byteLength(config.intakeSecret, 'utf8') < MIN_SECRET_BYTES) throw new ConfigError('INTAKE_WEBHOOK_SECRET must be at least 32 bytes in production.');
   }
   return config;
 }
@@ -127,14 +143,14 @@ const DEFAULT_VOICE_TEMPERATURE = 1;
 const DEFAULT_LIVE_API_VERSION = 'v1beta';
 const EXTENDED_THINKING_LIVE_API_VERSION = 'v1alpha';
 const LIVE_API_VERSIONS = ['v1alpha', 'v1beta'] as const;
-const SYSTEM_ONE_BACKENDS = ['auto', 'systemone-http', 'gemini-fast', 'deterministic'] as const;
 const MODEL_NAME = /^[A-Za-z0-9._-]{1,80}$/;
-const SYSTEM_ONE_MODEL_NAME = /^[A-Za-z0-9._:/-]{1,120}$/;
 /** Prebuilt voice identifiers are short alphanumeric names (e.g. Puck); never paths or free text. */
 const VOICE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 /** Plain decimal only (no exponent, hex, sign or whitespace tricks). */
 const DECIMAL = /^\d{1,2}(\.\d{1,3})?$/;
 const MAX_VOICE_TEMPERATURE = 2;
+/** Gradium catalog voice ids. */
+const VOICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 function modelName(value: string | undefined, name: string, fallback: string): string {
   const model = present(value) ?? fallback;
@@ -170,21 +186,6 @@ function liveApiVersion(value: string | undefined, liveModel: string): NonNullab
   return version;
 }
 
-function systemOneBackend(value: string | undefined): ProviderConfig['systemOneBackend'] | undefined {
-  const raw = present(value);
-  if (raw === undefined) return undefined;
-  const matched = SYSTEM_ONE_BACKENDS.find(candidate => candidate === raw);
-  if (!matched) throw new ConfigError('SYSTEM_ONE_BACKEND must be auto, systemone-http, gemini-fast, or deterministic.');
-  return matched;
-}
-
-function optionalModelName(value: string | undefined, name: string, pattern = MODEL_NAME): string | undefined {
-  const raw = present(value);
-  if (raw === undefined) return undefined;
-  if (!pattern.test(raw)) throw new ConfigError(`${name} has an invalid format.`);
-  return raw;
-}
-
 export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig, vonagePrivateKey: string | undefined): ProviderConfig {
   const liveModel = modelName(env.GEMINI_LIVE_MODEL, 'GEMINI_LIVE_MODEL', DEFAULT_LIVE_MODEL);
   const provider: ProviderConfig = {
@@ -195,22 +196,17 @@ export function providerConfigFrom(env: NodeJS.ProcessEnv, config: ServerConfig,
     voiceName: voiceName(env.GEMINI_VOICE_NAME),
     voiceTemperature: voiceTemperature(env.GEMINI_VOICE_TEMPERATURE),
     liveApiVersion: liveApiVersion(env.GEMINI_LIVE_API_VERSION, liveModel),
-    publicBaseUrl: originOf(present(env.PUBLIC_BASE_URL) ?? `http://localhost:${config.port}`, 'PUBLIC_BASE_URL')
+    publicBaseUrl: originOf(present(env.PUBLIC_BASE_URL) ?? config.webOrigin, 'PUBLIC_BASE_URL')
   };
-  const decisionModel = optionalModelName(env.GEMINI_DECISION_MODEL, 'GEMINI_DECISION_MODEL');
-  if (decisionModel) provider.decisionModel = decisionModel;
-  const backend = systemOneBackend(env.SYSTEM_ONE_BACKEND);
-  if (backend) provider.systemOneBackend = backend;
-  const rawSystemOneUrl = present(env.SYSTEM_ONE_URL);
-  if (rawSystemOneUrl) provider.systemOneUrl = httpUrlOf(rawSystemOneUrl, 'SYSTEM_ONE_URL');
-  const systemOneModel = optionalModelName(env.SYSTEM_ONE_MODEL, 'SYSTEM_ONE_MODEL', SYSTEM_ONE_MODEL_NAME);
-  if (systemOneModel) provider.systemOneModel = systemOneModel;
+  const italianVoice = present(env.GRADIUM_VOICE_IT);
+  if (italianVoice) {
+    if (!VOICE_ID.test(italianVoice)) throw new ConfigError('GRADIUM_VOICE_IT has an invalid format.');
+    provider.gradiumVoices = { it: italianVoice };
+  }
   const optional: [keyof ProviderConfig, string | undefined][] = [
     ['googleApiKey', present(env.GOOGLE_API_KEY)], ['gradiumApiKey', present(env.GRADIUM_API_KEY)],
     ['gradiumUrl', present(env.GRADIUM_API_URL)], ['vonageApplicationId', present(env.VONAGE_APPLICATION_ID)],
-    ['vonagePrivateKey', vonagePrivateKey], ['qontextApiKey', present(env.QONTEXT_API_KEY)],
-    ['qontextApiUrl', present(env.QONTEXT_API_URL)], ['tavilyApiKey', present(env.TAVILY_API_KEY)],
-    ['systemOneApiKey', present(env.SYSTEM_ONE_API_KEY)]
+    ['vonagePrivateKey', vonagePrivateKey], ['tavilyApiKey', present(env.TAVILY_API_KEY)]
   ];
   for (const [key, value] of optional) if (value) (provider as unknown as Record<string, string>)[key] = value;
   return provider;
