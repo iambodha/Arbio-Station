@@ -13,9 +13,13 @@ import {
   type ActionProposalPort,
   type CaseReadPort,
   type ContextPort,
+  type CopilotTurnStore,
   createFakeContextPort,
   createFakeHistoryPort,
   createIntelligenceService,
+  createPostgresCopilotTurns,
+  createPostgresRunStore,
+  type DurableRunStore,
   type HistoryPort,
   type IdGen,
   type IntelligenceService,
@@ -47,15 +51,20 @@ export interface OperationsOptions {
   readonly history?: HistoryPort;
   /** TODO(W3b): tools.proposeAction. Default: none (the run records nothing as proposed). */
   readonly actions?: ActionProposalPort;
+  /** Default: Postgres (agent_runs / agent_run_frames on deps.db). */
+  readonly runStore?: DurableRunStore;
+  /** Restart recovery of runs lost with their process (see DurableRunStore.interruptOrphans). */
+  readonly runRecovery?: {
+    /** Grace after a run's wall-clock budget. Default 30 s. */
+    readonly graceMs?: number;
+    /** Sweep interval for streams left waiting on a lost run; 0 = off. Default 30 s. */
+    readonly intervalMs?: number;
+  };
 }
 
 /** The case copilot transcript (staff_copilot conversation per staff member and case). */
-export interface CopilotTranscripts {
+export interface CopilotTranscripts extends CopilotTurnStore {
   conversationIdOf(tenantId: TenantId, staffId: string, caseId: string): ConversationId;
-  turns(conversationId: ConversationId): ConversationTurn[];
-  add(turn: ConversationTurn): void;
-  /** Replays of an accepted clientMessageId (key: conversationId + turnId). */
-  readonly accepted: Map<string, { runId: string; cursor: string }>;
 }
 
 export interface OperationsServices {
@@ -109,24 +118,11 @@ const publishingCases = (options: CaseServiceOptions, hub: CaseEventHub): CaseSe
   return cases;
 };
 
-const createTranscripts = (runs: RunFrameLog): CopilotTranscripts => {
-  const conversations = new Map<string, ConversationTurn[]>();
-  const add = (turn: ConversationTurn) => {
-    const list = conversations.get(turn.conversationId) ?? [];
-    if (!list.some((t) => t.id === turn.id)) list.push(turn);
-    conversations.set(turn.conversationId, list);
-  };
-  runs.subscribe(({ frame }) => {
-    if (frame.type === 'copilot.message') add(frame.data.turn);
-  });
-  return {
-    conversationIdOf: (tenantId, staffId, caseId) =>
-      `cnv_${createHash('sha256').update(`${tenantId}:${staffId}:${caseId}`).digest('hex').slice(0, 32)}` as ConversationId,
-    turns: (id) => [...(conversations.get(id) ?? [])],
-    add,
-    accepted: new Map(),
-  };
-};
+const createTranscripts = (turns: CopilotTurnStore): CopilotTranscripts => ({
+  ...turns,
+  conversationIdOf: (tenantId, staffId, caseId) =>
+    `cnv_${createHash('sha256').update(`${tenantId}:${staffId}:${caseId}`).digest('hex').slice(0, 32)}` as ConversationId,
+});
 
 const build = (deps: AppDeps): OperationsServices => {
   const o = deps.operations ?? {};
@@ -163,7 +159,22 @@ const build = (deps: AppDeps): OperationsServices => {
       }
     },
   };
-  const runs = createRunFrameLog();
+  const copilot = createTranscripts(createPostgresCopilotTurns(deps.db));
+  const runs = createRunFrameLog(o.runStore ?? createPostgresRunStore(deps.db), {
+    now: () => deps.clock.now(),
+    graceMs: o.runRecovery?.graceMs ?? 30_000,
+    // The copilot's answer is on the transcript before its frame is acknowledged.
+    onFrame: async (run, frame) => {
+      if (frame.type === 'copilot.message')
+        await copilot.add(run.tenantId, frame.data.turn as ConversationTurn, run.id);
+    },
+  });
+  // Runs lost with a previous process end as failed/interrupted: at boot and periodically
+  // (streams waiting on such a run then see its terminal frame).
+  const sweep = () => void runs.recover().catch(() => undefined);
+  sweep();
+  const intervalMs = o.runRecovery?.intervalMs ?? 30_000;
+  if (intervalMs > 0) setInterval(sweep, intervalMs).unref();
   const gateway =
     o.gateway ??
     (deps.env.nodeEnv === 'test'
@@ -187,7 +198,7 @@ const build = (deps: AppDeps): OperationsServices => {
     events,
     intelligence,
     runs,
-    copilot: createTranscripts(runs),
+    copilot,
     now,
     context: (res) => requestContextOf(res, tenantId, scopes),
   };

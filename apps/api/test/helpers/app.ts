@@ -29,12 +29,17 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
+/**
+ * `options.database`: serve an existing database (e.g. a "restarted" app on the same data);
+ * close() then leaves it open for its owner.
+ */
 export const createTestApp = async (
   overrides: Partial<AppDeps> = {},
   envVars: Record<string, string> = {},
+  options: { readonly database?: Database } = {},
 ): Promise<TestApp> => {
   const env = loadEnv({ ...testEnvVars(), ...envVars });
-  const database = await createTestDatabase();
+  const database = options.database ?? (await createTestDatabase());
   const { lines, sink } = memorySink();
   const logger = createLogger({ sink, level: 'debug' });
   const deps: AppDeps = {
@@ -61,7 +66,7 @@ export const createTestApp = async (
     logs: lines,
     close: async () => {
       await served.close();
-      await database.close();
+      if (!options.database) await database.close();
     },
   };
 };

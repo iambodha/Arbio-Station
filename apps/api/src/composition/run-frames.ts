@@ -1,61 +1,83 @@
 import type { AgentRun, AgentStreamEvent } from '@arbio-station/contracts';
-import { createInMemoryRunStore, type RunStore } from '../agent/index.js';
+import type { DurableRunStore, RunFrameFilter, RunStore } from '../agent/index.js';
 
 export interface LoggedFrame {
-  readonly runId: string;
+  readonly run: AgentRun;
   readonly frame: AgentStreamEvent;
 }
 
 /**
- * The agent RunStore plus one append-ordered log of every run's frames, so a stream can span
- * several runs (the case copilot: one run per message). `runOf` knows each run from its
- * `run.started` frame without a store round-trip.
- * TODO(W1): back this with the Postgres run store (agent_runs / agent_run_frames); in-memory
- * until then, so runs and copilot history do not survive a restart.
+ * The agent RunStore (durable: Postgres agent_runs / agent_run_frames) plus in-process fan-out
+ * of every run's frames, so a stream can span several runs (the case copilot: one run per
+ * message). Replay reads Postgres, so an accepted run and its frames survive a restart; live
+ * delivery is this process's frames only (multi-process fan-out is TODO with the case hub).
  */
 export interface RunFrameLog {
   readonly store: RunStore;
-  runOf(runId: string): AgentRun | undefined;
-  /** Frames of runs matching `filter`, after `cursor` (from the start when it is unknown). */
-  replay(filter: (run: AgentRun) => boolean, cursor: string | undefined): AgentStreamEvent[];
+  /** Durable frames of the runs matching `filter` after `cursor` (from the start when unknown). */
+  replay(filter: RunFrameFilter, cursor: string | undefined): Promise<AgentStreamEvent[]>;
   subscribe(listener: (entry: LoggedFrame) => void): () => void;
+  /**
+   * Ends runs lost with a previous process (DurableRunStore.interruptOrphans), one run or all,
+   * and tells live streams. Returns how many runs it ended.
+   */
+  recover(runId?: string): Promise<number>;
 }
 
-export const createRunFrameLog = (inner: RunStore = createInMemoryRunStore()): RunFrameLog => {
-  const log: LoggedFrame[] = [];
-  const runs = new Map<string, AgentRun>();
+export interface RunFrameLogOptions {
+  readonly now: () => Date;
+  /** Grace after a run's wall-clock budget before it counts as orphaned. */
+  readonly graceMs: number;
+  /** Runs before a frame is acknowledged (e.g. persisting the copilot answer as a turn). */
+  readonly onFrame?: (run: AgentRun, frame: AgentStreamEvent) => Promise<void>;
+}
+
+export const createRunFrameLog = (
+  inner: DurableRunStore,
+  options: RunFrameLogOptions,
+): RunFrameLog => {
+  /** Runs executing in this process, known from their run.started frame. */
+  const active = new Map<string, AgentRun>();
   const listeners = new Set<(entry: LoggedFrame) => void>();
+  const dispatch = (entry: LoggedFrame) => {
+    for (const l of listeners) {
+      try {
+        l(entry);
+      } catch {
+        // A broken listener must not fail the run.
+      }
+    }
+  };
   const store: RunStore = {
     ...inner,
     async appendFrame(runId, frame) {
-      if (frame.type === 'run.started') runs.set(runId, frame.data.run);
-      const entry = { runId, frame };
-      log.push(entry);
-      // Global listeners first: a stream filtering by run must know the run before its frames.
-      for (const l of listeners) {
-        try {
-          l(entry);
-        } catch {
-          // A broken listener must not fail the run.
-        }
-      }
+      if (frame.type === 'run.started') active.set(runId, frame.data.run);
       await inner.appendFrame(runId, frame);
+      const run = active.get(runId);
+      if (!run) return;
+      await options.onFrame?.(run, frame);
+      dispatch({ run, frame });
+      if (frame.type === 'run.completed' || frame.type === 'run.failed') active.delete(runId);
     },
   };
   return {
     store,
-    runOf: (runId) => runs.get(runId),
-    replay(filter, cursor) {
-      const mine = log.filter((e) => {
-        const run = runs.get(e.runId);
-        return run !== undefined && filter(run);
-      });
-      const at = cursor ? mine.findIndex((e) => e.frame.id === cursor) : -1;
-      return mine.slice(at + 1).map((e) => e.frame);
-    },
+    replay: (filter, cursor) => inner.replay(filter, cursor),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    async recover(runId) {
+      const ended = await inner.interruptOrphans({
+        now: options.now(),
+        graceMs: options.graceMs,
+        ...(runId ? { runId } : {}),
+      });
+      for (const entry of ended) {
+        active.delete(entry.run.id);
+        dispatch(entry);
+      }
+      return ended.length;
     },
   };
 };
