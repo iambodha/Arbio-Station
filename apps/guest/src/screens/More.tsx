@@ -4,10 +4,9 @@ import { useStay } from '../StayContext';
 
 const LINKS = [
   ['stay', 'more.stay'],
-  ['history', 'more.history'],
-  ['device', 'more.device'],
+  ['station', 'more.station'],
+  ['emergency', 'more.emergency'],
   ['settings', 'more.settings'],
-  ['roadmap', 'more.roadmap.title'],
 ] as const;
 
 export default function More() {
@@ -19,10 +18,14 @@ export default function More() {
       <nav aria-label={t('more.title')} className="flex flex-col">
         {LINKS.map(([path, key]) => (
           <Link
-            key={path} to={`/s/${reservationId}/${path}`}
+            key={path}
+            to={`/s/${reservationId}/${path}`}
             className="ark-focusable ark-t-display-24 flex items-center justify-between border-t border-[var(--ark-divider)] py-5 last:border-b"
           >
-            {t(key)}<span aria-hidden className="text-[var(--ark-text-subtle)]">→</span>
+            {t(key)}
+            <span aria-hidden className="text-[var(--ark-text-subtle)]">
+              →
+            </span>
           </Link>
         ))}
       </nav>

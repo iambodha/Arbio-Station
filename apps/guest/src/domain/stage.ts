@@ -1,20 +1,37 @@
-import type { Ticket } from '@arbio-station/voice-protocol';
+import type { GuestTicket } from '@arbio-station/api-client';
 
-export type GuestStage = 'reported' | 'understood' | 'in_progress' | 'scheduled' | 'on_the_way' | 'fixed_pending_confirmation' | 'resolved' | 'waiting_on_you';
-export const STAGE_ORDER: Exclude<GuestStage, 'waiting_on_you'>[] = ['reported', 'understood', 'in_progress', 'scheduled', 'on_the_way', 'fixed_pending_confirmation', 'resolved'];
+/** Steps the guest sees for an issue, from the API's guest-facing status (no invented steps). */
+export type GuestStage = 'reported' | 'in_progress' | 'scheduled' | 'waiting_on_you' | 'fixed_pending_confirmation' | 'resolved';
+export type Step = Exclude<GuestStage, 'waiting_on_you'>;
+export const STAGE_ORDER: readonly Step[] = ['reported', 'in_progress', 'scheduled', 'fixed_pending_confirmation', 'resolved'];
 
-/** The one place to adapt when the real ticket service lands (spec §6). */
-export function mapTicketToGuestStage(t: Ticket): GuestStage {
-  if (t.status !== 'resolved' && t.status !== 'closed' && t.timeline.filter(e => e.guestVisible).at(-1)?.text.startsWith('[on_the_way]')) return 'on_the_way';
+export function stageOf(t: Pick<GuestTicket, 'status' | 'timeWindow'>): GuestStage {
   switch (t.status) {
-    case 'new': return 'reported';
-    case 'triaged': return 'understood';
-    case 'assigned': case 'in-progress': return 'in_progress';
-    case 'resolved': return 'fixed_pending_confirmation';
-    case 'closed': return 'resolved';
-    case 'waiting': {
-      if (t.waitingOn === 'guest') return 'waiting_on_you';
-      return t.dueBy ? 'scheduled' : 'in_progress';
-    }
+    case 'received':
+      return 'reported';
+    case 'working_on_it':
+      return 'in_progress';
+    case 'waiting_for_partner':
+      return t.timeWindow ? 'scheduled' : 'in_progress';
+    case 'waiting_for_you':
+      return 'waiting_on_you';
+    case 'fixed_please_confirm':
+      return 'fixed_pending_confirmation';
+    case 'resolved':
+    case 'closed':
+      return 'resolved';
   }
 }
+
+export const isOpen = (t: Pick<GuestTicket, 'status'>) => t.status !== 'resolved' && t.status !== 'closed';
+
+/** The ticket that needs the guest's answer first (oldest open question with answers), if any. */
+export function needsAnswer<T extends Pick<GuestTicket, 'question' | 'status' | 'updatedAt'>>(tickets: readonly T[]): T | undefined {
+  return [...tickets]
+    .filter((t) => t.question && t.question.answers.length > 0 && isOpen(t))
+    .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))[0];
+}
+
+/** Newest first. */
+export const byUpdated = <T extends { updatedAt: string }>(list: readonly T[]): T[] =>
+  [...list].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));

@@ -1,26 +1,31 @@
-import type { RawReservation } from './data';
-import { resolveUnit } from './resolveUnit';
-import type { Lifecycle } from './types';
+import type { GuestStay } from '@arbio-station/api-client';
 
-/** Local calendar date and time of `at` in `timeZone`. */
-function local(at: Date, timeZone: string): { date: string; time: string } {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-  }).formatToParts(at).map(x => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
-}
-const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
-const zoneOf = (r: RawReservation) => resolveUnit(r.unitResourceId).timeZone;
-
-export function lifecycleOf(r: RawReservation, at: Date): Lifecycle {
-  const l = local(at, zoneOf(r));
-  const stamp = `${l.date} ${l.time}`;
-  if (stamp < `${r.arrivalDate} ${r.checkInTime}`) return 'pre_arrival';
-  if (stamp >= `${r.departureDate} ${r.checkOutTime}`) return 'post_checkout';
-  return 'during_stay';
+/** YYYY-MM-DD of an instant in a time zone. */
+export function localDate(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(at);
 }
 
-export function nightOf(r: RawReservation, at: Date, timeZone: string): { current: number; total: number } | null {
-  if (lifecycleOf(r, at) !== 'during_stay') return null;
-  return { current: days(r.arrivalDate, local(at, timeZone).date) + 1, total: days(r.arrivalDate, r.departureDate) };
+/** A stay date is either a calendar day ("2026-11-28") or an instant; both become the unit's local day. */
+export function stayDay(value: string, timeZone: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : localDate(new Date(value), timeZone);
+}
+
+const dayNumber = (ymd: string) => Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10))) / 86_400_000;
+
+/** Night X of N while in house, else null. */
+export function nightOf(stay: GuestStay, now: Date): { current: number; total: number } | null {
+  if (stay.stay.status !== 'in_house' || stay.stay.nights < 1) return null;
+  const tz = stay.unit.timeZone;
+  const n = dayNumber(localDate(now, tz)) - dayNumber(stayDay(stay.stay.checkIn, tz)) + 1;
+  return { current: Math.min(Math.max(n, 1), stay.stay.nights), total: stay.stay.nights };
+}
+
+/** The day after a stay day (for the extension date picker). */
+export function nextDay(ymd: string): string {
+  return new Date((dayNumber(ymd) + 1) * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Whole nights between two stay days (b after a). */
+export function nightsBetween(a: string, b: string): number {
+  return dayNumber(b) - dayNumber(a);
 }

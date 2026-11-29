@@ -1,4 +1,4 @@
-import type { Locale } from '../../domain/types';
+import type { Locale } from '../../i18n/i18n';
 
 const LANGS: [Locale, RegExp][] = [
   ['it', /\b(italian|italiano|italienisch|italien|italienne)\b/],

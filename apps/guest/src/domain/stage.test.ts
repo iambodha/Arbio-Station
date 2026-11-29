@@ -1,40 +1,31 @@
+import type { GuestTicket } from '@arbio-station/api-client';
 import { describe, expect, it } from 'vitest';
-import type { Ticket } from '@arbio-station/voice-protocol';
-import { mapTicketToGuestStage, STAGE_ORDER } from './stage';
+import { needsAnswer, stageOf } from './stage';
 
-const base: Ticket = {
-  id: 't', title: 't', caseIds: ['c'], unitId: 'u', city: 'Berlin', scope: 'unit', team: 'maintenance', status: 'new',
-  urgency: { level: 'P2', baseLevel: 'P2', modifiers: [], reason: 'r' }, guestStatus: 'g', proposedActions: [], linkedTicketIds: [],
-  timeline: [{ at: '2026-11-28T09:00:00+01:00', actor: 'system', kind: 'created', text: 'x', guestVisible: true }],
-};
-const st = (p: Partial<Ticket>) => mapTicketToGuestStage({ ...base, ...p });
+const tk = (over: Partial<GuestTicket> = {}): GuestTicket => ({
+  ticketId: 'cas-1', category: 'other', status: 'received', headline: 'h', nextStep: null, timeWindow: null, tips: [],
+  question: null, language: 'en', createdAt: '2026-11-28T08:00:00Z', updatedAt: '2026-11-28T08:00:00Z', ...over,
+});
 
-describe('mapTicketToGuestStage', () => {
-  it('maps each spec row', () => {
-    expect(st({ status: 'new' })).toBe('reported');
-    expect(st({ status: 'triaged' })).toBe('understood');
-    expect(st({ status: 'assigned' })).toBe('in_progress');
-    expect(st({ status: 'in-progress' })).toBe('in_progress');
-    expect(st({ status: 'waiting', waitingOn: 'guest' })).toBe('waiting_on_you');
-    expect(st({ status: 'resolved' })).toBe('fixed_pending_confirmation');
-    expect(st({ status: 'closed' })).toBe('resolved');
+describe('stageOf', () => {
+  it.each([
+    ['received', 'reported'], ['working_on_it', 'in_progress'], ['waiting_for_partner', 'in_progress'], ['waiting_for_you', 'waiting_on_you'],
+    ['fixed_please_confirm', 'fixed_pending_confirmation'], ['resolved', 'resolved'], ['closed', 'resolved'],
+  ] as const)('%s → %s', (status, stage) => expect(stageOf(tk({ status }))).toBe(stage));
+
+  it('a partner visit with a time window is scheduled', () => {
+    expect(stageOf(tk({ status: 'waiting_for_partner', timeWindow: { until: '2026-11-28T16:00:00Z', text: 'by 16:00' } }))).toBe('scheduled');
   });
-  it.each(['vendor', 'parts', 'owner', 'approval', 'access'] as const)('waiting on %s: dueBy decides', w => {
-    expect(st({ status: 'waiting', waitingOn: w, dueBy: '2026-11-28T16:00:00+01:00' })).toBe('scheduled');
-    expect(st({ status: 'waiting', waitingOn: w })).toBe('in_progress');
+});
+
+describe('needsAnswer', () => {
+  const q = { kind: 'confirm_fixed' as const, text: 'Is it fixed?', answers: [{ label: 'Yes', intent: 'guest_reports_fixed' as const }] };
+  it('picks the oldest open ticket with a question that has answers', () => {
+    const a = tk({ ticketId: 'a', question: q, updatedAt: '2026-11-28T09:00:00Z' });
+    const b = tk({ ticketId: 'b', question: q, updatedAt: '2026-11-28T07:00:00Z' });
+    const closed = tk({ ticketId: 'c', question: q, status: 'closed', updatedAt: '2026-11-28T06:00:00Z' });
+    const empty = tk({ ticketId: 'd', question: { ...q, answers: [] }, updatedAt: '2026-11-28T05:00:00Z' });
+    expect(needsAnswer([a, b, closed, empty])?.ticketId).toBe('b');
+    expect(needsAnswer([tk()])).toBeUndefined();
   });
-  it('on_the_way when latest guest-visible event starts with [on_the_way]', () => {
-    const ev = (text: string, guestVisible = true) => ({ at: '2026-11-28T15:00:00+01:00', actor: 'system', kind: 'note' as const, text, guestVisible });
-    const t = { status: 'waiting' as const, waitingOn: 'vendor' as const, dueBy: '2026-11-28T16:00:00+01:00' };
-    expect(st({ ...t, timeline: [...base.timeline, ev('[on_the_way] Technician is coming')] })).toBe('on_the_way');
-    expect(st({ ...t, timeline: [...base.timeline, ev('[on_the_way] a'), ev('Delayed')] })).toBe('scheduled');
-    expect(st({ ...t, timeline: [...base.timeline, ev('[on_the_way] internal', false)] })).toBe('scheduled');
-  });
-  it.each(['assigned', 'in-progress', 'triaged'] as const)('on_the_way applies for status %s, not for resolved/closed', status => {
-    const timeline = [...base.timeline, { at: '2026-11-28T15:00:00+01:00', actor: 'system', kind: 'note' as const, text: '[on_the_way] Coming', guestVisible: true }];
-    expect(st({ status, timeline })).toBe('on_the_way');
-    expect(st({ status: 'resolved', timeline })).toBe('fixed_pending_confirmation');
-    expect(st({ status: 'closed', timeline })).toBe('resolved');
-  });
-  it('orders stages', () => { expect(STAGE_ORDER).toHaveLength(7); expect(STAGE_ORDER).not.toContain('waiting_on_you'); });
 });
